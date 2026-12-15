@@ -4,7 +4,7 @@
 
 **브랜치:** `feature/phase-3-content-generation`
 
-**결과:** 로컬 개발 검증 완료. Phase 3 변경은 미커밋·미푸시 상태다.
+**결과:** 로컬 개발 검증 및 GitHub 백업 완료. 구현 커밋 `b52cf6667b399b31d5335b0fea6ce821fa84363e`의 GitHub Actions가 성공했다.
 
 ## 구현 및 검증 결과
 
@@ -56,7 +56,7 @@ Phase 2의 FastAPI Health Check Markdown 초안 1건을 수동 저장 API로 SQL
 ## 보안 검사
 
 - `pip-audit`: 의존성 잠금 파일에 알려진 취약점 없음.
-- Trivy: 갱신된 취약점 DB로 `blogpilot:phase3-local-check` 태그는 취약점 0건이었다. 이번에 실제 실행한 `blogpilot-app` 이미지 재검사는 scanner 컨테이너가 호스트 Docker 이미지 저장소에 접근할 수 없어 중단됐다. Docker socket을 마운트하지 않았으므로 **현재 실행 이미지의 최종 취약점 스캔은 미검증**으로 남긴다.
+- Trivy: 갱신된 취약점 DB로 `blogpilot:phase3-local-check` 태그는 취약점 0건이었다. 로컬 `blogpilot-app` 이미지를 별도 scanner 컨테이너가 직접 찾지 못해 Docker socket 없이 로컬 재검사는 중단했다. 대신 GitHub Actions가 구현 커밋의 Docker 이미지를 새로 빌드해 Trivy High/Critical 실패 기준을 포함한 전체 CI를 성공적으로 통과했다. **로컬에서 실행 중인 이미지 자체를 직접 재검사한 결과는 미검증**으로 구분한다.
 - Gitleaks: 작업 트리 검사에서 비밀정보 탐지 없음.
 - 실제 `.env`는 Git ignore 대상이며, `.env.example`에는 실비밀정보가 없다.
 - compose 설정은 `blogpilot` 프로젝트, `blogpilot_app`, `blogpilot_net`, `blogpilot_data`만 사용한다. CPU 1개, 메모리 512 MiB, PID 100, 로그 10 MiB × 3, read-only root FS, `no-new-privileges`, capability drop을 유지한다. Docker socket, privileged 모드, host network는 사용하지 않는다.
@@ -72,7 +72,7 @@ Phase 2 변경은 아래 커밋으로 `feature/phase-2-siwc-auth`에 push됐다.
 - `08ff1ca` — 모델 import 정렬
 - 최종 GitHub Actions 실행: [49572782684](https://github.com/bangcepslabs/BlogPilot/actions/runs/49572782684) — 성공
 
-현재 작업 브랜치 `feature/phase-3-content-generation`은 로컬에서 생성했다. Phase 3 파일 및 문서는 아직 커밋하거나 push하지 않았다. `main` 병합은 하지 않았다.
+Phase 3 소스·테스트·보고서·인수인계 문서는 구현 커밋 `b52cf6667b399b31d5335b0fea6ce821fa84363e`로 `feature/phase-3-content-generation`에 push했다. 해당 브랜치의 Actions 실행 [49584369764](https://github.com/bangcepslabs/BlogPilot/actions/runs/49584369764)은 2026-12-15에 성공했다. CI에서 Ruff, 40개 테스트, pip-audit, Compose 설정, Docker 이미지 빌드, Trivy High/Critical gate가 수행됐다. `main` 병합은 하지 않았다.
 
 ## 영향 및 호출 수
 
@@ -86,8 +86,8 @@ Phase 2 변경은 아래 커밋으로 `feature/phase-2-siwc-auth`에 push됐다.
 - 현재 호스트 CLI 인계는 별도 수동 명령 실행 방식이다. 관리자 페이지의 생성 요청은 실제 생성으로 오해하지 않도록 호스트 수동 실행 대기 상태를 표시한다.
 - 실제 Codex를 이용한 Phase 3 생성은 의도적으로 미실행이다. Mock 기반 파이프라인과 저장을 검증했을 뿐 생성 문서의 의미상 정확성을 실제 사례로 확인하지 않았다.
 - 앱에는 관리자 인증이 아직 없다. 포트를 외부에 공개하지 말아야 한다.
-- GitHub Actions의 Phase 3 변경 CI는 미실행이다. 이를 위해 Phase 3 브랜치 push나 workflow 실행은 하지 않았다.
-- 현재 `blogpilot-app` 이미지의 Trivy 재검사는 Docker daemon 접근 불가로 미검증이다. 이전 `blogpilot:phase3-local-check` 스캔 결과를 현재 실행 이미지 결과로 간주하지 않는다.
+- 구현 커밋 CI는 통과했다. 이후 보고서의 커밋/CI 결과 갱신은 문서 전용 후속 커밋으로 기록한다.
+- 현재 실행 중인 로컬 `blogpilot-app` 이미지의 독립 Trivy 검사는 미검증이다. CI는 구현 커밋으로 재빌드한 이미지를 Trivy 검사해 High/Critical gate를 통과했다.
 - 91개 피드 항목의 의미 정확성을 사람이 하나씩 검수하지 않았다. 자동 비교는 검토 보조이며 사실 확인을 대체하지 않는다.
 
 따라서 **Phase 3 로컬 개발 기능 및 검증은 완료**했으나, AI 기반 실제 생성·관리자 인증·CI·운영 배포는 미완료다. 운영 준비나 자동 게시 완료로 해석해서는 안 된다.
