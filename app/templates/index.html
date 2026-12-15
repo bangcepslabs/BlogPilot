@@ -1,1 +1,75 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlogPilot</title><link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"><link href="/static/app.css" rel="stylesheet"></head><body class="bg-light"><main class="container py-5"><h1>BlogPilot</h1><p class="text-secondary">Local admin dashboard - v{{ version }}</p><section class="card"><div class="card-body"><h2 class="h5">System status</h2><dl class="row mb-0"><dt class="col-sm-4">Service</dt><dd class="col-sm-8">Healthy</dd><dt class="col-sm-4">Database</dt><dd class="col-sm-8">{{ database_status }}</dd><dt class="col-sm-4">AI provider</dt><dd class="col-sm-8">{{ settings.ai_provider }} (external requests disabled)</dd><dt class="col-sm-4">Scheduler</dt><dd class="col-sm-8">{{ 'Enabled' if settings.scheduler_enabled else 'Disabled' }}</dd><dt class="col-sm-4">Auto publishing</dt><dd class="col-sm-8">Disabled</dd></dl></div></section></main></body></html>
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BlogPilot</title>
+  <link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet">
+  <link href="/static/app.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<main class="container py-4">
+  <header class="d-flex flex-wrap justify-content-between align-items-center mb-4">
+    <div><h1>BlogPilot</h1><p class="text-secondary mb-0">로컬 콘텐츠 수집 및 검토</p></div>
+    <a class="btn btn-outline-primary" href="/articles">게시글 목록</a>
+  </header>
+  {% if request.query_params.get('collection') %}<div class="alert alert-{% if request.query_params.get('failures')|int %}warning{% else %}success{% endif %}">수집 결과: 신규 {{ request.query_params.get('added', '0') }}건 · 중복 {{ request.query_params.get('duplicates', '0') }}건 · 제한으로 건너뜀 {{ request.query_params.get('skipped', '0') }}건 · 오류 {{ request.query_params.get('failures', '0') }}건</div>{% endif %}
+  {% if request.query_params.get('error') %}<div class="alert alert-warning">소재를 저장하지 못했다. 공식 출처 URL과 입력값을 확인한다.</div>{% endif %}
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">시스템 상태</h2>
+    <dl class="row mb-0">
+      <dt class="col-sm-3">서비스</dt><dd class="col-sm-9">정상 · v{{ version }}</dd>
+      <dt class="col-sm-3">데이터베이스</dt><dd class="col-sm-9">{{ database_status }}</dd>
+      <dt class="col-sm-3">AI Provider</dt><dd class="col-sm-9">{{ settings.ai_provider }} · 외부 AI 요청 비활성</dd>
+      <dt class="col-sm-3">Codex 실행 경계</dt><dd class="col-sm-9">호스트 CLI 수동 실행만 지원 · 앱에서 자동 호출하지 않음</dd>
+      <dt class="col-sm-3">스케줄러</dt><dd class="col-sm-9">비활성</dd>
+      <dt class="col-sm-3">자동 게시</dt><dd class="col-sm-9">비활성</dd>
+    </dl>
+  </div></section>
+
+  <section class="card mb-4"><div class="card-body">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <div><h2 class="h5 mb-1">공식 소재</h2><p class="text-secondary mb-0">최근 72시간 소재를 우선 표시한다.</p></div>
+      <form method="post" action="/sources/collect"><button class="btn btn-primary" type="submit">공식 피드 수집</button></form>
+    </div>
+    <div class="table-responsive"><table class="table table-sm align-middle">
+      <thead><tr><th>제목</th><th>출처</th><th>발표일</th><th>구분</th></tr></thead><tbody>
+      {% for source in sources %}<tr>
+        <td><a href="/sources/{{ source.id }}">{{ source.title }}</a></td><td>{{ source.source_name }}</td>
+        <td>{{ source.published_at.strftime('%Y-%m-%d %H:%M UTC') if source.published_at else '날짜 없음' }}</td>
+        <td>{% if source.id in recent_ids %}<span class="badge text-bg-success">최근 72시간</span>{% else %}<span class="badge text-bg-secondary">이전</span>{% endif %}</td>
+      </tr>{% else %}<tr><td colspan="4" class="text-secondary">아직 수집된 소재가 없다.</td></tr>{% endfor %}
+      </tbody></table></div>
+  </div></section>
+
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">소재 수동 입력</h2>
+    <form method="post" action="/sources/manual" class="row g-2">
+      <div class="col-md-3"><label class="form-label" for="source_name">공식 출처</label><select class="form-select" id="source_name" name="source_name" required>
+        {% for feed in feed_options %}<option value="{{ feed.name }}">{{ feed.name }}</option>{% endfor %}
+      </select></div>
+      <div class="col-md-5"><label class="form-label" for="title">제목</label><input class="form-control" id="title" name="title" required maxlength="500"></div>
+      <div class="col-md-4"><label class="form-label" for="url">원본 URL</label><input class="form-control" id="url" name="url" type="url" required></div>
+      <div class="col-md-3"><label class="form-label" for="published_at">발표일</label><input class="form-control" id="published_at" name="published_at" type="datetime-local"></div>
+      <div class="col-md-3"><label class="form-label" for="category">카테고리</label><input class="form-control" id="category" name="category" value="기술" maxlength="100"></div>
+      <div class="col-md-6"><label class="form-label" for="summary">요약</label><textarea class="form-control" id="summary" name="summary" maxlength="10000" rows="2"></textarea></div>
+      <div class="col-12"><button class="btn btn-outline-primary" type="submit">소재 저장</button></div>
+    </form>
+  </div></section>
+
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">최근 생성 요청</h2><ul class="mb-0">
+      {% for job in jobs %}<li><a href="/generation-jobs/{{ job.id }}">요청 #{{ job.id }}</a> · {{ job.status }} · {{ job.created_at }}</li>
+      {% else %}<li class="text-secondary">요청 없음</li>{% endfor %}
+    </ul>
+  </div></section>
+
+  <section class="card"><div class="card-body">
+    <h2 class="h5">검토 대기 게시글</h2><ul class="mb-0">
+      {% for article in articles %}<li><a href="/articles/{{ article.id }}">{{ article.title }}</a> · {{ article.status.value }} · {{ article.validation_status }}</li>
+      {% else %}<li class="text-secondary">저장된 게시글이 없다.</li>{% endfor %}
+    </ul>
+  </div></section>
+</main>
+</body>
+</html>

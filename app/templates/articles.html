@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>게시글 · BlogPilot</title><link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet"><link href="/static/app.css" rel="stylesheet"></head>
+<body class="bg-light"><main class="container py-4"><p><a href="/">← 대시보드</a></p><h1 class="h3">검토 대기 게시글</h1>
+<div class="table-responsive"><table class="table"><thead><tr><th>제목</th><th>카테고리</th><th>상태</th><th>검증</th></tr></thead><tbody>
+{% for article in articles %}<tr><td><a href="/articles/{{ article.id }}">{{ article.title }}</a></td><td>{{ article.category }}</td><td>{{ article.status.value }}</td><td>{{ article.validation_status }}</td></tr>{% else %}<tr><td colspan="4">게시글이 없다.</td></tr>{% endfor %}
+</tbody></table></div></main></body></html>

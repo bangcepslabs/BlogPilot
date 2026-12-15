@@ -21,15 +21,23 @@ Environment checks and official authentication/platform research were recorded w
 - [x] Preserve Phase 2-1 SIWC research and OAuth design for reference; SIWC implementation is on hold
 - [x] Verify the installed Codex CLI, ChatGPT login status, `codex exec`, and isolated Alpine CLI compatibility without making a model request
 - [x] Add a mocked, one-shot `CodexProvider` subprocess adapter with ChatGPT-auth enforcement, isolated temporary Git workspace, read-only sandbox, timeout, and no retries
-- [ ] Keep the adapter disconnected from web routes and APScheduler until content-use scope and account credit conditions are confirmed
-- [ ] Resolve a safe runtime boundary: the Windows CLI login is not available inside the existing BlogPilot container; no token cache is mounted or copied
-- [ ] After manual usage review, allow at most one user-requested draft trial; stop at limits and do not buy credits or use API-key fallback
+- [x] Keep the adapter outside Docker routes and APScheduler; a host-side script claims one job and calls the provider only when the operator explicitly runs it
+- [x] Resolve the runtime boundary without mounting Docker socket or copying credentials: the Docker app prepares a prompt, the Windows host CLI performs an explicit manual handoff, and the result returns to the loopback app
+- [x] Perform one user-requested FastAPI draft trial after the user confirmed included usage, zero purchased credits, and reload off; no further Phase 3 inference was made
 
-The existing Docker app remains AI-disabled. The Codex CLI adapter can run only in the same OS environment as the CLI and its ChatGPT login. No unattended generation or publishing is supported.
+No unattended generation or publishing is supported. Read [Phase 2 report](PHASE_2_CODEX_REPORT.md) and [generation report](PHASE_2_CODEX_GENERATION_REPORT.md).
 
-## Phase 3 — publishing workflow
+## Phase 3 — source collection and reviewed drafts
 
-Tistory Open API posting was discontinued per its official notice. Keep publishing manual unless a currently supported official alternative is verified. No login automation or scraping.
+- [x] Verify seven official RSS feeds with live HTTP requests; skip no feed by assumption
+- [x] Store source title, URL, publisher date, collection time, summary, category, and source name with URL de-duplication and cooldown
+- [x] Verify official source pages before prompt construction and treat their text as untrusted data
+- [x] Create Markdown draft metadata and validation state, save to SQLite, and keep drafts in human review
+- [x] Add a local dashboard for source list/detail, manual source entry, explicit generation-job preparation, and article preview
+- [x] Keep app-side AI, scheduler, image generation, auto-publishing, and Tistory publishing disabled; host Codex runner is manual and one-shot per job
+- [ ] Add authentication before any non-loopback exposure
+
+This phase does not post to Tistory. No Tistory login automation or scraping is used. See [Phase 3 report](PHASE_3_REPORT.md).
 
 ## Phase 4 — operations
 

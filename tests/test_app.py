@@ -64,8 +64,8 @@ def test_admin_dashboard_renders(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "BlogPilot" in response.text
-    assert "System status" in response.text
-    assert "Database" in response.text and "Healthy" in response.text
+    assert "시스템 상태" in response.text
+    assert "데이터베이스" in response.text and "정상" in response.text
 
 
 def test_article_data_can_be_saved_and_read(db_session_factory):
@@ -98,8 +98,11 @@ def test_alembic_upgrade_downgrade_upgrade(tmp_path):
     from sqlalchemy import create_engine, inspect
 
     engine = create_engine(env["DATABASE_URL"])
-    assert {"articles", "topics", "alembic_version"}.issubset(
+    assert {"articles", "topics", "alembic_version", "feed_sources", "source_items"}.issubset(
         set(inspect(engine).get_table_names())
+    )
+    assert {"meta_description", "tags", "generated_at", "validation_status"}.issubset(
+        {column["name"] for column in inspect(engine).get_columns("articles")}
     )
     engine.dispose()
 

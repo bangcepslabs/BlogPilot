@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ article.title }} · BlogPilot</title><link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet"><link href="/static/app.css" rel="stylesheet"></head>
+<body class="bg-light"><main class="container py-4"><p><a href="/articles">← 게시글 목록</a></p>
+<article class="card"><div class="card-body"><span class="badge text-bg-warning">관리자 검토 대기</span> <span class="badge text-bg-secondary">검증 {{ article.validation_status }}</span>
+<h1 class="h2 mt-3">{{ article.title }}</h1><p>{{ article.meta_description }}</p><p>카테고리: {{ article.category }} · 태그: {{ article.tags|join(', ') }}</p>
+<h2 class="h5">Markdown 본문</h2><pre class="border rounded bg-white p-3 text-wrap">{{ article.body }}</pre>
+<h2 class="h5">공식 출처</h2><ul>{% for citation in citations %}<li>{{ citation }}</li>{% else %}<li>연결된 출처 없음</li>{% endfor %}</ul>
+{% if validations %}<h2 class="h5 text-danger">검증 확인 필요</h2><ul>{% for result in validations %}<li>{{ result.details }}</li>{% endfor %}</ul>{% endif %}
+</div></article></main></body></html>

@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import models as _models  # noqa: F401  # register SQLAlchemy models
+from app.api.content_routes import router as content_router
 from app.api.routes import router
 from app.db.session import engine
 
@@ -27,6 +28,7 @@ def create_app() -> FastAPI:
     app.state.templates = Jinja2Templates(directory="app/templates")
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
     app.include_router(router)
+    app.include_router(content_router)
     return app
 
 
