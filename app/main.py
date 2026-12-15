@@ -1,0 +1,33 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from app.api.routes import router
+from app.db.session import engine
+from app.models import *
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    engine.dispose()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="BlogPilot",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.templates = Jinja2Templates(directory="app/templates")
+    app.mount("/static", StaticFiles(directory="app/static"), name="static")
+    app.include_router(router)
+    return app
+
+
+app = create_app()

@@ -1,0 +1,151 @@
+import socket
+import subprocess
+import sys
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+
+from app.core.config import Settings
+from app.db.session import get_db
+from app.main import create_app
+from app.models.article import Article, ArticleStatus
+from app.services.ai.providers import DisabledAIProvider, MockAIProvider
+
+
+def test_application_starts():
+    with TestClient(create_app()) as client:
+        assert client.get("/health").status_code == 200
+
+
+def test_health(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_ready(client):
+    response = client.get("/ready")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready", "database": "ok"}
+
+
+def test_readiness_fails_when_database_fails(client):
+    def broken_db():
+        class BrokenSession:
+            def execute(self, *_args, **_kwargs):
+                raise OperationalError("SELECT 1", {}, RuntimeError("database unavailable"))
+
+            def close(self):
+                pass
+
+        yield BrokenSession()
+
+    client.app.dependency_overrides[get_db] = broken_db
+    with TestClient(client.app, raise_server_exceptions=False) as failing_client:
+        response = failing_client.get("/ready")
+    assert response.status_code == 500
+
+
+def test_system_status_is_safe(client):
+    response = client.get("/api/v1/system/status")
+    assert response.status_code == 200
+    assert response.json()["ai_provider"] == "disabled"
+    assert response.json()["external_ai_enabled"] is False
+    assert response.json()["auto_publish"] is False
+    for forbidden in ("token", "ACCESS_TOKEN", "DATABASE_URL", "/srv/blogpilot", "secret"):
+        assert forbidden.lower() not in response.text.lower()
+
+
+def test_admin_dashboard_renders(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "BlogPilot" in response.text
+    assert "System status" in response.text
+    assert "Database" in response.text and "Healthy" in response.text
+
+
+def test_article_data_can_be_saved_and_read(db_session_factory):
+    with db_session_factory() as db:
+        article = Article(
+            title="Phase 1 verification fixture", body="temporary", status=ArticleStatus.DRAFT
+        )
+        db.add(article)
+        db.commit()
+        article_id = article.id
+    with db_session_factory() as db:
+        found = db.scalar(select(Article).where(Article.id == article_id))
+        assert found is not None and found.title == "Phase 1 verification fixture"
+        db.delete(found)
+        db.commit()
+
+
+def test_alembic_upgrade_downgrade_upgrade(tmp_path):
+    db_path = tmp_path / "migration.sqlite3"
+    env = {**__import__("os").environ, "DATABASE_URL": f"sqlite:///{db_path.as_posix()}"}
+    for action in ("upgrade", "downgrade", "upgrade"):
+        revision = "head" if action == "upgrade" else "base"
+        subprocess.run(
+            [sys.executable, "-m", "alembic", action, revision],
+            check=True,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    from sqlalchemy import create_engine, inspect
+
+    engine = create_engine(env["DATABASE_URL"])
+    assert {"articles", "topics", "alembic_version"}.issubset(
+        set(inspect(engine).get_table_names())
+    )
+    engine.dispose()
+
+
+def test_mock_provider_works_without_network():
+    assert "no network request" in MockAIProvider().generate("hello")
+
+
+def test_mock_provider_is_allowed_in_test_environment():
+    assert Settings(app_env="test", ai_provider="mock").ai_provider == "mock"
+
+
+@pytest.mark.parametrize("app_env", ["development", "production"])
+def test_mock_provider_is_rejected_outside_test_environment(app_env):
+    with pytest.raises(ValidationError, match="only in the test environment"):
+        Settings(app_env=app_env, ai_provider="mock")
+
+
+def test_disabled_provider_blocks_generation():
+    with pytest.raises(RuntimeError, match="disabled"):
+        DisabledAIProvider().generate("test")
+
+
+def test_application_and_providers_do_not_open_external_connections(client, monkeypatch):
+    def blocked(*_args, **_kwargs):
+        raise AssertionError("network connection attempted during offline tests")
+
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    monkeypatch.setattr(httpx.Client, "send", blocked)
+    assert client.get("/health").status_code == 200
+    with pytest.raises(RuntimeError, match="disabled"):
+        DisabledAIProvider().generate("offline only")
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        {"ai_external_requests_enabled": True},
+        {"allow_paid_api": True},
+        {"allow_api_fallback": True},
+        {"allow_auto_credit_purchase": True},
+        {"auto_publish": True},
+        {"image_generation": True},
+        {"ai_provider": "openai"},
+    ],
+)
+def test_unsafe_configuration_is_rejected(unsafe):
+    with pytest.raises(ValidationError):
+        Settings(**unsafe)
