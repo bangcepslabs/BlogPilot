@@ -6,7 +6,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.api.routes import router
 from app.db.session import engine
-from app.models import *
+from app import models as _models  # noqa: F401  # register SQLAlchemy models
 
 
 @asynccontextmanager

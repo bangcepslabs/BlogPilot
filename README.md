@@ -1,6 +1,6 @@
 # BlogPilot
 
-BlogPilot is a local-first foundation for administrator-reviewed blog drafts. Phase 1 contains a status dashboard, health/readiness endpoints, SQLite schema, and disabled/mock provider abstractions. It has no real AI provider, OAuth client, Tistory login, or publishing implementation.
+BlogPilot is a local-first foundation for administrator-reviewed blog drafts. Phase 1 contains a status dashboard, health/readiness endpoints, SQLite schema, and disabled/mock provider abstractions. Phase 2 adds a standalone Codex CLI subprocess adapter for isolated experiments; it is not connected to the admin routes or scheduler. There is no SIWC OAuth client, Tistory login, or publishing implementation.
 
 ## Local development
 
@@ -40,6 +40,6 @@ Run Ruff from a Python 3.12 development environment with `ruff check app tests m
 - `/ready`: database readiness
 - `/api/v1/system/status`: safe operational flags only
 
-AI defaults to disabled. The mock provider is accepted only when `APP_ENV=test`. External AI, paid API, fallback, automatic credit purchase, image generation, and auto-publishing settings fail closed. The admin app has no authentication yet; do not expose it outside localhost.
+AI defaults to disabled. The mock provider is accepted only when `APP_ENV=test`. `CodexProvider` requires the co-located official CLI to report ChatGPT authentication, strips API-key and custom API endpoint variables from its child environment, and runs once in a temporary read-only Git workspace. It has no automatic retry and returns only the final response file. The adapter is not exposed through the app, and the current Docker app does not contain Codex CLI or its login state. External AI, paid API, fallback, automatic credit purchase, image generation, and auto-publishing settings fail closed. The admin app has no authentication yet; do not expose it outside localhost.
 
-Tistory's Open API posting was discontinued; publishing remains manual unless a supported official alternative is verified. Phase 2 authentication and Phase 3 publishing are not implemented.
+Tistory's Open API posting was discontinued; publishing remains manual unless a supported official alternative is verified. SIWC research remains preserved in the Phase 2-1 documents. Codex CLI is the current prototype direction, but no real generation is enabled until blog-drafting support and account usage/credit conditions are confirmed. Keep scheduled generation disabled. See [Phase 2 Codex report](docs/PHASE_2_CODEX_REPORT.md).

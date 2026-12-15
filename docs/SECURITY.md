@@ -23,3 +23,19 @@
 ## Scope limits
 
 No PublicHub container/resource was visible in the selected local Docker context before or after. This says nothing about other Docker contexts or the Ubuntu server. Ubuntu was not accessed. No AI inference, OAuth exchange, paid API call, Tistory login/post, or production deployment occurred. Phase 1 completion and Git publish decision are in the Phase 1-10 report.
+
+## SIWC research boundary (2026-12-15)
+
+- SIWC registration, scope, session, refresh, model, inference, preview limitations, and the self-hosted VM pattern were reviewed from current official documentation. This was research/design only; no client ID was registered and no OAuth or API request was made.
+- The use of OAuth plan access with a recurring unattended blog scheduler is unresolved. A documented HTTP Responses route and preview exclusion of `background` do not conclusively answer whether scheduled requests are allowed. Keep scheduler and AI disabled until clarified.
+- ChatGPT account-level settings control app usage limits, permission to use credits after included limits, and automatic reload. The app cannot guarantee zero extra cost from code alone; no account settings were inspected or changed. Phase 2-2 remains blocked pending owner confirmation that app credit use and automatic reload are off.
+- Any future credential design must follow the documented owner-only local storage and single-host refresh ownership; no credentials currently exist in BlogPilot. Windows DPAPI ciphertext is not portable to Ubuntu. Use a separately protected transfer channel and server-side secret store; the Ubuntu key-storage design remains untested.
+- See [eligibility](SIWC_ELIGIBILITY.md), [auth design](SIWC_AUTH_DESIGN.md), [billing guard](AI_BILLING_GUARD.md), and [credential security](AI_CREDENTIAL_SECURITY.md).
+
+## Codex CLI subprocess prototype (2026-12-15)
+
+- The official Codex CLI is installed on the Windows development host and reports ChatGPT authentication. The CLI auth cache is not inspected, copied, mounted in Docker, or logged.
+- The subprocess adapter requires ChatGPT auth at invocation time, removes API keys and custom API-origin variables from the child environment, uses a fresh temporary Git repo, `--sandbox read-only`, ephemeral execution, and a finite timeout. It launches no retry and does not expose progress/error output to the caller.
+- The adapter is not wired to HTTP routes, a worker service, or APScheduler. The existing Docker app and data volume are unchanged. No public app interface can invoke the provider.
+- Codex tasks consume plan usage; if purchased credits are available, Codex may use them after included limits. No account usage, credit balance, or auto-reload setting was inspected. Do not run the provider until these are manually reviewed; do not accept a purchase or paid reset.
+- See [Phase 2 Codex report](PHASE_2_CODEX_REPORT.md) for official source review, tests, runtime boundary, and remaining issues.
