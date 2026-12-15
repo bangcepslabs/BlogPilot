@@ -64,7 +64,7 @@ System status response was inspected for secret values and internal paths; none 
 - Trivy `0.77.0` image scan, pinned by image digest and using the downloaded vulnerability DB: exit 0, no High/Critical findings. Scanner reported an Alpine EOL-list informational warning, not a vulnerability finding.
 - `pip-audit 2.10.1 -r requirements.lock`: completed successfully, no known vulnerabilities.
 - Gitleaks `8.30.1` workspace scan with redaction: exit 0; JSON findings `[]` (0 findings), scanned approximately 343 KB. Actual `.env`, credentials, SQLite database/sidecars, logs, backups, test data, virtual environments, caches, and evidence folders are ignored. `.env.example` contains placeholders only. `git check-ignore -v` confirmed ignore rules for `.env`, SQLite DB/sidecars, logs, and backups.
-- GitHub Actions reviewed: workflow grants `contents: read`; checkout and setup-python are pinned to commit SHA; Python 3.12, Ruff, Pytest, pip-audit, Compose validation, Docker build, and digest-pinned Trivy High/Critical fail gate are configured. Remote CI result is pending the conditional push and is not yet verified.
+- GitHub Actions reviewed: workflow grants `contents: read`; checkout and setup-python are pinned to commit SHA; Python 3.12, Ruff, Pytest, pip-audit, Compose validation, Docker build, and digest-pinned Trivy High/Critical fail gate are configured. Initial run [49556116766](https://github.com/bangcepslabs/BlogPilot/actions/runs/49556116766) failed at the bare `pytest` command because the console entry point did not add the checkout root to Python's import path (`ModuleNotFoundError: No module named 'app'`). Running `python -m pytest` against a clean source tree reproduced and resolved the import-path issue; the workflow was updated to use `python -m pytest`. A follow-up CI run is required before declaring remote CI successful.
 
 ## PublicHub and prohibited operations
 
@@ -76,7 +76,7 @@ Actual AI inference requests: **0**. OAuth logins/token exchanges: **0**. Paid A
 
 At the time of this report, the only previously tracked file was `LICENSE`; the project foundation files were untracked. `git status --short`, `git ls-files`, `git ls-files --others --exclude-standard`, `git check-ignore`, Gitleaks, and the workflow review were performed. No credential or runtime data file is included in the intended project file set. Files are explicitly staged only after a second staged-diff and secret scan.
 
-Commit and branch push are conditional on local required checks, all of which passed in this run. The exact requested commit message is `feat: initialize BlogPilot foundation and isolated Docker environment`. **Commit/push and GitHub Actions result are recorded below after the conditional publication step; no merge to `main` is authorized.**
+The requested conditional publication was performed after all local checks passed. Commit `cf0e6f95c98a5942a0b174d3484c0001ddfe1419` (`feat: initialize BlogPilot foundation and isolated Docker environment`) was pushed to `feature/phase-1-foundation`. Initial GitHub Actions run failed for the import-path issue above. Its CI-only fix is being recorded in a separate follow-up commit and pushed to the same branch. No merge to `main` is authorized.
 
 ## Remaining limits
 
@@ -84,4 +84,4 @@ Commit and branch push are conditional on local required checks, all of which pa
 - No authenticated public exposure review was possible because authentication is not implemented; service remains loopback-only.
 - Official documentation and the Debian advisory describe the observed package status at the time of this report. Re-run scans against current databases before a future release.
 - `docs/AI_AUTH_RESEARCH.md` has legacy character-encoding damage and must be repaired/revalidated before any Phase 2 authentication decision. This is not an authentication implementation.
-- No actual hosted GitHub Actions result exists until push; record its run URL and conclusion after the push. A failure blocks claiming end-to-end CI success and must be fixed without force-push.
+- The initial hosted GitHub Actions run failed; the CI-only correction is pushed separately and its follow-up run must be inspected before remote CI can be called successful. No force-push or merge was used.

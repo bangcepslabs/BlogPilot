@@ -18,7 +18,7 @@ jobs:
       - run: pip install pip-audit==2.10.1
       - run: pip-audit -r requirements.lock
       - run: ruff check app tests migrations
-      - run: pytest
+      - run: python -m pytest
       - run: cp .env.example .env
       - run: docker compose config --quiet
       - run: docker build -t blogpilot:ci .
