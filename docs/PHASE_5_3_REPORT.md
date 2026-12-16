@@ -55,6 +55,8 @@ ClipboardItem 또는 브라우저 Clipboard API가 없거나 권한이 거부되
 
 ## Git 및 남은 항목
 
-- 구현 및 문서 업데이트를 `feature/phase-5-automation`에 push한다. 마지막 CI 결과와 커밋 SHA는 결과 확인 후 여기에 기록한다.
+- 구현 커밋 `91e1e20ad22a2e18d3026a652cf06b60d70614ff`를 `feature/phase-5-automation`에 push했다.
+- GitHub Actions [CI 실행 49748300958](https://github.com/bangcepslabs/BlogPilot/actions/runs/49748300958)이 통과했다. 저장소 비밀정보 검사, pip-audit, Ruff, 전체 Pytest, Compose 설정, Docker 이미지 빌드 및 Trivy 검사가 모두 성공했다.
+- CI 경고: `actions/checkout`과 `actions/setup-python`이 Node.js 20 기반이라는 GitHub의 향후 런타임 전환 알림이 표시됐다. 작업은 성공했고 기능 검증에는 영향이 없다.
 - main 병합은 하지 않는다.
 - 미검증: 실제 브라우저 화면 및 Clipboard API 실행, 티스토리 기본모드 붙여넣기 호환성. 사용자 직접 검증 절차를 위에 기록했다.

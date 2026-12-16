@@ -190,3 +190,7 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 - Phase 5-3 전후 DB는 `blogpilot_data` named volume을 그대로 사용한다. 사전 SQLite 백업은 `local-artifacts/phase53-before.sqlite3`(Git 무시 대상)이며, 적용 전후 DB migration `0004_legacy_posts`, integrity `ok`, 소재 91건·게시글 1건·작업 1건, Copilot Fusion `REVIEW_PENDING`/`NOT_PUBLISHED`를 확인했다. 이번 단계는 DB 스키마 변경이 없다.
 - Pytest 61 passed, Ruff/pip-audit/Gitleaks/Trivy 검증 결과와 GitHub Actions는 [Phase 5-3 보고서](PHASE_5_3_REPORT.md)에 기록한다.
 - CUA browser access host가 unavailable을 반환해 실제 편집기 브라우저 및 티스토리 기본모드 붙여넣기는 **미검증**이다. 보고서의 사용자 직접 점검 절차를 따른다. 실제 AI 추론은 0회다.
+
+## Phase 5-3 final CI status
+
+Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature branch, and [GitHub Actions run 49748300958](https://github.com/bangcepslabs/BlogPilot/actions/runs/49748300958) passed. Pytest (61), Ruff, pip-audit, Gitleaks, and Trivy passed. The CUA browser host was unavailable, so the actual editor, Clipboard API, and Tistory Basic mode paste remain unverified. Manual steps are in [the Phase 5-3 report](PHASE_5_3_REPORT.md). Actual AI requests: 0.

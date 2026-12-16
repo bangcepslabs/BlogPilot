@@ -61,3 +61,7 @@ Actual Codex generation remains opt-in and was not executed in this phase. No pr
 - [ ] Keep real Codex requests opt-in and automatic generation, external AI fallback, Tistory publishing, and production deployment disabled
 
 Phase 5-3 keeps the existing FastAPI/Jinja2 and SQLite runtime and does not make a real AI request. See [Phase 5-3 report](PHASE_5_3_REPORT.md) for implementation and verification details.
+
+## Phase 5-3 completion
+
+Rich Tistory copy, editor usability updates, and content prompt quality criteria are implemented. Local and CI checks passed. Browser clipboard behavior and paste formatting in Tistory Basic mode remain user verification items. See [the Phase 5-3 report](PHASE_5_3_REPORT.md).
