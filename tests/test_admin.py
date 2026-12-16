@@ -24,6 +24,8 @@ def test_unauthenticated_admin_routes_are_blocked(monkeypatch):
         with TestClient(create_app()) as client:
             assert client.get("/articles", follow_redirects=False).status_code == 303
             assert client.get("/api/v1/admin/articles").status_code == 401
+            assert client.get("/articles/1/tistory", follow_redirects=False).status_code == 303
+            assert client.post("/articles/1/tistory/prepare", follow_redirects=False).status_code == 303
             health = client.get("/health")
             assert health.json() == {"status": "ok"}
             assert "set-cookie" not in health.headers
@@ -43,6 +45,7 @@ def test_login_csrf_and_logout(monkeypatch, client):
         csrf = page.text.split('name="_csrf" value="')[1].split('"')[0]
         assert client.post("/login", data={"_csrf": csrf, "password": password}, follow_redirects=False).status_code == 303
         assert client.get("/articles").status_code == 200
+        assert client.post("/articles/1/tistory/prepare", follow_redirects=False).status_code == 403
         assert client.post("/logout", data={"_csrf": csrf}, follow_redirects=False).status_code == 303
         assert client.get("/articles", follow_redirects=False).status_code == 303
     finally:

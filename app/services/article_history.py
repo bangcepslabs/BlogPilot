@@ -19,6 +19,8 @@ def record_article_history(db: Session, article: Article, action: str) -> None:
             "tags": article.tags,
             "status": article.status.value,
             "publication_status": article.publication_status,
+            "publication_url": article.publication_url,
+            "fact_checked_at": article.fact_checked_at.isoformat() if article.fact_checked_at else None,
             "sources": [source.citation for source in sources],
         },
         ensure_ascii=False,

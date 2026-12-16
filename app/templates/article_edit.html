@@ -33,6 +33,7 @@
       <span>검토 상태: <strong>{{ article.status.value|status_ko }}</strong></span>
       <span class="text-secondary">·</span><span>티스토리 발행: <strong>{{ article.publication_status|status_ko }}</strong></span>
       <span class="text-secondary">·</span><span>자동 검증: <strong>{{ article.validation_status|status_ko }}</strong></span>
+      <span class="text-secondary">·</span><span>사실 확인: <strong>{% if article.fact_checked_at %}관리자 원문 대조 완료 · {{ article.fact_checked_at|kst }}{% else %}확인 전{% endif %}</strong></span>
     </div>
   </section>
 
@@ -40,6 +41,8 @@
   {% if request.query_params.get('approved') %}<div class="alert alert-success" role="status">편집 승인을 기록했다. 티스토리 발행 상태는 별도로 유지한다.</div>{% endif %}
   {% if request.query_params.get('rejected') %}<div class="alert alert-warning" role="status">게시글을 반려했다.</div>{% endif %}
   {% if request.query_params.get('restored') %}<div class="alert alert-success" role="status">게시글을 복구했다.</div>{% endif %}
+  {% if request.query_params.get('fact_checked') %}<div class="alert alert-success" role="status">관리자가 공식 출처와 핵심 사실을 대조했다고 기록했다.</div>{% endif %}
+  {% if request.query_params.get('publication_updated') %}<div class="alert alert-success" role="status">티스토리 발행 결과 및 이력을 저장했다.</div>{% endif %}
   <div id="editor-notice" class="alert d-none" role="status" aria-live="polite"></div>
   <div id="html-source-fallback-wrap" class="d-none mb-3"><label class="form-label" for="html-source-fallback">복사할 HTML 소스</label><textarea id="html-source-fallback" class="form-control" rows="5" readonly></textarea></div>
 
@@ -65,6 +68,17 @@
         <button class="btn btn-success btn-sm" type="submit" form="approve-form">검토 승인</button>
         <button class="btn btn-warning btn-sm" type="submit" form="reject-form">반려</button>
         <button class="btn btn-outline-danger btn-sm" type="submit" form="delete-form">휴지통으로 이동</button>
+        {% if article.status.value == 'APPROVED' and not article.fact_checked_at %}
+        <form method="post" action="/articles/{{ article.id }}/fact-check" onsubmit="return confirm('공식 출처와 글의 핵심 사실을 직접 대조했습니까? 자동 형식 검사는 팩트체크를 대신하지 않는다.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-outline-success btn-sm">원문 대조 완료 기록</button></form>
+        {% endif %}
+        {% if article.status.value == 'APPROVED' and article.fact_checked_at and article.publication_status == 'NOT_PUBLISHED' %}
+        <form method="post" action="/articles/{{ article.id }}/tistory/prepare"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary btn-sm">티스토리 작성 준비</button></form>
+        {% elif article.publication_status in ['PUBLISH_PENDING', 'PUBLISH_UNCERTAIN'] %}
+        <a class="btn btn-primary btn-sm" href="/articles/{{ article.id }}/tistory">{% if article.publication_status == 'PUBLISH_UNCERTAIN' %}티스토리 결과 확인{% else %}티스토리 작성 이어가기{% endif %}</a>
+        {% elif article.publication_status == 'PUBLISH_FAILED' and article.status.value == 'APPROVED' and article.fact_checked_at %}
+        <a class="btn btn-primary btn-sm" href="/articles/{{ article.id }}/tistory">중복 확인 후 재작성</a>
+        {% endif %}
+        {% if article.publication_url %}<a class="btn btn-outline-success btn-sm" href="{{ article.publication_url }}" target="_blank" rel="noopener noreferrer">확인된 티스토리 게시글</a>{% endif %}
       </div>
     </div>
 
@@ -96,7 +110,8 @@
     </div>
   </form>
 
-  <section class="card mt-4"><div class="card-body"><h2 class="h5">변경 및 검토 이력</h2><ul class="mb-0">{% for item in history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.action|status_ko }}</li>{% else %}<li>이력이 없다.</li>{% endfor %}</ul></div></section>
+  <section class="card mt-4"><div class="card-body"><h2 class="h5">티스토리 발행 이력</h2><ul class="mb-0">{% for item in publication_history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.outcome|status_ko }}{% if item.details %} · {{ item.details }}{% endif %}</li>{% else %}<li>발행 이력이 없다.</li>{% endfor %}</ul></div></section>
+  <section class="card mt-3"><div class="card-body"><h2 class="h5">변경 및 검토 이력</h2><ul class="mb-0">{% for item in history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.action|status_ko }}</li>{% else %}<li>이력이 없다.</li>{% endfor %}</ul></div></section>
 </main>
 <script>
 (() => {
