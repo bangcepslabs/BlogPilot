@@ -87,8 +87,20 @@ The host runner uses the official CLI's existing ChatGPT login and makes no API-
 
 To prepare a Windows host for an explicitly approved manual job, install Node.js/npm, install the official [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) with `npm install -g @openai/codex`, then run `codex --version`, `codex login` and choose **Sign in with ChatGPT**, and `codex login status`. Do not use API-key login. Check ChatGPT usage, purchased credits, and automatic reload before each real generation; a CLI login alone does not confirm billing conditions. Codex is intended as a coding agent. BlogPilot's prior one-off drafting trial does not establish general support for unattended or scheduled content generation.
 
-The admin app has no authentication yet. Docker binds to `127.0.0.1`; do not expose it outside localhost. The `scripts/run_codex_job.py` host-to-container bridge is a manual, one-time job handoff and does not mount the Docker socket or copy Codex credentials into the container.
+Docker binds to `127.0.0.1`; do not expose it outside localhost. The `scripts/run_codex_job.py` host-to-container bridge is a manual, one-time job handoff and does not mount the Docker socket or copy Codex credentials into the container.
 
 Tistory's Open API posting was discontinued; publishing remains manual. SIWC research remains preserved in the Phase 2-1 documents. See [Phase 2 Codex report](docs/PHASE_2_CODEX_REPORT.md), [Phase 2 generation report](docs/PHASE_2_CODEX_GENERATION_REPORT.md), and [Phase 3 report](docs/PHASE_3_REPORT.md).
 
 For implementation status and the Phase 4 handoff plan, see [Development handoff](docs/DEVELOPMENT_HANDOFF.md).
+
+## Administrator setup and Phase 4 review
+
+The admin UI and management APIs require a single local administrator session. There is no built-in password or session key. On a new checkout, install the locked Python dependencies, run `python scripts/create_admin_secrets.py`, and place its three output lines in the ignored `.env` file. The helper prompts for a 14-character-or-longer password and stores only its scrypt hash. Never commit or share `.env` values. Recreate the app with `docker compose up --build -d` after changing them. Keep the Compose port bound to `127.0.0.1:8091`.
+
+Sessions are signed, HTTP-only, SameSite=Strict, and expire after 30 minutes by default. Login failures are limited to five attempts per client address per 15 minutes. Admin state-changing form and JSON requests require a CSRF token. `/health`, `/ready`, and the non-sensitive system status remain available without a login. If administrator credentials are not configured, the login page stays disabled.
+
+Open `http://127.0.0.1:8091` and sign in. The article manager supports search, status filters, Markdown editing and preview, SEO metadata, category, 5–10 tags, source citations, approval, rejection, soft deletion and restore, revision history, HTML/Markdown downloads, and copy actions. Approval means editorial approval only. `publication_status` remains `NOT_PUBLISHED` until a future separately authorized publishing feature exists. Editing an approved article returns it to `REVIEW_PENDING`.
+
+To prepare a generation request, select a collected source and submit its request. The app verifies the official source and queues one request without invoking AI. The Windows host worker uses the existing `CodexProvider`, official CLI ChatGPT login, `shell=False`, a read-only sandbox, and a timeout. After an administrator has personally checked included usage, purchased credits, and automatic reload and explicitly chosen to run one job, set `BLOGPILOT_WORKER_TOKEN` in the host PowerShell session and run `python scripts/run_codex_job.py --next`. This is a one-job invocation with no retry. It will not poll indefinitely. Never put the token or CLI login data into the repository or Docker container. API-key and paid API fallback, scheduling, image generation, and Tistory publishing are disabled.
+
+Markdown preview and exports use a small built-in renderer. Text is HTML-escaped, only safe HTTP(S) links are rendered, and generated content remains untrusted until a person reviews it. Automated numeric and source checks do not count as fact-checking.

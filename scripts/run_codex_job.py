@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -10,6 +12,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from app.services.ai.providers import CodexProvider
 
 BASE_URL = "http://127.0.0.1:8091"
+WORKER_TOKEN = os.environ.get("BLOGPILOT_WORKER_TOKEN", "")
 OPENER = build_opener(ProxyHandler({}))
 
 
@@ -19,23 +22,53 @@ def api_json(path: str, *, method: str, payload: dict | None = None) -> dict:
         f"{BASE_URL}{path}",
         data=body,
         method=method,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {WORKER_TOKEN}"},
     )
     with OPENER.open(request, timeout=15) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
 def main() -> int:
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
-        print("Usage: python scripts/run_codex_job.py JOB_ID")
+    if len(sys.argv) != 2 or (not sys.argv[1].isdigit() and sys.argv[1] != "--next"):
+        print("Usage: python scripts/run_codex_job.py JOB_ID|--next")
         return 2
-    job_id = int(sys.argv[1])
+    if not WORKER_TOKEN:
+        print("Set BLOGPILOT_WORKER_TOKEN before running the host worker.")
+        return 2
+    provider = CodexProvider(timeout_seconds=180)
+    available = shutil.which("codex") is not None
+    authenticated = False
+    if available:
+        try:
+            provider._require_chatgpt_login()
+            authenticated = True
+        except RuntimeError:
+            pass
     try:
-        claim = api_json(f"/api/v1/generation-jobs/{job_id}/claim", method="POST", payload={})
+        api_json("/api/v1/worker/status", method="POST", payload={
+            "available": available, "chatgpt_authenticated": authenticated,
+        })
+    except (HTTPError, URLError, OSError, ValueError) as exc:
+        print(f"Host worker could not report status ({type(exc).__name__}).")
+        return 1
+    if not available or not authenticated:
+        print("Codex CLI or ChatGPT authentication is unavailable; no generation was started.")
+        return 1
+    job_id: int | None = None
+    try:
+        if sys.argv[1] == "--next":
+            claim = api_json("/api/v1/worker/claim-next", method="POST", payload={})
+            if claim.get("status") == "idle":
+                print("No generation jobs are waiting.")
+                return 0
+            job_id = int(claim["job_id"])
+        else:
+            job_id = int(sys.argv[1])
+            claim = api_json(f"/api/v1/generation-jobs/{job_id}/claim", method="POST", payload={})
         if claim.get("status") != "HOST_CLI_RUNNING":
             print("Job was not claimed; no Codex request was sent.")
             return 1
-        output = CodexProvider(timeout_seconds=180).generate(claim["prompt"])
+        output = provider.generate(claim["prompt"])
         result = api_json(
             f"/api/v1/generation-jobs/{job_id}/complete",
             method="POST",
@@ -49,7 +82,8 @@ def main() -> int:
         return 1
     except (HTTPError, URLError, OSError, KeyError, ValueError, RuntimeError) as exc:
         try:
-            api_json(f"/api/v1/generation-jobs/{job_id}/fail", method="POST", payload={})
+            if job_id is not None:
+                api_json(f"/api/v1/generation-jobs/{job_id}/fail", method="POST", payload={})
         except (HTTPError, URLError, OSError, ValueError):
             pass
         print(f"Manual generation stopped ({type(exc).__name__}); no automatic retry was attempted.")

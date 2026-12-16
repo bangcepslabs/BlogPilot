@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -22,6 +22,7 @@ from app.schemas.content import (
     ManualSourceCreate,
     SourceItemResponse,
 )
+from app.services.article_history import record_article_history
 from app.services.research.feeds import FEEDS, collect_feeds, seed_feeds
 from app.services.research.generation import (
     complete_generation_job,
@@ -153,6 +154,12 @@ def add_manual_source(data: ManualSourceCreate, db: Annotated[Session, Depends(g
 
 @router.post("/api/v1/generation-jobs", response_model=GenerationJobResponse, status_code=201)
 def create_generation_job(data: GenerationJobCreate, db: Annotated[Session, Depends(get_db)]):
+    pending = db.scalar(select(GenerationJob.id).where(
+        GenerationJob.source_item_id == data.source_item_id,
+        GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
+    ).limit(1))
+    if pending is not None:
+        raise HTTPException(status_code=409, detail="A generation request already exists for this source")
     try:
         with httpx.Client(timeout=httpx.Timeout(10.0), follow_redirects=False) as client:
             job = request_generation_job(db, data.source_item_id, client=client)
@@ -173,9 +180,12 @@ def generation_job_detail(job_id: int, db: Annotated[Session, Depends(get_db)]):
 
 @router.post("/api/v1/generation-jobs/{job_id}/claim")
 def claim_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
+    running = exists(select(GenerationJob.id).where(
+        GenerationJob.status == "HOST_CLI_RUNNING", GenerationJob.id != job_id
+    ))
     result = db.execute(
         update(GenerationJob)
-        .where(GenerationJob.id == job_id, GenerationJob.status == "AWAITING_HOST_CLI")
+        .where(GenerationJob.id == job_id, GenerationJob.status == "AWAITING_HOST_CLI", ~running)
         .values(status="HOST_CLI_RUNNING")
     )
     if result.rowcount != 1:
@@ -239,6 +249,7 @@ def add_manual_article(data: ManualArticleCreate, db: Annotated[Session, Depends
         ArticleSource(article_id=article.id, citation=f"{urlparse(url).hostname} | {url}")
         for url in data.official_sources
     )
+    record_article_history(db, article, "CREATED")
     db.commit()
     db.refresh(article)
     return _article_data(article)
@@ -267,7 +278,7 @@ def source_page(request: Request, item_id: int, db: Annotated[Session, Depends(g
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="source_detail.html",
-        context={"source": item, "recent_72h": _recent(item)},
+        context={"source": item, "recent_72h": _recent(item), "csrf_token": request.state.csrf_token},
     )
 
 
@@ -323,7 +334,7 @@ def generation_request_page(
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="generation_request.html",
-        context={"source": item},
+        context={"source": item, "csrf_token": request.state.csrf_token},
     )
 
 
@@ -332,6 +343,12 @@ def create_from_dashboard(
     source_item_id: Annotated[int, Form()], db: Annotated[Session, Depends(get_db)]
 ):
     try:
+        pending = db.scalar(select(GenerationJob.id).where(
+            GenerationJob.source_item_id == source_item_id,
+            GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
+        ).limit(1))
+        if pending is not None:
+            return RedirectResponse(url=f"/generation-jobs/{pending}", status_code=303)
         with httpx.Client(timeout=httpx.Timeout(10.0), follow_redirects=False) as client:
             job = request_generation_job(db, source_item_id, client=client)
     except (LookupError, httpx.HTTPError, ValueError):
@@ -348,7 +365,7 @@ def generation_job_page(request: Request, job_id: int, db: Annotated[Session, De
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="generation_job.html",
-        context={"job": job, "source": source},
+        context={"job": job, "source": source, "csrf_token": request.state.csrf_token},
     )
 
 
@@ -374,5 +391,5 @@ def article_preview_page(
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="article_preview.html",
-        context={"article": article, "citations": citations, "validations": validations},
+        context={"article": article, "citations": citations, "validations": validations, "csrf_token": request.state.csrf_token},
     )

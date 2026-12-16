@@ -70,5 +70,6 @@ def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
             "feed_options": FEEDS,
             "articles": articles,
             "jobs": jobs,
+            "csrf_token": request.state.csrf_token,
         },
     )

@@ -2,7 +2,7 @@ import enum
 from datetime import UTC, datetime
 
 from sqlalchemy import JSON, DateTime, Enum, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 
@@ -38,3 +38,7 @@ class Article(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+    publication_status: Mapped[str] = mapped_column(String(40), default="NOT_PUBLISHED")
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sources = relationship("ArticleSource", back_populates="article", cascade="all, delete-orphan")

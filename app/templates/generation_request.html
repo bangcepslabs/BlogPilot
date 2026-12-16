@@ -6,6 +6,6 @@
     <h1 class="h3">수동 Codex 생성 요청</h1>
     <p>선택한 공식 출처를 다시 확인한 뒤, 호스트 CLI에 전달할 프롬프트를 만든다. 이 단계에서는 AI 요청을 보내지 않는다.</p>
     <h2 class="h5">소재</h2><p>{{ source.title }} · {{ source.source_name }}</p>
-    <form method="post" action="/generation-jobs/new"><input type="hidden" name="source_item_id" value="{{ source.id }}"><button class="btn btn-primary">요청서 저장</button></form>
+    <form method="post" action="/generation-jobs/new"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="source_item_id" value="{{ source.id }}"><button class="btn btn-primary">생성 요청 등록</button></form>
   </div></section>
 </main></body></html>

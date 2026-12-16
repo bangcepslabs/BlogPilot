@@ -10,7 +10,7 @@
     <p>{{ source.summary or '요약 없음' }}</p>
     <p><a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">공식 원문 열기</a></p>
     {% if request.query_params.get('generation') %}<div class="alert alert-warning">공식 원문 확인에 실패했다. Codex 요청은 생성되지 않았다.</div>{% endif %}
-    <form method="post" action="/sources/{{ source.id }}/generate"><button class="btn btn-primary">생성 요청 준비</button></form>
+    <form method="post" action="/sources/{{ source.id }}/generate"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary">생성 요청 준비</button></form>
     <p class="form-text mt-2">이 동작은 Codex를 실행하지 않는다. 호스트 CLI 수동 실행을 위한 요청만 준비한다.</p>
   </div></article>
 </main></body></html>

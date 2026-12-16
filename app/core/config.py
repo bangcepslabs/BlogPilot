@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = False
     auto_publish: bool = False
     image_generation: bool = False
+    admin_password_hash: str = ""
+    app_session_secret: str = ""
+    worker_token: str = ""
+    session_max_age_seconds: int = Field(default=1800, ge=300, le=86400)
 
     @field_validator("ai_provider")
     @classmethod

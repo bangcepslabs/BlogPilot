@@ -101,7 +101,7 @@ def test_alembic_upgrade_downgrade_upgrade(tmp_path):
     assert {"articles", "topics", "alembic_version", "feed_sources", "source_items"}.issubset(
         set(inspect(engine).get_table_names())
     )
-    assert {"meta_description", "tags", "generated_at", "validation_status"}.issubset(
+    assert {"meta_description", "tags", "generated_at", "validation_status", "publication_status", "deleted_at", "approved_at"}.issubset(
         {column["name"] for column in inspect(engine).get_columns("articles")}
     )
     engine.dispose()

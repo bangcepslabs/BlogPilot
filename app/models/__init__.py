@@ -1,5 +1,6 @@
 from app.models.article import Article, ArticleStatus
 from app.models.records import (
+    ArticleRevision,
     ArticleSource,
     AuditLog,
     FeedSource,
@@ -12,6 +13,7 @@ from app.models.records import (
 
 __all__ = [
     "Article",
+    "ArticleRevision",
     "ArticleSource",
     "ArticleStatus",
     "AuditLog",

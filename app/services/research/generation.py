@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models.article import Article, ArticleStatus
 from app.models.records import ArticleSource, GenerationJob, SourceItem, ValidationResult
+from app.services.article_history import record_article_history
 from app.services.research.feeds import FEEDS
 
 MAX_SOURCE_BYTES = 1_500_000
@@ -281,6 +282,7 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
         db.add(
             ValidationResult(article_id=article.id, result="NEEDS_REVIEW", details="\n".join(errors))
         )
+    record_article_history(db, article, "CREATED")
     job.status = "REVIEW_PENDING"
     job.error_message = "\n".join(errors)
     db.commit()

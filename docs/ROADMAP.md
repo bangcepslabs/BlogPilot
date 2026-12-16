@@ -41,4 +41,13 @@ This phase does not post to Tistory. No Tistory login automation or scraping is 
 
 ## Phase 4 — operations
 
-Review backup, restore, patching, access control, and monitoring before separately authorized deployment. No production deployment occurred.
+- [x] Add single-admin password-hash authentication, signed expiring sessions, login throttling, and CSRF protection while keeping health routes safe
+- [x] Manage drafts through search/filter, Markdown and SEO edits, source changes, approval/rejection, soft deletion and restore, and revision history
+- [x] Keep editorial approval separate from Tistory publication state; editing approved content returns it to review
+- [x] Export safe HTML and Markdown and copy HTML and metadata without a CDN dependency
+- [x] Reuse the Phase 2 CodexProvider through an authenticated, one-job host worker claim/result API with duplicate and concurrency guards
+- [ ] Configure a local administrator password and secrets in the ignored `.env` before local use
+- [ ] Review CI results after the Phase 4 branch is pushed
+- [ ] Review backup, restore, patching, access control, and monitoring before separately authorized deployment
+
+Actual Codex generation remains opt-in and was not executed in this phase. No production deployment, Tistory login, or publishing occurred.

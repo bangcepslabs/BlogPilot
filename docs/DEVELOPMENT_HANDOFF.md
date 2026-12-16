@@ -14,7 +14,7 @@ AI 추론 요청은 Phase 2의 사용자가 승인한 수동 테스트 1회 이�
 
 ## 현재 개발 상태
 
-현재 단계는 **Phase 3 — 소재 수집 및 검토 대기 초안 기반**이다. 구현과 로컬 검증은 완료했다. 이번 작업에서 Phase 3 변경과 인수인계 자료를 현재 feature 브랜치에 백업하며, GitHub Actions는 push 이후 실행된다. 최종 커밋 SHA와 CI 결과는 작업 완료 보고에 기록한다.
+현재 단계는 **Phase 4 — 관리자 인증 및 게시글 관리 구현**이다. Phase 3 기준 커밋 `c5dd35ff2385acfa8bf54a648590ff588f997442`에서 `feature/phase-4-article-management` 브랜치로 분기했다. 기존 Docker 데이터 볼륨을 보존했고 Phase 3 기준 테스트 40개와 Phase 4 추가 테스트를 확인했다. 최신 브랜치 CI는 push 전이므로 미확인이다. 자세한 결과는 [Phase 4 report](PHASE_4_REPORT.md)에 기록한다.
 
 구현 완료:
 
@@ -23,6 +23,9 @@ AI 추론 요청은 Phase 2의 사용자가 승인한 수동 테스트 1회 이�
 - 공식 원문 재확인 및 생성 프롬프트/작업 내역 저장
 - Mock 기반 검증, 구조화 응답 검사, 인용/날짜/버전/CVE 비교, `NEEDS_REVIEW` 표시
 - SQLite 게시글·소재·생성 작업 관리, 관리자 목록·상세·미리보기, 기존 FastAPI 초안 저장
+- 단일 관리자용 scrypt 비밀번호 해시, HMAC 서명 세션, 로그인 제한 및 CSRF 검증. 초기 해시/세션/worker 비밀값은 사용자가 `.env`에 설정해야 하며 기본 비밀번호는 없다.
+- 게시글 검색·필터, Markdown 편집/미리보기, SEO·카테고리·태그·출처 편집, 승인·반려·복구 가능한 삭제, 수정·검토 이력, HTML/Markdown 내보내기
+- 승인 상태와 `publication_status=NOT_PUBLISHED`를 분리. 승인된 글을 편집하면 `REVIEW_PENDING`으로 전환한다.
 - 수동으로 실행하는 Windows host Codex CLI 인계 스크립트. 웹 앱은 CLI를 실행하지 않고 인증정보도 컨테이너에 복사하지 않는다.
 - 게시글은 모두 `REVIEW_PENDING`; 스케줄러, 외부 AI, 자동 게시, 이미지 생성은 비활성
 
@@ -49,7 +52,7 @@ Compose 격리 이름:
 | 볼륨 | `blogpilot_data` |
 | 관리자 URL | `http://127.0.0.1:8091` |
 
-compose 설정은 저장소 상대 경로를 사용하므로 작업 폴더를 특정 드라이브에 두지 않아도 된다. Docker는 1 CPU, 512 MiB 메모리, PID 100, 10 MiB × 3 로그 제한, non-root, read-only root FS, capability drop 및 loopback 바인딩을 적용한다. Docker socket, privileged, host network는 사용하지 않는다. 관리자 인증은 아직 없어 loopback 외부로 공개하지 않는다.
+compose 설정은 저장소 상대 경로를 사용하므로 작업 폴더를 특정 드라이브에 두지 않아도 된다. Docker는 1 CPU, 512 MiB 메모리, PID 100, 10 MiB × 3 로그 제한, non-root, read-only root FS, capability drop 및 loopback 바인딩을 적용한다. Docker socket, privileged, host network는 사용하지 않는다. 포트 공개 범위를 변경하지 않는다. `.env`의 관리자 비밀번호 해시와 세션 비밀키 설정이 없으면 로그인할 수 없다.
 
 ## 구조
 
@@ -150,14 +153,10 @@ API key 방식은 사용하지 않는다. 로그인 상태가 유료 API 사용 
 
 Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, API key/OAuth token, 계정 정보, Docker 자격증명, 운영 서버 접속정보, SQLite DB/WAL/SHM, 로그, 가상환경, cache, backup, evidence/screenshot을 넣지 않는다. Gitleaks는 현재 작업 트리에서 누출을 찾지 못했다. 기존 FastAPI 초안 `drafts/fastapi-health-check-api-2026-12-15.md`는 검토 결과 비밀정보가 없고 초안 저장/미리보기 회귀 자료라 포함한다.
 
-## Phase 4 계획 및 시작 조건
+## Phase 4 설정 및 제한
 
-Phase 4는 운영 준비 및 관리자 검토 기능을 위한 계획 단계다.
+처음 실행하기 전에 README의 관리자 초기 설정을 완료한다. `python scripts/create_admin_secrets.py`는 비밀번호를 scrypt 해시로 변환하고 별도의 세션/worker 비밀값을 출력한다. 세 값은 `.env`에만 보관한다. 자동 설정이나 기본 암호는 없다.
 
-1. 관리자 인증과 세션 보호를 설계·구현하고, 기본 loopback 노출 경계를 유지한다.
-2. 검토 대기 초안의 편집, 승인/반려, 감사 이력과 마크다운/HTML 내보내기 경로를 구현한다. 승인만으로 Tistory에 게시하지 않는다.
-3. DB backup/restore, migration 복구, 접근 제어와 모니터링을 시험하고 문서화한다.
-4. CI, 의존성 및 Docker 이미지 스캔을 반복한다. 현재 앱 이미지 Trivy 재검사는 아직 미검증이다.
-5. 운영 배포나 게시 연동은 공식 지원 경로, 과금 조건, 승인 범위가 별도 확인될 때까지 진행하지 않는다.
+실제 Codex 추론은 이 작업에서 실행하지 않았다. 필요하면 계정의 포함 사용량, 구매 크레딧, 자동 재충전을 확인하고 사용자가 직접 승인한 경우에만 Windows host에서 `BLOGPILOT_WORKER_TOKEN`을 설정한 뒤 `python scripts/run_codex_job.py --next`를 실행한다. 한 번에 한 작업만 claim하며 실패 자동 재시도는 하지 않는다. Tistory 로그인/게시, 무인 예약, 유료 API fallback, Docker socket 연결은 구현하지 않았다.
 
-Phase 4 개발 시작 전에는 새 PC에서 올바른 feature 브랜치와 원격 HEAD를 확인하고, Compose health/readiness, 40개 테스트, Ruff를 통과시킨다. Phase 3 CI URL과 현재 이미지 취약점 재검사 결과를 확인한 뒤 남은 보안 항목을 분리해 해결한다. 관리자 인증이 준비되기 전에는 UI를 외부에 노출하지 않는다.
+CI와 최종 이미지 취약점 결과는 Phase 4 브랜치 push 후 별도로 확인한다. main 병합이나 운영 배포는 수행하지 않는다.

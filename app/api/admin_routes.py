@@ -1,0 +1,337 @@
+from __future__ import annotations
+
+import html
+from datetime import UTC, datetime
+from typing import Annotated
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy import exists, or_, select, update
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.db.session import get_db
+from app.models.article import Article, ArticleStatus
+from app.models.records import ArticleRevision, ArticleSource, GenerationJob
+from app.schemas.admin import ArticleUpdate
+from app.security import clear_login_failures, login_allowed, record_login_failure, verify_password
+from app.services.article_history import record_article_history
+from app.services.markdown_export import markdown_to_safe_html
+
+router = APIRouter()
+WORKER_STATUS = {"available": False, "chatgpt_authenticated": False, "checked_at": None}
+
+
+def _history(db: Session, article: Article, action: str) -> None:
+    record_article_history(db, article, action)
+
+
+def _get_article(db: Session, article_id: int, *, include_deleted: bool = False) -> Article:
+    article = db.get(Article, article_id)
+    if article is None or (article.deleted_at and not include_deleted):
+        raise HTTPException(status_code=404, detail="Article not found")
+    return article
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    configured = bool(get_settings().admin_password_hash and len(get_settings().app_session_secret) >= 32)
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"csrf_token": request.state.csrf_token, "configured": configured},
+    )
+
+
+@router.post("/login")
+def login_submit(
+    request: Request,
+    password: Annotated[str, Form(max_length=256)],
+):
+    cfg = get_settings()
+    if not cfg.admin_password_hash or len(cfg.app_session_secret) < 32:
+        raise HTTPException(status_code=503, detail="Administrator credentials are not configured")
+    remote = request.client.host if request.client else "unknown"
+    if not login_allowed(remote):
+        raise HTTPException(status_code=429, detail="Too many failed login attempts. Try again later.")
+    if not verify_password(password, cfg.admin_password_hash):
+        record_login_failure(remote)
+        return RedirectResponse("/login?error=invalid", status_code=303)
+    clear_login_failures(remote)
+    request.state.session = {"admin": True, "csrf": request.state.csrf_token}
+    response = RedirectResponse("/", status_code=303)
+    return response
+
+
+@router.post("/logout")
+def logout(request: Request):
+    request.state.session = {"csrf": request.state.csrf_token}
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie("blogpilot_session", path="/")
+    return response
+
+
+@router.get("/articles", response_class=HTMLResponse)
+def article_admin_list(
+    request: Request,
+    q: str = "",
+    status: str = "",
+    trash: bool = False,
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    query = select(Article)
+    query = query.where(Article.deleted_at.is_not(None) if trash else Article.deleted_at.is_(None))
+    if status in {item.value for item in ArticleStatus}:
+        query = query.where(Article.status == ArticleStatus(status))
+    if q.strip():
+        query = query.where(or_(Article.title.ilike(f"%{q.strip()}%"), Article.body.ilike(f"%{q.strip()}%")))
+    articles = list(db.scalars(query.order_by(Article.updated_at.desc()).limit(200)))
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="articles.html",
+        context={"articles": articles, "q": q, "status_filter": status, "trash": trash,
+                 "csrf_token": request.state.csrf_token},
+    )
+
+
+@router.get("/articles/{article_id}/edit", response_class=HTMLResponse)
+def article_edit_page(request: Request, article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    sources = list(db.scalars(select(ArticleSource).where(ArticleSource.article_id == article.id)))
+    history = list(db.scalars(select(ArticleRevision).where(ArticleRevision.article_id == article.id).order_by(ArticleRevision.created_at.desc()).limit(20)))
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="article_edit.html",
+        context={"article": article, "sources": sources, "history": history,
+                 "csrf_token": request.state.csrf_token, "preview_html": markdown_to_safe_html(article.body)},
+    )
+
+
+@router.post("/articles/{article_id}/edit")
+def article_save_form(
+    article_id: int,
+    title: Annotated[str, Form()], body: Annotated[str, Form()],
+    meta_description: Annotated[str, Form()], category: Annotated[str, Form()],
+    tags: Annotated[str, Form()], sources: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = _get_article(db, article_id)
+    tag_values = list(dict.fromkeys(tag.strip() for tag in tags.split(",") if tag.strip()))
+    source_values = [line.strip() for line in sources.splitlines() if line.strip()]
+    if (
+        not 1 <= len(title.strip()) <= 250
+        or not 30 <= len(meta_description.strip()) <= 320
+        or len(body) > 30000
+        or len(category) > 100
+        or not 5 <= len(tag_values) <= 10
+        or len(source_values) > 10
+        or len(sources) > 30000
+        or any(len(source) > 4000 for source in source_values)
+    ):
+        raise HTTPException(status_code=422, detail="Article fields exceed their allowed limits")
+    old_status = article.status
+    article.title, article.body = title.strip(), body
+    article.meta_description, article.category, article.tags = meta_description.strip(), category.strip(), tag_values
+    for existing in list(db.scalars(select(ArticleSource).where(ArticleSource.article_id == article.id))):
+        db.delete(existing)
+    for citation in source_values:
+        db.add(ArticleSource(article_id=article.id, citation=citation[:4000]))
+    if old_status == ArticleStatus.APPROVED:
+        article.status = ArticleStatus.REVIEW_PENDING
+        article.approved_at = None
+    article.updated_at = datetime.now(UTC)
+    _history(db, article, "EDITED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/edit?saved=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/approve")
+def approve_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    article.status = ArticleStatus.APPROVED
+    article.approved_at = datetime.now(UTC)
+    _history(db, article, "APPROVED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/edit?approved=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/reject")
+def reject_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    article.status = ArticleStatus.REJECTED
+    article.approved_at = None
+    _history(db, article, "REJECTED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/edit?rejected=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/delete")
+def trash_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    article.deleted_at = datetime.now(UTC)
+    _history(db, article, "TRASHED")
+    db.commit()
+    return RedirectResponse("/articles?deleted=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/restore")
+def restore_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id, include_deleted=True)
+    if article.deleted_at is None:
+        raise HTTPException(status_code=409, detail="Article is not in trash")
+    article.deleted_at = None
+    _history(db, article, "RESTORED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/edit?restored=1", status_code=303)
+
+
+@router.get("/articles/{article_id}/export.md")
+def export_markdown(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    return Response(article.body, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="article-{article_id}.md"'})
+
+
+@router.get("/articles/{article_id}/export.html")
+def export_html(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    sources = list(db.scalars(select(ArticleSource).where(ArticleSource.article_id == article.id)))
+    head = f"<h1>{html.escape(article.title)}</h1>\n<p>{html.escape(article.meta_description)}</p>\n"
+    body = markdown_to_safe_html(article.body)
+    citations = ""
+    if sources:
+        rows = []
+        for source in sources:
+            label, separator, url = source.citation.partition(" | ")
+            parsed = urlparse(url)
+            if separator and parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                rows.append(f'<li><a href="{html.escape(url, quote=True)}">{html.escape(label)}</a></li>')
+            else:
+                rows.append(f"<li>{html.escape(source.citation)}</li>")
+        citations = "\n<h2>공식 출처</h2>\n<ul>" + "".join(rows) + "</ul>"
+    safe = (
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>"
+        + html.escape(article.title)
+        + "</title><meta name=\"description\" content=\""
+        + html.escape(article.meta_description, quote=True)
+        + "\"></head><body>"
+        + head + body + citations + "</body></html>"
+    )
+    return Response(safe, media_type="text/html; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="article-{article_id}.html"'})
+
+
+@router.get("/api/v1/admin/articles")
+def admin_articles_api(q: str = "", status: str = "", db: Session = Depends(get_db)):  # noqa: B008
+    query = select(Article).where(Article.deleted_at.is_(None))
+    if status in {item.value for item in ArticleStatus}: query = query.where(Article.status == ArticleStatus(status))
+    if q.strip(): query = query.where(Article.title.ilike(f"%{q.strip()}%"))
+    return [{"id": a.id, "title": a.title, "status": a.status.value,
+             "publication_status": a.publication_status, "updated_at": a.updated_at.isoformat()} for a in db.scalars(query.limit(200))]
+
+
+@router.put("/api/v1/admin/articles/{article_id}")
+def update_article_api(article_id: int, data: ArticleUpdate, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    old_status = article.status
+    for key, value in data.model_dump(exclude_unset=True).items():
+        if key == "official_sources": continue
+        setattr(article, "body" if key == "body_markdown" else "meta_description" if key == "seo_description" else key, value)
+    if data.official_sources is not None:
+        for old in list(db.scalars(select(ArticleSource).where(ArticleSource.article_id == article.id))): db.delete(old)
+        db.add_all(ArticleSource(article_id=article.id, citation=source) for source in data.official_sources)
+    if old_status == ArticleStatus.APPROVED:
+        article.status, article.approved_at = ArticleStatus.REVIEW_PENDING, None
+    _history(db, article, "EDITED")
+    db.commit()
+    return {"id": article.id, "status": article.status.value, "publication_status": article.publication_status}
+
+
+@router.get("/api/v1/admin/articles/{article_id}/preview")
+def preview_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    return {"html": markdown_to_safe_html(article.body)}
+
+
+@router.post("/api/v1/admin/articles/{article_id}/approve")
+def approve_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    article.status, article.approved_at = ArticleStatus.APPROVED, datetime.now(UTC)
+    _history(db, article, "APPROVED")
+    db.commit()
+    return {"id": article.id, "status": article.status.value, "publication_status": article.publication_status}
+
+
+@router.post("/api/v1/admin/articles/{article_id}/reject")
+def reject_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    article.status, article.approved_at = ArticleStatus.REJECTED, None
+    _history(db, article, "REJECTED")
+    db.commit()
+    return {"id": article.id, "status": article.status.value}
+
+
+@router.post("/api/v1/admin/articles/{article_id}/delete")
+def trash_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    article.deleted_at = datetime.now(UTC)
+    _history(db, article, "TRASHED")
+    db.commit()
+    return {"id": article.id, "deleted": True}
+
+
+@router.post("/api/v1/admin/articles/{article_id}/restore")
+def restore_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id, include_deleted=True)
+    if article.deleted_at is None:
+        raise HTTPException(status_code=409, detail="Article is not in trash")
+    article.deleted_at = None
+    _history(db, article, "RESTORED")
+    db.commit()
+    return {"id": article.id, "deleted": False}
+
+
+@router.get("/api/v1/admin/codex-status")
+def codex_status(db: Session = Depends(get_db)):  # noqa: B008
+    cfg = get_settings()
+    waiting = db.scalar(select(GenerationJob.id).where(GenerationJob.status == "AWAITING_HOST_CLI").limit(1))
+    checked = WORKER_STATUS["checked_at"]
+    current = bool(checked and (datetime.now(UTC) - datetime.fromisoformat(checked)).total_seconds() < 300)
+    return {"provider": "official_codex_cli", "worker_configured": len(cfg.worker_token) >= 32,
+            "worker_available": bool(current and WORKER_STATUS["available"]),
+            "chatgpt_authenticated": bool(current and WORKER_STATUS["chatgpt_authenticated"]),
+            "status_checked_at": WORKER_STATUS["checked_at"],
+            "pending_jobs": waiting is not None, "external_ai_api_fallback": False}
+
+
+@router.post("/api/v1/worker/status")
+def worker_status(data: dict):
+    WORKER_STATUS.update({
+        "available": bool(data.get("available")),
+        "chatgpt_authenticated": bool(data.get("chatgpt_authenticated")),
+        "checked_at": datetime.now(UTC).isoformat(),
+    })
+    return {"status": "recorded"}
+
+
+@router.post("/api/v1/worker/claim-next")
+def worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
+    running = exists(select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING"))
+    next_job = (
+        select(GenerationJob.id)
+        .where(GenerationJob.status == "AWAITING_HOST_CLI")
+        .order_by(GenerationJob.created_at, GenerationJob.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    claimed = db.execute(
+        update(GenerationJob)
+        .where(GenerationJob.id == next_job, ~running)
+        .values(status="HOST_CLI_RUNNING")
+        .returning(GenerationJob.id, GenerationJob.prompt)
+    ).first()
+    if claimed is None and db.scalar(select(running)):
+        raise HTTPException(status_code=409, detail="A generation job is already running")
+    if claimed is None:
+        return {"status": "idle"}
+    db.commit()
+    return {"status": "HOST_CLI_RUNNING", "job_id": claimed.id, "prompt": claimed.prompt}
