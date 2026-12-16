@@ -51,3 +51,13 @@ This phase does not post to Tistory. No Tistory login automation or scraping is 
 - [ ] Review backup, restore, patching, access control, and monitoring before separately authorized deployment
 
 Actual Codex generation remains opt-in and was not executed in this phase. No production deployment, Tistory login, or publishing occurred.
+
+## Phase 5 — local content workflow
+
+- [x] Add AI-free source recommendations, recency/relevance/trust/diversity scoring, filters, and duplicate warnings; import legacy-post titles/URLs for overlap checks
+- [x] Improve article editing with safe Markdown preview, HTML/plain clipboard copy for rich editors, separate metadata copy actions, responsive panes, and Korean status labels
+- [x] Refine the manual generation prompt for evidence-led structure, careful use of numbers/tables, and explicit limits on automated fact-checking
+- [ ] Verify rich formatting by pasting in Tistory Basic mode without publishing
+- [ ] Keep real Codex requests opt-in and automatic generation, external AI fallback, Tistory publishing, and production deployment disabled
+
+Phase 5-3 keeps the existing FastAPI/Jinja2 and SQLite runtime and does not make a real AI request. See [Phase 5-3 report](PHASE_5_3_REPORT.md) for implementation and verification details.

@@ -1,12 +1,239 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>편집 · {{ article.title }}</title><link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet"><link href="/static/app.css" rel="stylesheet"><style>.editor{min-height:34rem;font-family:ui-monospace,monospace}.preview{min-height:34rem;background:#fff}.editor-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media(max-width:800px){.editor-grid{grid-template-columns:1fr}}</style></head>
-<body class="bg-light"><main class="container-fluid px-3 px-lg-5 py-4"><header class="d-flex justify-content-between"><p><a href="/articles">← 게시글 목록</a></p><form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-outline-secondary btn-sm">로그아웃</button></form></header>
-{% if request.query_params.get('saved') %}<div class="alert alert-success">변경 내용을 저장했다.</div>{% endif %}<h1 class="h3">게시글 편집</h1><p>검토 상태 <strong>{{ article.status.value }}</strong> · 티스토리 발행 <strong>{{ article.publication_status }}</strong> · 검증 <strong>{{ article.validation_status }}</strong></p>
-<form method="post" action="/articles/{{ article.id }}/edit" id="editor-form"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><div class="row g-3"><div class="col-lg-8"><label class="form-label" for="title">제목</label><input class="form-control" id="title" name="title" maxlength="250" value="{{ article.title }}" required><label class="form-label mt-3" for="body">Markdown 본문</label><div class="editor-grid"><textarea class="form-control editor" id="body" name="body" maxlength="30000">{{ article.body }}</textarea><section class="border rounded p-3 preview" id="preview" aria-label="Markdown 미리보기">{{ preview_html|safe }}</section></div><div class="form-text">Markdown 미리보기는 안전한 HTML 요소와 HTTPS/HTTP 링크만 표시한다.</div></div><div class="col-lg-4"><label class="form-label" for="meta_description">SEO 설명</label><textarea class="form-control" id="meta_description" name="meta_description" maxlength="320" rows="3">{{ article.meta_description }}</textarea><label class="form-label mt-3" for="category">카테고리</label><input class="form-control" id="category" name="category" maxlength="100" value="{{ article.category }}"><label class="form-label mt-3" for="tags">태그 (쉼표로 구분)</label><input class="form-control" id="tags" name="tags" value="{{ article.tags|join(', ') }}"><label class="form-label mt-3" for="sources">출처 링크 (한 줄에 하나)</label><textarea class="form-control" id="sources" name="sources" rows="5">{% for source in sources %}{{ source.citation }}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea><button class="btn btn-primary mt-3" type="submit">저장</button></div></div></form>
-<section class="my-4 d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="/articles/{{ article.id }}/export.html" download>HTML 파일 다운로드</a><a class="btn btn-outline-primary" href="/articles/{{ article.id }}/export.md" download>Markdown 다운로드</a><button class="btn btn-outline-secondary" id="copy-html">HTML 복사</button><button class="btn btn-outline-secondary" id="copy-meta">제목·태그·SEO 복사</button><form method="post" action="/articles/{{ article.id }}/approve"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-success">승인</button></form><form method="post" action="/articles/{{ article.id }}/reject"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-warning">반려</button></form><form method="post" action="/articles/{{ article.id }}/delete" onsubmit="return confirm('게시글을 휴지통으로 이동할까? 복구할 수 있다.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-outline-danger">삭제</button></form></section>
-<section class="card"><div class="card-body"><h2 class="h5">변경 및 검토 이력</h2><ul>{% for item in history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.action }}</li>{% else %}<li>이력이 없다.</li>{% endfor %}</ul></div></section>
-</main><script>
-const bodyInput=document.querySelector('#body'), preview=document.querySelector('#preview');let previewTimer;
-bodyInput.addEventListener('input',()=>{clearTimeout(previewTimer);previewTimer=setTimeout(async()=>{const response=await fetch('/api/v1/admin/articles/{{ article.id }}/preview',{method:'GET',headers:{'Accept':'application/json'}});if(response.ok){const data=await response.json();preview.innerHTML=data.html}},250)});
-document.querySelector('#copy-html').addEventListener('click',async()=>{const response=await fetch('/articles/{{ article.id }}/export.html');if(response.ok){const exported=new DOMParser().parseFromString(await response.text(),'text/html');await navigator.clipboard.writeText(exported.body.innerHTML)}});
-document.querySelector('#copy-meta').addEventListener('click',async()=>navigator.clipboard.writeText([document.querySelector('#title').value,document.querySelector('#tags').value,document.querySelector('#meta_description').value].join('\n')));
-</script></body></html>
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>게시글 편집 · {{ article.title }}</title>
+  <link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet">
+  <link href="/static/app.css" rel="stylesheet">
+  <style>
+    .editor-shell{max-width:1680px;margin:auto}
+    .editor-toolbar{position:sticky;top:0;z-index:1020;background:rgba(248,249,250,.97);backdrop-filter:blur(8px);border-bottom:1px solid #dee2e6}
+    .editor-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem}
+    .markdown-editor{height:min(68vh,820px);min-height:28rem;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    .preview-panel{height:min(68vh,820px);min-height:28rem;overflow:auto;background:white}
+    .preview-panel.is-fullscreen{position:fixed;inset:.75rem;z-index:1090;height:auto;max-height:none;min-height:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.55)}
+    .preview-content{min-height:90%;overflow-wrap:anywhere}
+    .preview-content pre{overflow:auto;background:#f1f3f5;padding:1rem;border-radius:.4rem}
+    .preview-content table{border-collapse:collapse;width:100%;margin:1rem 0}
+    .preview-content th,.preview-content td{border:1px solid #adb5bd;padding:.5rem}
+    .preview-content a{overflow-wrap:anywhere}
+    @media(max-width:991.98px){.editor-grid{grid-template-columns:1fr}.markdown-editor,.preview-panel{height:48vh;min-height:20rem}}
+  </style>
+</head>
+<body class="bg-light">
+<main class="container-fluid px-3 px-xl-5 py-3 editor-shell">
+  <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div><a href="/articles">← 게시글 목록</a><h1 class="h3 mt-2 mb-0">게시글 편집</h1></div>
+    <form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-outline-secondary">로그아웃</button></form>
+  </header>
+
+  <section class="card mb-3" aria-label="게시글 상태">
+    <div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center">
+      <span>검토 상태: <strong>{{ article.status.value|status_ko }}</strong></span>
+      <span class="text-secondary">·</span><span>티스토리 발행: <strong>{{ article.publication_status|status_ko }}</strong></span>
+      <span class="text-secondary">·</span><span>자동 검증: <strong>{{ article.validation_status|status_ko }}</strong></span>
+    </div>
+  </section>
+
+  {% if request.query_params.get('saved') %}<div class="alert alert-success" role="status">변경 내용을 저장했다.</div>{% endif %}
+  {% if request.query_params.get('approved') %}<div class="alert alert-success" role="status">편집 승인을 기록했다. 티스토리 발행 상태는 별도로 유지한다.</div>{% endif %}
+  {% if request.query_params.get('rejected') %}<div class="alert alert-warning" role="status">게시글을 반려했다.</div>{% endif %}
+  {% if request.query_params.get('restored') %}<div class="alert alert-success" role="status">게시글을 복구했다.</div>{% endif %}
+  <div id="editor-notice" class="alert d-none" role="status" aria-live="polite"></div>
+  <div id="html-source-fallback-wrap" class="d-none mb-3"><label class="form-label" for="html-source-fallback">복사할 HTML 소스</label><textarea id="html-source-fallback" class="form-control" rows="5" readonly></textarea></div>
+
+  <form id="approve-form" method="post" action="/articles/{{ article.id }}/approve"><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+  <form id="reject-form" method="post" action="/articles/{{ article.id }}/reject"><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+  <form id="delete-form" method="post" action="/articles/{{ article.id }}/delete" onsubmit="return confirm('게시글을 휴지통으로 이동할까? 복구할 수 있다.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+
+  <form method="post" action="/articles/{{ article.id }}/edit" id="editor-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="editor-toolbar rounded-bottom mb-3 p-2">
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <button class="btn btn-primary" type="submit">저장</button>
+        <a class="btn btn-outline-primary" href="/articles/{{ article.id }}/export.html" download>HTML 파일 다운로드</a>
+        <a class="btn btn-outline-primary" href="/articles/{{ article.id }}/export.md" download>Markdown 파일 다운로드</a>
+        <button class="btn btn-outline-primary" id="copy-tistory" type="button">티스토리 본문 복사</button>
+        <button class="btn btn-outline-secondary" id="copy-html-source" type="button">HTML 소스 복사</button>
+        <button class="btn btn-outline-secondary" id="copy-title" type="button">제목 복사</button>
+        <button class="btn btn-outline-secondary" id="copy-tags" type="button">태그 복사</button>
+        <button class="btn btn-outline-secondary" id="copy-seo" type="button">SEO 설명 복사</button>
+        <span id="dirty-indicator" class="small text-secondary ms-lg-auto" aria-live="polite">저장된 내용</span>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        <button class="btn btn-success btn-sm" type="submit" form="approve-form">검토 승인</button>
+        <button class="btn btn-warning btn-sm" type="submit" form="reject-form">반려</button>
+        <button class="btn btn-outline-danger btn-sm" type="submit" form="delete-form">휴지통으로 이동</button>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-lg-8"><label class="form-label" for="title">게시글 제목</label><input class="form-control form-control-lg" id="title" name="title" maxlength="250" value="{{ article.title }}" required></div>
+      <div class="col-lg-4"><label class="form-label" for="meta_description">SEO 설명</label><textarea class="form-control" id="meta_description" name="meta_description" maxlength="320" rows="2">{{ article.meta_description }}</textarea></div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-lg-8"><label class="form-label" for="category">카테고리</label><input class="form-control" id="category" name="category" maxlength="100" value="{{ article.category }}"></div>
+      <div class="col-lg-4"><label class="form-label" for="tags">태그 (쉼표로 구분)</label><input class="form-control" id="tags" name="tags" value="{{ article.tags|join(', ') }}"></div>
+    </div>
+
+    <div class="editor-grid">
+      <section>
+        <label class="form-label" for="body">Markdown 본문</label>
+        <textarea class="form-control markdown-editor" id="body" name="body" maxlength="30000" spellcheck="false">{{ article.body }}</textarea>
+        <div class="form-text">제목, 문단, 소제목, 표, 코드 블록, 링크를 Markdown으로 편집한다. 편집 영역과 미리보기 영역은 각각 독립 스크롤된다.</div>
+      </section>
+      <section>
+        <div class="d-flex justify-content-between align-items-center"><label class="form-label" for="preview-content">미리보기</label><button class="btn btn-sm btn-outline-secondary mb-2" id="preview-fullscreen" type="button" aria-pressed="false">전체 화면</button></div>
+        <div class="border rounded p-3 preview-panel" id="preview-panel"><div class="preview-content" id="preview-content" tabindex="0" aria-label="Markdown 미리보기">{{ preview_html|safe }}</div></div>
+        <div class="form-text">복사 미지원 시 미리보기 안을 선택한 뒤 Ctrl+C 또는 브라우저 복사를 사용한다.</div>
+      </section>
+    </div>
+
+    <div class="row g-3 mt-2">
+      <div class="col-12"><label class="form-label" for="sources">공식 출처 (한 줄에 하나, 표시명 | URL)</label><textarea class="form-control" id="sources" name="sources" rows="4">{% for source in sources %}{{ source.citation }}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea></div>
+    </div>
+  </form>
+
+  <section class="card mt-4"><div class="card-body"><h2 class="h5">변경 및 검토 이력</h2><ul class="mb-0">{% for item in history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.action|status_ko }}</li>{% else %}<li>이력이 없다.</li>{% endfor %}</ul></div></section>
+</main>
+<script>
+(() => {
+  const form = document.querySelector('#editor-form');
+  const csrf = {{ csrf_token|tojson }};
+  const body = document.querySelector('#body');
+  const sources = document.querySelector('#sources');
+  const previewPanel = document.querySelector('#preview-panel');
+  const preview = document.querySelector('#preview-content');
+  const notice = document.querySelector('#editor-notice');
+  const dirtyIndicator = document.querySelector('#dirty-indicator');
+  const initialState = new URLSearchParams(new FormData(form)).toString();
+  let renderTimer;
+  let renderTask = Promise.resolve();
+
+  const currentPayload = () => ({
+    title: document.querySelector('#title').value,
+    body_markdown: body.value,
+    seo_description: document.querySelector('#meta_description').value,
+    official_sources: sources.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+  });
+  const updateDirty = () => {
+    const changed = new URLSearchParams(new FormData(form)).toString() !== initialState;
+    dirtyIndicator.textContent = changed ? '저장하지 않은 변경 내용 있음' : '저장된 내용';
+    dirtyIndicator.classList.toggle('text-warning', changed);
+    return changed;
+  };
+  const showNotice = (message, kind = 'success') => {
+    notice.className = `alert alert-${kind}`;
+    notice.textContent = message;
+  };
+  const requestPreview = async () => {
+    const response = await fetch('/api/v1/admin/articles/{{ article.id }}/preview', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+      body: JSON.stringify(currentPayload())
+    });
+    if (!response.ok) throw new Error('미리보기를 갱신하지 못했다.');
+    const data = await response.json();
+    preview.innerHTML = data.html;
+    return data.html;
+  };
+  const refreshPreview = () => {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(() => {
+      renderTask = requestPreview().catch(error => showNotice(error.message, 'danger'));
+    }, 180);
+  };
+  form.querySelectorAll('input,textarea').forEach(field => field.addEventListener('input', () => {
+    updateDirty();
+    refreshPreview();
+  }));
+
+  const selectPreviewForManualCopy = () => {
+    const range = document.createRange();
+    range.selectNodeContents(preview);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    preview.focus();
+  };
+  const copyText = async (text, label, field) => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unsupported');
+      await navigator.clipboard.writeText(text);
+      showNotice(`${label}을 클립보드에 복사했다.`);
+    } catch {
+      if (field) { field.focus(); field.select(); }
+      showNotice(`복사에 실패했다. 선택된 ${label}을 Ctrl+C로 복사한다.`, 'warning');
+    }
+  };
+  document.querySelector('#copy-tistory').addEventListener('click', async () => {
+    try {
+      await renderTask;
+      const latestHtml = await requestPreview();
+      const doc = new DOMParser().parseFromString(latestHtml, 'text/html');
+      const plainText = doc.body.innerText || doc.body.textContent || '';
+      if (!navigator.clipboard?.write || !window.ClipboardItem) {
+        selectPreviewForManualCopy();
+        showNotice('이 브라우저는 서식 포함 복사를 지원하지 않는다. 선택된 미리보기를 Ctrl+C로 복사한다.', 'warning');
+        return;
+      }
+      const item = new ClipboardItem({
+        'text/html': new Blob([latestHtml], {type: 'text/html'}),
+        'text/plain': new Blob([plainText], {type: 'text/plain'})
+      });
+      await navigator.clipboard.write([item]);
+      showNotice('최신 편집 내용을 티스토리 본문 형식으로 복사했다.');
+    } catch {
+      selectPreviewForManualCopy();
+      showNotice('서식 복사에 실패했다. 선택된 미리보기를 Ctrl+C로 복사한다.', 'warning');
+    }
+  });
+  document.querySelector('#copy-html-source').addEventListener('click', async () => {
+    let sourceHtml = '';
+    try {
+      const response = await fetch('/api/v1/admin/articles/{{ article.id }}/export-preview', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+        body: JSON.stringify(currentPayload())
+      });
+      if (!response.ok) throw new Error('export failed');
+      const data = await response.json();
+      sourceHtml = data.html;
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unsupported');
+      await navigator.clipboard.writeText(sourceHtml);
+      showNotice('최신 편집 내용의 HTML 소스를 복사했다.');
+    } catch {
+      if (sourceHtml) {
+        const fallback = document.querySelector('#html-source-fallback');
+        fallback.value = sourceHtml;
+        document.querySelector('#html-source-fallback-wrap').classList.remove('d-none');
+        fallback.focus(); fallback.select();
+        showNotice('HTML 소스 복사에 실패했다. 선택된 텍스트를 Ctrl+C로 복사한다.', 'warning');
+      } else showNotice('최신 내용의 HTML 소스를 만들지 못했다.', 'danger');
+    }
+  });
+  document.querySelector('#copy-title').addEventListener('click', () => copyText(document.querySelector('#title').value, '제목', document.querySelector('#title')));
+  document.querySelector('#copy-tags').addEventListener('click', () => copyText(document.querySelector('#tags').value, '태그', document.querySelector('#tags')));
+  document.querySelector('#copy-seo').addEventListener('click', () => copyText(document.querySelector('#meta_description').value, 'SEO 설명', document.querySelector('#meta_description')));
+
+  document.querySelector('#preview-fullscreen').addEventListener('click', event => {
+    const active = previewPanel.classList.toggle('is-fullscreen');
+    document.body.classList.toggle('overflow-hidden', active);
+    event.currentTarget.setAttribute('aria-pressed', String(active));
+    event.currentTarget.textContent = active ? '전체 화면 닫기' : '전체 화면';
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && previewPanel.classList.contains('is-fullscreen')) {
+      previewPanel.classList.remove('is-fullscreen');
+      document.body.classList.remove('overflow-hidden');
+      const button = document.querySelector('#preview-fullscreen');
+      button.setAttribute('aria-pressed', 'false');
+      button.textContent = '전체 화면';
+    }
+  });
+})();
+</script>
+</body>
+</html>

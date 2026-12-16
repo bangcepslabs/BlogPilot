@@ -14,8 +14,13 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.article import Article, ArticleStatus
 from app.models.records import ArticleRevision, ArticleSource, GenerationJob
-from app.schemas.admin import ArticleUpdate
-from app.security import clear_login_failures, login_allowed, record_login_failure, verify_password
+from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
+from app.security import (
+    clear_login_failures,
+    login_allowed,
+    record_login_failure,
+    verify_password,
+)
 from app.services.article_history import record_article_history
 from app.services.markdown_export import markdown_to_safe_html
 
@@ -32,6 +37,37 @@ def _get_article(db: Session, article_id: int, *, include_deleted: bool = False)
     if article is None or (article.deleted_at and not include_deleted):
         raise HTTPException(status_code=404, detail="Article not found")
     return article
+
+
+def _safe_citations_html(citations: list[str]) -> str:
+    if not citations:
+        return ""
+    rows = []
+    for citation in citations:
+        label, separator, url = citation.partition(" | ")
+        parsed = urlparse(url)
+        if separator and parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+            rows.append(f'<li><a href="{html.escape(url, quote=True)}">{html.escape(label)}</a></li>')
+        else:
+            rows.append(f"<li>{html.escape(citation)}</li>")
+    return "\n<h2>공식 출처</h2>\n<ul>" + "".join(rows) + "</ul>"
+
+
+def _article_html(title: str, description: str, body: str, citations: list[str]) -> str:
+    head = f"<h1>{html.escape(title)}</h1>\n<p>{html.escape(description)}</p>\n"
+    safe = (
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>"
+        + html.escape(title)
+        + "</title><meta name=\"description\" content=\""
+        + html.escape(description, quote=True)
+        + "\"></head><body>"
+        + head + body + _safe_citations_html(citations) + "</body></html>"
+    )
+    return safe
+
+
+def _preview_html(markdown: str, citations: list[str]) -> str:
+    return markdown_to_safe_html(markdown) + _safe_citations_html(citations)
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -102,7 +138,8 @@ def article_edit_page(request: Request, article_id: int, db: Session = Depends(g
     return request.app.state.templates.TemplateResponse(
         request=request, name="article_edit.html",
         context={"article": article, "sources": sources, "history": history,
-                 "csrf_token": request.state.csrf_token, "preview_html": markdown_to_safe_html(article.body)},
+                 "csrf_token": request.state.csrf_token,
+                 "preview_html": _preview_html(article.body, [source.citation for source in sources])},
     )
 
 
@@ -195,26 +232,9 @@ def export_markdown(article_id: int, db: Session = Depends(get_db)):  # noqa: B0
 def export_html(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id)
     sources = list(db.scalars(select(ArticleSource).where(ArticleSource.article_id == article.id)))
-    head = f"<h1>{html.escape(article.title)}</h1>\n<p>{html.escape(article.meta_description)}</p>\n"
-    body = markdown_to_safe_html(article.body)
-    citations = ""
-    if sources:
-        rows = []
-        for source in sources:
-            label, separator, url = source.citation.partition(" | ")
-            parsed = urlparse(url)
-            if separator and parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
-                rows.append(f'<li><a href="{html.escape(url, quote=True)}">{html.escape(label)}</a></li>')
-            else:
-                rows.append(f"<li>{html.escape(source.citation)}</li>")
-        citations = "\n<h2>공식 출처</h2>\n<ul>" + "".join(rows) + "</ul>"
-    safe = (
-        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>"
-        + html.escape(article.title)
-        + "</title><meta name=\"description\" content=\""
-        + html.escape(article.meta_description, quote=True)
-        + "\"></head><body>"
-        + head + body + citations + "</body></html>"
+    safe = _article_html(
+        article.title, article.meta_description, markdown_to_safe_html(article.body),
+        [source.citation for source in sources],
     )
     return Response(safe, media_type="text/html; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="article-{article_id}.html"'})
@@ -250,6 +270,27 @@ def update_article_api(article_id: int, data: ArticleUpdate, db: Session = Depen
 def preview_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id)
     return {"html": markdown_to_safe_html(article.body)}
+
+
+@router.post("/api/v1/admin/articles/{article_id}/preview")
+def preview_unsaved_article_api(
+    article_id: int, data: ArticlePreviewRequest, db: Annotated[Session, Depends(get_db)]
+):
+    _get_article(db, article_id)
+    return {"html": _preview_html(data.body_markdown, data.official_sources)}
+
+
+@router.post("/api/v1/admin/articles/{article_id}/export-preview")
+def export_unsaved_article_api(
+    article_id: int, data: ArticlePreviewRequest, db: Annotated[Session, Depends(get_db)]
+):
+    _get_article(db, article_id)
+    body = markdown_to_safe_html(data.body_markdown)
+    return {
+        "html": _article_html(
+            data.title, data.seo_description, body, data.official_sources,
+        )
+    }
 
 
 @router.post("/api/v1/admin/articles/{article_id}/approve")

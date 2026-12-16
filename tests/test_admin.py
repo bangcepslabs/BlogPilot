@@ -109,6 +109,84 @@ def test_article_admin_save_approval_trash_restore_and_export(client, db_session
     assert client.get(f"/articles/{article_id}/edit").status_code == 200
 
 
+def test_unsaved_markdown_preview_and_html_export_are_sanitized_and_unstored(client, db_session_factory):
+    with db_session_factory() as db:
+        article = Article(title="Stored title", body="Stored body", meta_description="Stored description")
+        db.add(article)
+        db.commit()
+        article_id = article.id
+
+    current_body = (
+        "## 최신 편집 소제목\n\n새 문단을 검토한다.\n\n"
+        "| 이름 | 값 |\n| --- | --- |\n| CPU | 2 |\n\n"
+        "```python\nprint('<script>')\n```\n\n"
+        "[공식 링크](https://example.com/guide) [위험](javascript:alert(1))\n\n"
+        "<script>alert('xss')</script>"
+    )
+    payload = {
+        "title": "Unsaved <script>Title</script>",
+        "body_markdown": current_body,
+        "seo_description": "Unsaved SEO description used for the editor export test.",
+        "official_sources": ["Guide | https://example.com/official"],
+    }
+    preview = client.post(f"/api/v1/admin/articles/{article_id}/preview", json=payload)
+    assert preview.status_code == 200
+    rendered = preview.json()["html"]
+    assert "<h2>최신 편집 소제목</h2>" in rendered
+    assert "새 문단을 검토한다." in rendered
+    assert "<table>" in rendered and "<pre><code>" in rendered
+    assert 'href="https://example.com/guide"' in rendered
+    assert "javascript:" not in rendered
+    assert "<script>alert" not in rendered
+    assert "&lt;script&gt;alert" in rendered
+    assert "Guide" in rendered and "https://example.com/official" in rendered
+
+    exported = client.post(f"/api/v1/admin/articles/{article_id}/export-preview", json=payload)
+    assert exported.status_code == 200
+    assert "Unsaved &lt;script&gt;Title&lt;/script&gt;" in exported.json()["html"]
+    assert "최신 편집 소제목" in exported.json()["html"]
+    with db_session_factory() as db:
+        stored = db.get(Article, article_id)
+        assert stored.title == "Stored title" and stored.body == "Stored body"
+
+
+def test_article_editor_exposes_formatted_copy_and_korean_statuses(client, db_session_factory):
+    with db_session_factory() as db:
+        article = Article(
+            title="편집 테스트 게시글",
+            body="## 제목\n\n문단",
+            status=ArticleStatus.REVIEW_PENDING,
+            validation_status="AUTOMATED_CHECKS_PASSED",
+        )
+        db.add(article)
+        db.commit()
+        article_id = article.id
+    page = client.get(f"/articles/{article_id}/edit")
+    assert page.status_code == 200
+    assert "티스토리 본문 복사" in page.text
+    assert "HTML 소스 복사" in page.text
+    assert "제목 복사" in page.text and "태그 복사" in page.text
+    assert "ClipboardItem" in page.text and "navigator.clipboard.write" in page.text
+    assert "text/html" in page.text and "text/plain" in page.text
+    assert "저장하지 않은 변경 내용" in page.text
+    assert "검토 대기" in page.text and "자동 형식 검사 통과" in page.text
+    assert "독립 스크롤" in page.text
+
+
+def test_status_labels_preserve_api_values(client, db_session_factory):
+    with db_session_factory() as db:
+        article = Article(title="Status label test", status=ArticleStatus.REVIEW_PENDING)
+        db.add(article)
+        db.commit()
+        article_id = article.id
+    assert client.get(f"/articles/{article_id}/edit").status_code == 200
+    page = client.get("/articles")
+    assert "검토 대기" in page.text and "미발행" in page.text
+    api = client.get("/api/v1/admin/articles")
+    assert api.status_code == 200
+    assert api.json()[0]["status"] == "REVIEW_PENDING"
+
+
 def test_markdown_html_renderer_escapes_xss_and_rejects_script_links():
     from app.services.markdown_export import markdown_to_safe_html
 
@@ -151,6 +229,11 @@ def test_csrf_required_for_authenticated_json_updates(client, db_session_factory
     try:
         response = client.put(f"/api/v1/admin/articles/{article_id}", json={"title": "Changed"})
         assert response.status_code == 403
+        preview = client.post(
+            f"/api/v1/admin/articles/{article_id}/preview",
+            json={"title": "Title", "body_markdown": "body", "seo_description": "", "official_sources": []},
+        )
+        assert preview.status_code == 403
     finally:
         get_settings.cache_clear()
 

@@ -64,14 +64,14 @@
 
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">최근 생성 요청</h2><ul class="mb-0">
-      {% for job in jobs %}<li><a href="/generation-jobs/{{ job.id }}">요청 #{{ job.id }}</a> · {{ job.status }} · {{ job.created_at|kst }}</li>
+      {% for job in jobs %}<li><a href="/generation-jobs/{{ job.id }}">요청 #{{ job.id }}</a> · {{ job.status|status_ko }} · {{ job.created_at|kst }}</li>
       {% else %}<li class="text-secondary">요청 없음</li>{% endfor %}
     </ul>
   </div></section>
 
   <section class="card"><div class="card-body">
     <h2 class="h5">검토 대기 게시글</h2><ul class="mb-0">
-      {% for article in articles %}<li><a href="/articles/{{ article.id }}">{{ article.title }}</a> · {{ article.status.value }} · {{ article.validation_status }}</li>
+      {% for article in articles %}<li><a href="/articles/{{ article.id }}">{{ article.title }}</a> · {{ article.status.value|status_ko }} · {{ article.validation_status|status_ko }}</li>
       {% else %}<li class="text-secondary">저장된 게시글이 없다.</li>{% endfor %}
     </ul>
   </div></section>

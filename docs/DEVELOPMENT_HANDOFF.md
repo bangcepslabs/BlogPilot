@@ -180,3 +180,13 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 - Phase 5-2 코드 검증: Pytest 58 passed, Ruff 통과, pip-audit 취약점 0건, Gitleaks 13커밋 및 작업 파일 검사 누출 0건, 최종 이미지 아카이브 Trivy High/Critical 0건. Docker 관리자 포트는 계속 loopback `127.0.0.1:8091`에 바인딩한다.
 - 실제 관리자 브라우저 화면은 CUA browser access host unavailable로 확인하지 못했다. 대시보드 및 소재 API/템플릿은 TestClient로 확인했다. 실제 Codex 추론 요청은 0회다. Tistory 발행, PublicHub 변경, Ubuntu 배포는 하지 않았다.
 - 구현 커밋 `e8267e35f66da47c976c9e83ad6084ec0e39e560`을 feature 브랜치에 push했다. GitHub Actions [run 49744559895](https://github.com/bangcepslabs/BlogPilot/actions/runs/49744559895)는 전체 성공했다. Node.js 20 지원 종료 annotation이 있었으며 main 병합은 하지 않았다. 세부 내역은 [Phase 5-2 보고서](PHASE_5_2_REPORT.md)를 참고한다.
+
+## Phase 5-3 인계 (2026-12-16)
+
+- 작업 브랜치 `feature/phase-5-automation`, 기준 커밋 `297fb2f50bcadebfb8970a763ee81fbff32fabe1`.
+- 관리자 게시글 편집기는 최신 미저장 내용을 서버의 안전한 Markdown 렌더러로 미리 보고 복사한다. Tistory 본문은 ClipboardItem `text/html` + `text/plain`, HTML 소스/제목/태그/SEO 설명은 별도 복사 동작을 쓴다. 기존 파일 내보내기를 유지했다.
+- 저장되지 않은 변경 상태, 고정 편집 도구 모음, 독립 스크롤 편집/미리보기, 전체 화면 미리보기, 한국어 상태 레이블을 추가했다. REST 응답 상태와 DB 상태값은 바꾸지 않았다.
+- 콘텐츠 프롬프트에 최신 제공 공식 자료 근거, 도입부/요약/소제목/개발자 관점/주의/결론/출처, 간결한 문단, 근거 있는 표와 수치만 허용, 추정치·측정값 분리, 굵은 글씨와 이미지 최소화 기준을 추가했다.
+- Phase 5-3 전후 DB는 `blogpilot_data` named volume을 그대로 사용한다. 사전 SQLite 백업은 `local-artifacts/phase53-before.sqlite3`(Git 무시 대상)이며, 적용 전후 DB migration `0004_legacy_posts`, integrity `ok`, 소재 91건·게시글 1건·작업 1건, Copilot Fusion `REVIEW_PENDING`/`NOT_PUBLISHED`를 확인했다. 이번 단계는 DB 스키마 변경이 없다.
+- Pytest 61 passed, Ruff/pip-audit/Gitleaks/Trivy 검증 결과와 GitHub Actions는 [Phase 5-3 보고서](PHASE_5_3_REPORT.md)에 기록한다.
+- CUA browser access host가 unavailable을 반환해 실제 편집기 브라우저 및 티스토리 기본모드 붙여넣기는 **미검증**이다. 보고서의 사용자 직접 점검 절차를 따른다. 실제 AI 추론은 0회다.
