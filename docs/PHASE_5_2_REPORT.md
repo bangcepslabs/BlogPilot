@@ -7,7 +7,8 @@
 - 기준 커밋: `75ce7b07a109e9ebd198e128d9326651157cf451`
 - AI 추론 요청: **0회**
 - 자동 재시도, 추가 결제, 예약 생성, Tistory 발행, PublicHub 변경, Ubuntu 배포: 수행하지 않음
-- 마지막 커밋 및 GitHub Actions: push 후 결과를 기록한다.
+- 구현 커밋: `e8267e35f66da47c976c9e83ad6084ec0e39e560` (`Phase 5-2 소재 추천 및 중복 방지`)
+- GitHub Actions: [run 49744559895](https://github.com/bangcepslabs/BlogPilot/actions/runs/49744559895) 성공 (58초). Gitleaks, pip-audit, Ruff, Pytest, Compose 설정, Docker build, Trivy 모두 통과했다. Node.js 20 지원 종료 관련 checkout/setup-python annotation이 있었으나 작업 결과는 성공이다.
 
 ## 추천 기능
 
@@ -31,7 +32,7 @@
 - Gitleaks: 로컬 Git 기록 13커밋 및 현재 코드·문서 작업 파일을 검사했고 발견 사항 없음. 실제 `.env`, SQLite 파일은 검사 입력과 Git에서 제외했다.
 - Trivy: 새 `blogpilot-app` 이미지를 `docker save` 아카이브로 검사했다. Alpine OS 및 포함 Python 패키지에서 High/Critical 취약점 0건; 스캐너 종료 코드 0.
 - Docker: 새 앱 이미지 빌드 및 로컬 Compose 설정 검증 통과. 실행 서비스의 non-root, read-only root filesystem, 512 MiB, CPU 1, PID 100, capability drop, `no-new-privileges`, loopback 포트와 named DB volume 설정을 유지했다. Docker socket은 연결하지 않았다.
-- GitHub Actions: push 이후 workflow run과 최종 상태를 여기에 기록한다.
+- GitHub Actions: run `49744559895`에서 전체 단계 성공. Node.js 20 지원 종료 annotation 외 실패가 없다.
 
 ## 화면 및 미검증 항목
 

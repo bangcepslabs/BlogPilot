@@ -179,4 +179,4 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 - 새 마이그레이션은 `legacy_posts` 테이블만 추가한다. 실제 `blogpilot_data` 볼륨을 그대로 사용했고 Phase 5-1 SQLite 백업은 `local-artifacts/phase52-before.sqlite3`에 보관했다(저장소 무시 대상). 적용 후 무결성 `ok`, 소재 91건·게시글 1건·생성 작업 1건, migration `0004_legacy_posts`를 확인했다. 기존 Copilot Fusion 초안은 `REVIEW_PENDING` 및 `NOT_PUBLISHED` 상태로 보존했다.
 - Phase 5-2 코드 검증: Pytest 58 passed, Ruff 통과, pip-audit 취약점 0건, Gitleaks 13커밋 및 작업 파일 검사 누출 0건, 최종 이미지 아카이브 Trivy High/Critical 0건. Docker 관리자 포트는 계속 loopback `127.0.0.1:8091`에 바인딩한다.
 - 실제 관리자 브라우저 화면은 CUA browser access host unavailable로 확인하지 못했다. 대시보드 및 소재 API/템플릿은 TestClient로 확인했다. 실제 Codex 추론 요청은 0회다. Tistory 발행, PublicHub 변경, Ubuntu 배포는 하지 않았다.
-- GitHub Actions 결과 및 최종 커밋은 [Phase 5-2 보고서](PHASE_5_2_REPORT.md)에 갱신한다. main 병합은 하지 않는다.
+- 구현 커밋 `e8267e35f66da47c976c9e83ad6084ec0e39e560`을 feature 브랜치에 push했다. GitHub Actions [run 49744559895](https://github.com/bangcepslabs/BlogPilot/actions/runs/49744559895)는 전체 성공했다. Node.js 20 지원 종료 annotation이 있었으며 main 병합은 하지 않았다. 세부 내역은 [Phase 5-2 보고서](PHASE_5_2_REPORT.md)를 참고한다.
