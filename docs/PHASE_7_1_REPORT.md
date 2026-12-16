@@ -26,7 +26,7 @@
 - Migration 테스트에서 기존 게시글·소재·생성 요청 보존 및 신규 queue default-off 확인
 - MockProvider 외 실제 AI 요청: **0회**. Codex 로그인 상태를 읽거나 actual provider를 호출하지 않았다.
 - Local Ubuntu, worker systemd, 실제 브라우저, 실제 수집 예약, DB restore, server reboot는 미검증.
-- pip-audit, Gitleaks history scan, GitHub Actions는 push 후 결과를 이 보고서에 추가한다. 로컬 Docker Desktop이 `G:` 경로 bind mount를 허용하지 않아 로컬 Gitleaks history scan은 실행하지 않았으며 CI의 pinned scanner로 검사한다.
+- GitHub Actions에서 pip-audit, Gitleaks history scan, Ruff, pytest, Docker Compose, 이미지 빌드 및 Trivy가 모두 통과했다. 로컬 Docker Desktop이 `G:` 경로 bind mount를 허용하지 않아 로컬 Gitleaks history scan은 실행하지 않았고 CI의 pinned scanner가 이력을 검사했다.
 
 ## 안전 상태
 
@@ -38,7 +38,7 @@
 
 ## Git 및 CI
 
-커밋·push와 GitHub Actions 결과는 검증 완료 후 기록한다. `main` 병합과 운영 배포는 하지 않는다.
+구현 커밋 `6af959e8f6593a4ef05a94ea249de5764f088052`를 `feature/phase-7-autonomous-worker`에 push했다. [GitHub Actions run 49817249466](https://github.com/bangcepslabs/BlogPilot/actions/runs/49817249466)은 모든 단계가 통과했다. pinned checkout/setup-python action에 Node.js 20 지원 종료 안내(annotation)가 있었지만 실행 실패는 없었다. PR 생성, `main` 병합, 운영 배포는 하지 않았다. 최종 검증 문서도 후속 커밋으로 같은 브랜치에 push한다.
 
 ## 문서
 

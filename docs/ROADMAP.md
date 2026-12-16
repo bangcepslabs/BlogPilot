@@ -96,6 +96,7 @@ The report is based on operator-provided results; this development session did n
 - [x] Correct `last_success_at` to include a successful generated draft and expose separate generation timestamps
 - [x] Change the admin secret helper's minimum to 8 characters and document the stronger password recommendation and loopback boundary
 - [x] Document an online SQLite backup using `VACUUM INTO` in the persistent volume and direct extraction to persistent host storage
+- [x] Pass GitHub Actions checks for pytest (95), Ruff, pip-audit, Gitleaks, Compose, image build, and Trivy
 - [ ] Apply migration `0006` or deploy files to the Ubuntu host; not performed
 - [ ] Verify systemd start/stop, worker browser screen, backup restoration, full reboot, scheduled collection, and account-specific unattended-use eligibility
 
