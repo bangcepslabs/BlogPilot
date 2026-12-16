@@ -245,6 +245,17 @@ def test_csrf_required_for_authenticated_json_updates(client, db_session_factory
             json={"collection_enabled": True, "collection_times": ["06:00", "18:00"]},
         )
         assert scheduler.status_code == 200
+        queue_control = client.put(
+            "/api/v1/admin/worker-control",
+            json={"queue_worker_enabled": True},
+        )
+        assert queue_control.status_code == 403
+        queue_control = client.put(
+            "/api/v1/admin/worker-control",
+            headers={"X-CSRF-Token": csrf},
+            json={"queue_worker_enabled": True},
+        )
+        assert queue_control.status_code == 200
     finally:
         get_settings.cache_clear()
 
@@ -270,6 +281,7 @@ def test_worker_token_and_single_active_job(client, db_session_factory, monkeypa
         db.commit()
     try:
         assert client.post("/api/v1/worker/claim-next").status_code == 401
+        assert client.get("/api/v1/worker/queue/status").status_code == 401
         headers = {"Authorization": "Bearer worker-token-that-is-at-least-32-chars-long"}
         heartbeat = client.post(
             "/api/v1/worker/status",
@@ -277,6 +289,7 @@ def test_worker_token_and_single_active_job(client, db_session_factory, monkeypa
             json={"available": True, "chatgpt_authenticated": True},
         )
         assert heartbeat.status_code == 200
+        assert client.get("/api/v1/worker/queue/status", headers=headers).json()["enabled"] is False
         claimed = client.post("/api/v1/worker/claim-next", headers=headers)
         assert claimed.status_code == 200 and claimed.json()["prompt"] == "first"
         assert client.post("/api/v1/worker/claim-next", headers=headers).status_code == 409
@@ -303,6 +316,36 @@ def test_admin_secret_helper_runs_from_scripts_directory():
     assert verify_password(password, password_hash)
     assert len(values["APP_SESSION_SECRET"]) >= 32
     assert len(values["WORKER_TOKEN"]) >= 32
+
+
+def test_admin_secret_helper_accepts_eight_character_password():
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, str(repository / "scripts" / "create_admin_secrets.py")],
+        input="A8long!x\n",
+        capture_output=True,
+        check=False,
+        cwd=repository,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0
+    assert "ADMIN_PASSWORD_HASH" in result.stdout
+
+
+def test_admin_secret_helper_rejects_password_shorter_than_eight_characters():
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, str(repository / "scripts" / "create_admin_secrets.py")],
+        input="Short7!\n",
+        capture_output=True,
+        check=False,
+        cwd=repository,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode != 0
+    assert "at least 8 characters" in result.stderr
 
 
 def test_codex_host_worker_cli_loads_project_package():

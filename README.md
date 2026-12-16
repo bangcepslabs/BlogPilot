@@ -1,6 +1,6 @@
 # BlogPilot
 
-BlogPilot is a local-first workflow for collecting official technology sources and preparing administrator-reviewed blog drafts. Phase 3 adds RSS/Atom collection, source verification, SQLite-backed review drafts, and a manual handoff from the Docker app to the official Codex CLI on the Windows host. The app itself never starts Codex and has no unattended generation path. There is no SIWC OAuth client, Tistory login, or publishing implementation.
+BlogPilot is a local-first workflow for collecting official technology sources and preparing administrator-reviewed blog drafts. It uses FastAPI, Jinja2, SQLite, and a loopback-only admin interface. A dedicated Linux host worker can watch the queue, but processing is off by default, requires both global enablement and per-request admin approval, and never retries an uncertain request. Scheduled AI generation remains locked off. Tistory login and publishing are not implemented.
 
 ## Local development
 
@@ -9,7 +9,7 @@ BlogPilot is a local-first workflow for collecting official technology sources a
 - Docker Compose project `blogpilot`
 - Container `blogpilot_app`, network `blogpilot_net`, volume `blogpilot_data`
 - Admin UI: `http://127.0.0.1:8091`
-- Ubuntu has not been deployed.
+- An Ubuntu host is reported by the operator; it was not accessed or changed during this development session. See [Phase 6 report](docs/PHASE_6_REPORT.md).
 
 ## Start on a new Windows PC
 
@@ -95,7 +95,7 @@ For the implementation status and Phase 4 verification results, see the [Develop
 
 ## Administrator setup and Phase 4 review
 
-The admin UI and management APIs require a single local administrator session. There is no built-in password or session key. On a new checkout, install the locked Python dependencies, run `python scripts/create_admin_secrets.py`, and place its three output lines in the ignored `.env` file. The helper prompts for a 14-character-or-longer password and stores only its scrypt hash. Never commit or share `.env` values. Recreate the app with `docker compose up --build -d` after changing them. Keep the Compose port bound to `127.0.0.1:8091`.
+The admin UI and management APIs require a single local administrator session. There is no built-in password or session key. On a new checkout, install the locked Python dependencies, run `python scripts/create_admin_secrets.py`, and place its three output lines in the ignored `.env` file. The helper accepts at least 8 characters at the operator's request; use a unique password of 14 or more characters and store only the scrypt hash. Never commit or share `.env` values. Recreate the app with `docker compose up --build -d` after changing them. Keep the Compose port bound to `127.0.0.1:8091`.
 
 Sessions are signed, HTTP-only, SameSite=Strict, and expire after 30 minutes by default. Login failures are limited to five attempts per client address per 15 minutes. Admin state-changing form and JSON requests require a CSRF token. `/health`, `/ready`, and the non-sensitive system status remain available without a login. If administrator credentials are not configured, the login page stays disabled.
 
@@ -128,3 +128,9 @@ An admin-only `/operations` page configures scheduled official-feed collection a
 Migration `0005_scheduled_operations` is ready and tested against an isolated SQLite database. It has not been applied to the existing local service. No Ubuntu host was accessed. See [the Phase 5-4 report](docs/PHASE_5_4_REPORT.md) and [Ubuntu operations preparation guide](docs/UBUNTU_OPERATIONS.md) before any separately authorized deployment. The guide is preparation only; AI scheduling stays disabled pending account-level terms and usage verification.
 
 Phase 5-4 commit `3604e104b38e167a6e589590ab2a117cb6ba30c9` passed GitHub Actions [CI run 49792775648](https://github.com/bangcepslabs/BlogPilot/actions/runs/49792775648), including Pytest, Ruff, pip-audit, Gitleaks history scan, and Trivy image scan. CI displayed the GitHub Node.js 20 deprecation annotation for its pinned checkout/setup-python actions; the run passed.
+
+## Phase 6 and Phase 7-1 — Ubuntu worker
+
+The operator reported Ubuntu 26.04.1 LTS operations, one successful Codex draft, container restart persistence, and an SQLite online backup with an integrity check. Those results are recorded as operator-provided evidence, not as independently reproduced results. Backup restore, full server reboot, and an actual scheduled collection remain unverified.
+
+The new `0006_approved_worker_queue` migration adds a default-off queue switch, request-level approval, and worker queue state. `/operations` separates manual one-shot work from approved queue processing and shows queue history, worker heartbeat, and usage limits. The host watcher uses the Python 3.12 venv and systemd examples set `Restart=no`. Do not apply this migration to the running host until its backup and restore plan is separately verified. Phase 7-1 local tests and security/CI outcomes are in [the Phase 7-1 report](docs/PHASE_7_1_REPORT.md); the backup and systemd procedure is in [the Ubuntu operations guide](docs/UBUNTU_OPERATIONS.md).

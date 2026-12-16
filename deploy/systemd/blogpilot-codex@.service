@@ -15,14 +15,14 @@ StateDirectoryMode=0700
 Environment=TZ=Asia/Seoul
 Environment=PYTHONUTF8=1
 Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/opt/blogpilot-runtime/venv/bin:/usr/local/bin:/usr/bin
 Environment=CODEX_HOME=/var/lib/blogpilot-worker/codex
 Environment=BLOGPILOT_BASE_URL=http://127.0.0.1:8091
 Environment=BLOGPILOT_CODEX_CLI=/usr/local/bin/codex
 EnvironmentFile=/etc/blogpilot/worker.env
-ExecStart=/usr/bin/bash /opt/blogpilot/scripts/run_codex_job_linux.sh %i
+ExecStart=/opt/blogpilot-runtime/venv/bin/python /opt/blogpilot/scripts/run_codex_job.py %i
 TimeoutStartSec=15min
-Restart=on-failure
-RestartSec=5s
+Restart=no
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

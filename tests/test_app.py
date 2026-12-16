@@ -147,11 +147,12 @@ def test_phase_4_rows_survive_phase_5_2_migration(tmp_path):
         assert connection.execute(text("SELECT title FROM source_items WHERE id=1")).scalar_one() == "Preserved source"
         assert connection.execute(text("SELECT status FROM generation_jobs WHERE id=1")).scalar_one() == "REVIEW_PENDING"
         assert connection.execute(text("SELECT title FROM articles WHERE id=1")).scalar_one() == "Preserved article"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0005_scheduled_operations"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0006_approved_worker_queue"
         schedule = connection.execute(
-            text("SELECT collection_enabled, collection_times, ai_generation_enabled FROM scheduler_config WHERE id=1")
+            text("SELECT collection_enabled, collection_times, ai_generation_enabled, queue_worker_enabled FROM scheduler_config WHERE id=1")
         ).one()
-        assert schedule[0] == 0 and schedule[1] == '["06:00","18:00"]' and schedule[2] == 0
+        assert schedule[0] == 0 and schedule[1] == '["06:00","18:00"]' and schedule[2] == 0 and schedule[3] == 0
+        assert connection.execute(text("SELECT approved_for_queue FROM generation_jobs WHERE id=1")).scalar_one() == 0
     engine.dispose()
 
 

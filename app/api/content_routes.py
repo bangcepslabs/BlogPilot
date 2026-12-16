@@ -305,7 +305,7 @@ def generation_job_complete(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    finish_codex_job(db, job, succeeded=True)
+    finish_codex_job(db, job, succeeded=job.status == "REVIEW_PENDING" and article is not None)
     db.commit()
     return {"job": _job_data(job), "article": _article_data(article) if article else None}
 

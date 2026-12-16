@@ -43,6 +43,8 @@ class GenerationJob(Base):
     evidence_snapshot: Mapped[str] = mapped_column(Text, default="")
     output: Mapped[str] = mapped_column(Text, default="")
     error_message: Mapped[str] = mapped_column(Text, default="")
+    approved_for_queue: Mapped[bool] = mapped_column(Boolean, default=False)
+    approved_for_queue_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -53,6 +55,7 @@ class SchedulerConfig(Base):
     collection_times: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["06:00", "18:00"])
     timezone: Mapped[str] = mapped_column(String(40), default="Asia/Seoul")
     ai_generation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    queue_worker_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
@@ -77,6 +80,7 @@ class WorkerHeartbeat(Base):
     available: Mapped[bool] = mapped_column(Boolean, default=False)
     chatgpt_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
     ai_paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    queue_state: Mapped[str] = mapped_column(String(30), default="STOPPED")
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

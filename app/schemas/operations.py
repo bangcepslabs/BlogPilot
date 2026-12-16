@@ -19,7 +19,12 @@ class SchedulerUpdate(BaseModel):
             raise ValueError("Collection times must be unique")
         return sorted(values)
 
+
+class WorkerControlUpdate(BaseModel):
+    queue_worker_enabled: bool
+
 class WorkerStatusUpdate(BaseModel):
     available: bool
     chatgpt_authenticated: bool
     error_code: Literal["none", "cli_unavailable", "authentication", "runtime"] = "none"
+    queue_state: Literal["STOPPED", "IDLE", "PAUSED", "WORKING", "AUTH_REQUIRED", "LIMIT_REACHED"] | None = None

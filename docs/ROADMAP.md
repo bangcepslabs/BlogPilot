@@ -79,3 +79,24 @@ Rich Tistory copy, editor usability updates, and content prompt quality criteria
 - [ ] Verify account-specific policy and usage before considering unattended AI generation; keep that feature disabled
 
 Implementation and isolated verification are recorded in [the Phase 5-4 report](PHASE_5_4_REPORT.md). This phase makes no AI inference request, Tistory post, PublicHub change, or Ubuntu deployment.
+
+## Phase 6 — Ubuntu operator report
+
+- [x] Record the operator-reported Ubuntu host, Codex CLI authentication, one successful draft run, restart persistence, and online SQLite backup integrity check
+- [ ] Independently verify the host, restore a SQLite backup, reboot the whole server, and execute a real scheduled source collection
+
+The report is based on operator-provided results; this development session did not access or modify the host. See [Phase 6 report](PHASE_6_REPORT.md).
+
+## Phase 7-1 — approved host worker queue
+
+- [x] Add migration `0006_approved_worker_queue`; default queue processing and per-request approval both remain off
+- [x] Add admin pause/resume, explicit one-request approval/revocation, history, worker heartbeat, limits, and queue/generation counters
+- [x] Add a Python 3.12 venv-based Linux queue watcher and one-shot systemd examples with `Restart=no`
+- [x] Add a MockProvider queue-to-validation-to-SQLite test and atomic single-claim concurrency guard
+- [x] Correct `last_success_at` to include a successful generated draft and expose separate generation timestamps
+- [x] Change the admin secret helper's minimum to 8 characters and document the stronger password recommendation and loopback boundary
+- [x] Document an online SQLite backup using `VACUUM INTO` in the persistent volume and direct extraction to persistent host storage
+- [ ] Apply migration `0006` or deploy files to the Ubuntu host; not performed
+- [ ] Verify systemd start/stop, worker browser screen, backup restoration, full reboot, scheduled collection, and account-specific unattended-use eligibility
+
+No real Codex request was made during Phase 7-1. See [Phase 7-1 report](PHASE_7_1_REPORT.md) and [Ubuntu operations guide](UBUNTU_OPERATIONS.md).

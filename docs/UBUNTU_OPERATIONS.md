@@ -1,6 +1,8 @@
-# Ubuntu operation guide (preparation only)
+# Ubuntu operations guide
 
-This guide describes a future single-host setup. It was not applied to an Ubuntu host. Do not expose BlogPilot outside loopback: Compose publishes the admin app at `127.0.0.1:8091`. Keep the existing `blogpilot_data` volume for SQLite. The app container runs as a non-root user with a read-only root filesystem, resource limits, and JSON log rotation (`10m`, three files); Compose uses `restart: unless-stopped` and a healthcheck.
+The operator reported a working host with Ubuntu 26.04.1 LTS, Intel i7-8700 and about 16 GB RAM. BlogPilot is installed at `/opt/blogpilot`; the app container is `blogpilot_app` on `blogpilot_net`, its SQLite volume is `blogpilot_data`, and its admin port is `127.0.0.1:8091`. The deployed schema is reported at `0005_scheduled_operations`; the worker account is `blogpilot`, Codex CLI 0.178.0 is at `/usr/local/bin/codex`, and its persistent home is `/var/lib/blogpilot-worker/codex`. The worker environment file is `/etc/blogpilot/worker.env`. These host details and the Phase 6 operational results were supplied by the operator and were not independently checked during Phase 7-1. This repository contains an additional migration for the approved queue; it has not been applied to that host. Keep the service loopback-only and preserve the existing `blogpilot_data` volume.
+
+Compose binds to `127.0.0.1:8091`, runs the app as non-root with a read-only root filesystem and bounded CPU, memory, PID, and log use. It uses `/tmp` as a small tmpfs; do not use that path as the staging location for backups that must survive container operations.
 
 ## Collection scheduler
 
@@ -10,7 +12,16 @@ The schedule only collects configured official feeds and computes scores for new
 
 ## Dedicated worker account
 
-Install the repository and Python 3.12 under `/opt/blogpilot`. Create a dedicated `blogpilot` service account with no interactive login; do not add it to the Docker group. The app container already runs as a non-root user. Run the host CLI worker only as this dedicated account. Restrict the worker environment file to `root:blogpilot` with mode `0640`; it contains `BLOGPILOT_WORKER_TOKEN` and must stay outside Git. Do not pass API keys or Codex credentials into the container.
+Install the repository under `/opt/blogpilot` and use the reported Python 3.12 virtual environment at `/opt/blogpilot-runtime/venv`. A setup example is:
+
+```sh
+sudo install -d -o blogpilot -g blogpilot /opt/blogpilot-runtime
+sudo -u blogpilot python3.12 -m venv /opt/blogpilot-runtime/venv
+sudo -u blogpilot /opt/blogpilot-runtime/venv/bin/python -m pip install \
+  -r /opt/blogpilot/requirements.lock
+```
+
+Create a dedicated `blogpilot` service account with no interactive login; do not add it to the Docker group. Run the host CLI worker only as this account. Restrict the worker environment file to `root:blogpilot` with mode `0640`; it contains `BLOGPILOT_WORKER_TOKEN` and must stay outside Git. Do not pass API keys or Codex credentials into the container.
 
 The worker uses the official Codex CLI, `shell=False`, the read-only sandbox, and a 180-second timeout. It resolves `codex` through `PATH`, or uses the absolute path in `BLOGPILOT_CODEX_CLI`. Set `CODEX_HOME` to the persistent systemd state directory so the service account's official ChatGPT CLI login survives restarts. Complete the interactive Codex login as that same service account before enabling any manual job. Run the check mode to report CLI/authentication availability; check mode sends no generation request:
 
@@ -26,7 +37,9 @@ The token placeholder above is explanatory, not a value to copy. Prefer loading 
 
 ## systemd one-shot worker
 
-`deploy/systemd/blogpilot-codex@.service` is a reviewable example. Install it only after checking local paths and permissions. It requires a manual instance ID, e.g. `blogpilot-codex@123.service`; it is not enabled at boot and it is not a queue poller. `Restart=on-failure` can restart the process, but the job claim is one-time and a request reservation is committed before Codex starts. If the previous request may have reached Codex, another claim is rejected and no automatic retry is sent. An unfinished job after an app restart is marked `FAILED_NO_RETRY`. If only the host worker died and the app still shows a running job, inspect it in `/operations` and use the explicit “mark uncertain failed” action only after confirming the old process has stopped.
+`deploy/systemd/blogpilot-codex@.service` is the manual one-shot example. It requires an explicit numeric instance ID, is not enabled at boot, uses `/opt/blogpilot-runtime/venv/bin/python`, and sets `Restart=no`. A durable request reservation is committed before Codex starts. An interrupted/ambiguous request must not be automatically claimed again. If the app still shows a running request after a worker stopped, inspect `/operations` and mark it uncertain only after confirming the old process has stopped.
+
+`deploy/systemd/blogpilot-worker.service` is the long-running queue watcher. It also uses the dedicated Python 3.12 venv, polls only localhost, and has `Restart=no`; a process failure stays stopped until an operator inspects it and runs `systemctl start blogpilot-worker`. Admin pause/resume controls only whether the worker may claim the next item. An in-flight Codex call is not safely cancellable by that toggle and can finish or become an uncertain request. The service processes only individually approved requests, at most one at a time. The global queue switch and per-request approval both default off. Starting the systemd service alone cannot enable generation. Before enabling it in the admin page, verify account terms and usage; the page asks for confirmation and scheduled AI generation remains locked off.
 
 The unit runs as `blogpilot`, uses a private temporary directory, a restrictive umask, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, and a writable state directory only for Codex authentication. The app remains responsible for scheduled feed collection inside Docker; no separate collection worker is required.
 
@@ -36,12 +49,60 @@ The unit runs as `blogpilot`, uses a private temporary directory, a restrictive 
 - Create the admin values with `scripts/create_admin_secrets.py`; protect the resulting environment file as `0600` for the app owner or `0640` for root plus the dedicated group as appropriate.
 - Log in to Codex CLI as `blogpilot` with its persistent `CODEX_HOME`. Do not copy a developer's Codex home directory or tokens onto the server. The app does not mount the Docker socket and the host worker does not use an API-key fallback.
 - Keep admin port 8091 on loopback. Do not add a reverse proxy or public firewall rule as part of this guide.
+- The minimum password accepted by `scripts/create_admin_secrets.py` is now 8 characters at the operator's request. This is only a minimum, not a recommendation: use a unique, high-entropy password of 14 or more characters. The hash is scrypt; login attempts are rate limited and sessions expire. Loopback binding is required and does not make a weak/reused password safe.
 
 ## Logs, disk, backups, and recovery
 
-Compose already caps the app's JSON logs at three 10 MiB files. The systemd worker writes to journald and does not log prompts, generated output, authorization headers, CLI stdout/stderr, or exception text. On an eventual host, configure a journald disk quota through the host's normal administration process, monitor the Docker data root and SQLite volume, and alert before disk exhaustion. This repository does not set a global host log policy or automatically delete SQLite records. Keep an offline, tested SQLite backup procedure and verify `PRAGMA integrity_check` before considering recovery complete.
+Compose caps app JSON logs at three 10 MiB files. The systemd workers write to journald and do not log prompts, generated output, authorization headers, CLI stdout/stderr, or exception text. Set a journald disk quota through host administration, monitor Docker storage and the SQLite volume, and alert before disk exhaustion. The repository does not set a host-wide log policy or delete SQLite records.
 
-On restart, the app rebuilds Cron jobs from the database configuration. APScheduler jobs are single-instance and coalesced; a persistent unique key prevents a scheduled slot from running twice. A task whose outcome is ambiguous is recorded as failed and is not automatically retried. Review the operation page before manually starting another job.
+The operator reports that an SQLite online backup and `PRAGMA integrity_check` succeeded during Phase 6, but restore testing is still outstanding. For another backup, write the snapshot into the persistent app data volume, not container `/tmp`, then extract it directly to a persistent host directory:
+
+```sh
+set -euo pipefail
+backup_dir=/opt/blogpilot-backups
+backup_name="blogpilot-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0700 "$backup_dir"
+
+docker compose exec -T app python - "$backup_name" <<'PY'
+import sqlite3
+import sys
+from pathlib import Path
+from sqlalchemy.engine import make_url
+from app.core.config import get_settings
+
+url = make_url(get_settings().database_url)
+source = url.database
+if not source:
+    raise SystemExit("SQLite database path is not configured")
+target = Path("/srv/blogpilot/data") / sys.argv[1]
+if target.exists():
+    raise SystemExit("Backup target already exists")
+connection = sqlite3.connect(source)
+connection.execute("PRAGMA busy_timeout=10000")
+connection.execute(f"VACUUM INTO '{str(target).replace(chr(39), chr(39) * 2)}'")
+connection.close()
+check = sqlite3.connect(target)
+print(check.execute("PRAGMA integrity_check").fetchone()[0])
+check.close()
+PY
+
+docker cp "blogpilot_app:/srv/blogpilot/data/$backup_name" "$backup_dir/$backup_name"
+python3.12 - "$backup_dir/$backup_name" <<'PY'
+import sqlite3
+import sys
+connection = sqlite3.connect(sys.argv[1])
+print(connection.execute("PRAGMA integrity_check").fetchone()[0])
+connection.close()
+PY
+sha256sum "$backup_dir/$backup_name"
+docker compose exec -T app python -c \
+  'from pathlib import Path; Path("/srv/blogpilot/data").joinpath(__import__("sys").argv[1]).unlink()' \
+  "$backup_name"
+```
+
+The persistent host target avoids `/tmp` tmpfs behavior during container copy. If any step fails, keep the in-volume snapshot for diagnosis and do not treat the backup as complete. The documented procedure still needs a restore drill before it is considered recoverable.
+
+On app restart, the scheduler restores feed collection times from SQLite. APScheduler jobs are single-instance and coalesced; a persistent unique key prevents the same slot running twice. The queue worker does not restart automatically under systemd. A task whose outcome is ambiguous is recorded as failed and is not automatically retried. Review `/operations` before approving another request.
 
 ## Status API and HomePilot boundary
 

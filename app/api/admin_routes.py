@@ -23,7 +23,7 @@ from app.models.records import (
     WorkerHeartbeat,
 )
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
-from app.schemas.operations import SchedulerUpdate, WorkerStatusUpdate
+from app.schemas.operations import SchedulerUpdate, WorkerControlUpdate, WorkerStatusUpdate
 from app.security import (
     clear_login_failures,
     login_allowed,
@@ -36,6 +36,8 @@ from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
     WORKER_STATUS_MAX_AGE_SECONDS,
     WorkerBlocked,
+    approve_generation_job_for_queue,
+    claim_approved_codex_job,
     claim_codex_job,
     finish_codex_job,
     local_usage_date,
@@ -76,13 +78,25 @@ def _scheduler_data(request: Request, db: Session) -> dict:
     now = datetime.now(UTC)
     heartbeat = db.get(WorkerHeartbeat, 1)
     worker_status = "OFFLINE"
-    if heartbeat and heartbeat.ai_paused:
-        worker_status = "AUTH_REQUIRED"
-    elif heartbeat and heartbeat.checked_at:
+    if heartbeat and heartbeat.checked_at:
         checked_at = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
         if (now - checked_at).total_seconds() <= WORKER_STATUS_MAX_AGE_SECONDS:
-            worker_status = heartbeat.state
+            if heartbeat.ai_paused or heartbeat.queue_state == "AUTH_REQUIRED":
+                worker_status = "AUTH_REQUIRED"
+            elif heartbeat.queue_state == "LIMIT_REACHED":
+                worker_status = "LIMIT_REACHED"
+            elif heartbeat.queue_state == "PAUSED":
+                worker_status = "PAUSED"
+            else:
+                worker_status = heartbeat.state
     usage = db.get(DailyAIUsage, local_usage_date(now))
+    recent_generation_jobs = list(
+        db.scalars(
+            select(GenerationJob)
+            .order_by(GenerationJob.created_at.desc())
+            .limit(15)
+        )
+    )
     next_run = next_collection_time(
         list(config.collection_times), now=now, enabled=config.collection_enabled
     )
@@ -103,9 +117,20 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "current_job": (
             {"id": current_job.id, "status": current_job.status} if current_job else None
         ),
+        "queue_worker_enabled": config.queue_worker_enabled,
         "worker_status": worker_status,
+        "worker_last_seen_at": kst_iso(heartbeat.checked_at) if heartbeat else None,
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": 2,
+        "queued_generation_jobs": [
+            {
+                "id": job.id,
+                "status": job.status,
+                "approved_for_queue": job.approved_for_queue,
+                "created_at": kst_iso(job.created_at),
+            }
+            for job in recent_generation_jobs
+        ],
         "recent_runs": [
             {
                 "status": run.status,
@@ -450,6 +475,50 @@ def update_scheduler_settings(
     return _scheduler_data(request, db)
 
 
+@router.get("/api/v1/admin/worker-control")
+def worker_control_status(db: Annotated[Session, Depends(get_db)]):
+    config = ensure_scheduler_config(db)
+    db.commit()
+    return {"queue_worker_enabled": config.queue_worker_enabled}
+
+
+@router.put("/api/v1/admin/worker-control")
+def update_worker_control(data: WorkerControlUpdate, db: Annotated[Session, Depends(get_db)]):
+    config = ensure_scheduler_config(db)
+    config.queue_worker_enabled = data.queue_worker_enabled
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    if heartbeat is not None and not data.queue_worker_enabled and heartbeat.queue_state != "WORKING":
+        heartbeat.queue_state = "PAUSED"
+    db.commit()
+    return {"queue_worker_enabled": config.queue_worker_enabled}
+
+
+@router.post("/api/v1/admin/generation-jobs/{job_id}/approve-for-queue")
+def approve_for_queue(job_id: int, db: Annotated[Session, Depends(get_db)]):
+    job = db.get(GenerationJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Generation job not found")
+    try:
+        approve_generation_job_for_queue(db, job)
+    except WorkerBlocked as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    db.commit()
+    return {"id": job.id, "approved_for_queue": True}
+
+
+@router.post("/api/v1/admin/generation-jobs/{job_id}/revoke-queue-approval")
+def revoke_queue_approval(job_id: int, db: Annotated[Session, Depends(get_db)]):
+    job = db.get(GenerationJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Generation job not found")
+    if job.status != "AWAITING_HOST_CLI":
+        raise HTTPException(status_code=409, detail="Only an unclaimed request can be changed")
+    job.approved_for_queue = False
+    job.approved_for_queue_at = None
+    db.commit()
+    return {"id": job.id, "approved_for_queue": False}
+
+
 @router.post("/api/v1/admin/generation-jobs/{job_id}/resolve-uncertain")
 def resolve_uncertain_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
@@ -489,6 +558,7 @@ def worker_status(data: WorkerStatusUpdate, db: Annotated[Session, Depends(get_d
         available=data.available,
         chatgpt_authenticated=data.chatgpt_authenticated,
         error_code=data.error_code,
+        queue_state=data.queue_state,
     )
     return {"status": "recorded", "worker_state": heartbeat.state, "ai_paused": heartbeat.ai_paused}
 
@@ -497,6 +567,38 @@ def worker_status(data: WorkerStatusUpdate, db: Annotated[Session, Depends(get_d
 def worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
     try:
         job = claim_codex_job(db)
+    except WorkerBlocked as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    if job is None:
+        return {"status": "idle"}
+    return {"status": "HOST_CLI_RUNNING", "job_id": job.id, "prompt": job.prompt}
+
+
+@router.get("/api/v1/worker/queue/status")
+def worker_queue_status(db: Annotated[Session, Depends(get_db)]):
+    config = ensure_scheduler_config(db)
+    db.commit()
+    return {
+        "enabled": config.queue_worker_enabled,
+        "waiting": db.scalar(
+            select(GenerationJob.id)
+            .where(GenerationJob.status == "AWAITING_HOST_CLI", GenerationJob.approved_for_queue.is_(True))
+            .limit(1)
+        ) is not None,
+    }
+
+
+@router.post("/api/v1/worker/queue/claim-next")
+def worker_claim_approved_next(db: Session = Depends(get_db)):  # noqa: B008
+    config = ensure_scheduler_config(db)
+    if not config.queue_worker_enabled:
+        heartbeat = db.get(WorkerHeartbeat, 1)
+        if heartbeat is not None:
+            heartbeat.queue_state = "PAUSED"
+            db.commit()
+        return {"status": "paused"}
+    try:
+        job = claim_approved_codex_job(db)
     except WorkerBlocked as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if job is None:

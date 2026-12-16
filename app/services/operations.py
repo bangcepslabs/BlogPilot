@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.records import (
+    AIRequestReservation,
     DailyAIUsage,
     FeedSource,
     GenerationJob,
@@ -28,10 +29,14 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
     config = ensure_scheduler_config(db)
     heartbeat = db.get(WorkerHeartbeat, 1)
     worker_status = "offline"
-    if heartbeat and heartbeat.ai_paused:
-        worker_status = "paused"
-    elif worker_is_ready(db, now=current):
-        worker_status = "online"
+    if worker_is_ready(db, now=current):
+        if heartbeat and (
+            heartbeat.ai_paused or heartbeat.queue_state in {"PAUSED", "AUTH_REQUIRED", "LIMIT_REACHED"}
+        ):
+            worker_status = "paused"
+        else:
+            worker_status = "online"
+    worker_last_seen = _kst_iso(heartbeat.checked_at) if heartbeat else None
 
     usage = db.get(DailyAIUsage, local_usage_date(current))
     latest_collection = db.scalar(select(func.max(FeedSource.last_checked_at)))
@@ -47,11 +52,49 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         .order_by(ScheduledRun.finished_at.desc())
         .limit(1)
     )
+    last_generation_success = db.scalar(
+        select(func.max(AIRequestReservation.finished_at)).where(
+            AIRequestReservation.status == "COMPLETED"
+        )
+    )
+    last_generation_failure = db.scalar(
+        select(func.max(AIRequestReservation.finished_at)).where(
+            AIRequestReservation.status == "FAILED_NO_RETRY"
+        )
+    )
+    counts = {
+        "queued": db.scalar(
+            select(func.count(GenerationJob.id)).where(GenerationJob.status == "AWAITING_HOST_CLI")
+        )
+        or 0,
+        "running": db.scalar(
+            select(func.count(GenerationJob.id)).where(GenerationJob.status == "HOST_CLI_RUNNING")
+        )
+        or 0,
+        "succeeded": db.scalar(
+            select(func.count(GenerationJob.id)).where(GenerationJob.status == "REVIEW_PENDING")
+        )
+        or 0,
+        "failed": db.scalar(
+            select(func.count(GenerationJob.id)).where(
+                GenerationJob.status.in_(["FAILED_NO_RETRY", "REVIEW_REQUIRED"])
+            )
+        )
+        or 0,
+    }
     running_job = db.scalar(
         select(GenerationJob.status)
         .where(GenerationJob.status == "HOST_CLI_RUNNING")
         .order_by(GenerationJob.created_at)
         .limit(1)
+    )
+    latest_success = max(
+        (value for value in (last_success, last_generation_success) if value is not None),
+        default=None,
+    )
+    latest_failure = max(
+        (value for value in (last_failure, last_generation_failure) if value is not None),
+        default=None,
     )
     return {
         "collection_enabled": config.collection_enabled,
@@ -64,16 +107,18 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
                 list(config.collection_times), now=current, enabled=config.collection_enabled
             )
         ),
-        "pending_jobs": db.scalar(
-            select(func.count(GenerationJob.id)).where(GenerationJob.status == "AWAITING_HOST_CLI")
-        )
-        or 0,
+        "pending_jobs": counts["queued"],
         "current_generation_status": running_job or "idle",
-        "last_success_at": _kst_iso(last_success),
-        "last_failure_at": _kst_iso(last_failure),
+        "last_success_at": _kst_iso(latest_success),
+        "last_failure_at": _kst_iso(latest_failure),
+        "last_generation_success_at": _kst_iso(last_generation_success),
+        "last_generation_failure_at": _kst_iso(last_generation_failure),
+        "generation_counts": counts,
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": 2,
         "worker_status": worker_status,
+        "worker_last_seen_at": worker_last_seen,
+        "queue_worker_enabled": config.queue_worker_enabled,
         "ai_generation_schedule_enabled": False,
         "source_items": db.scalar(select(func.count(SourceItem.id))) or 0,
     }

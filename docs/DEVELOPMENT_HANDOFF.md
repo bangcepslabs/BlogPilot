@@ -4,17 +4,19 @@
 
 **저장소:** `https://github.com/bangcepslabs/BlogPilot.git`
 
-**작업 브랜치:** `feature/phase-3-content-generation`
+**현재 작업 브랜치:** `feature/phase-7-autonomous-worker`
+
+**Phase 7-1 기준 커밋:** `929163754f3cd893c300fa3608b0d0f46f47d246`
 
 ## 프로젝트 목적
 
-BlogPilot은 공식 기술 RSS/Atom 소재를 수집해 SQLite에 저장하고, 관리자가 출처를 검토해 Markdown 초안을 준비하는 로컬 우선 개발 프로젝트다. AI 생성은 Windows 호스트에서 운영자가 공식 Codex CLI를 직접 실행하는 수동 인계만 지원한다. Tistory 로그인·게시, 무인 생성, Ubuntu 배포는 구현하거나 수행하지 않았다.
+BlogPilot은 공식 기술 RSS/Atom 소재를 수집해 SQLite에 저장하고, 관리자가 출처를 검토해 Markdown 초안을 준비하는 로컬 우선 프로젝트다. 공식 Codex CLI는 전용 host worker에서 실행한다. 수동 one-shot은 유지하며, 승인된 작업 대기열 처리는 전체 스위치와 요청별 관리자 승인이 모두 필요하고 기본 비활성화한다. 예약 AI 생성과 Tistory 게시 기능은 계속 비활성화한다.
 
-AI 추론 요청은 Phase 2의 사용자가 승인한 수동 테스트 1회 이후 Phase 3에서 0회다. 추가 결제나 API 키 fallback을 사용하지 않는다. Codex 구독 사용량·구매 크레딧·자동 충전 설정은 매 실제 실행 전 계정 소유자가 확인해야 한다.
+실제 AI 실행 이력: Phase 2 사용자 승인 수동 테스트 1회, Phase 6 Ubuntu 검증 1회(운영자 보고), Phase 7-1 개발 0회다. 추가 결제와 API key fallback은 사용하지 않는다. Codex 구독 사용량·구매 크레딧·자동 충전 설정은 실제 실행 전 계정 소유자가 확인해야 한다.
 
 ## 현재 개발 상태
 
-현재 단계는 **Phase 4 — 관리자 인증 및 게시글 관리 구현**이다. Phase 3 기준 커밋 `c5dd35ff2385acfa8bf54a648590ff588f997442`에서 `feature/phase-4-article-management` 브랜치로 분기했다. 기존 Docker 데이터 볼륨을 보존했고 Phase 3 기준 테스트 40개와 Phase 4 추가 테스트를 확인했다. 최신 브랜치 CI는 push 전이므로 미확인이다. 자세한 결과는 [Phase 4 report](PHASE_4_REPORT.md)에 기록한다.
+현재 작업 단계는 **Phase 7-1 — Ubuntu worker 및 승인형 queue 기반**이다. 기준은 `feature/phase-5-automation`의 `929163754f3cd893c300fa3608b0d0f46f47d246`이며 새 작업 브랜치는 `feature/phase-7-autonomous-worker`다. 이번 작업에서는 운영 Ubuntu 서버와 SQLite 볼륨을 수정하지 않는다. 구현·검증 결과는 [Phase 7-1 report](PHASE_7_1_REPORT.md), 운영자 제공 환경 결과는 [Phase 6 report](PHASE_6_REPORT.md)에 기록한다.
 
 구현 완료:
 
@@ -205,3 +207,16 @@ Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature bran
 - Commit `3604e104b38e167a6e589590ab2a117cb6ba30c9` was pushed to the feature branch. GitHub Actions [run 49792775648](https://github.com/bangcepslabs/BlogPilot/actions/runs/49792775648) passed Pytest, Ruff, pip-audit, Gitleaks, Compose configuration, Docker build, and Trivy. The run showed the GitHub Node.js 20 deprecation annotation for pinned checkout/setup-python actions.
 - Final local verification and CI results are recorded in [the Phase 5-4 report](PHASE_5_4_REPORT.md). Ubuntu setup is documented as preparation only in [the Ubuntu operations guide](UBUNTU_OPERATIONS.md).
 - Remaining verification: run migration and health/API checks on the service only as part of a later authorized upgrade; test the visual operations page in a real browser; inspect CLI authentication and worker connection on the target host; perform Ubuntu installation/deployment; confirm account-specific policy and usage eligibility before considering scheduled AI generation.
+
+## Phase 7-1 handoff (2026-12-16)
+
+- Branch `feature/phase-7-autonomous-worker` starts from Phase 5-4 handoff commit `929163754f3cd893c300fa3608b0d0f46f47d246`.
+- New migration `0006_approved_worker_queue` adds default-off queue control and explicit per-request approval. It has only been tested on isolated SQLite databases; do not apply it to the Ubuntu host until backup and restore are validated.
+- Admin `/operations` can pause/resume queue claiming and approve/revoke an individual waiting request. A job requires both the global queue switch and individual approval. Scheduled AI generation remains independently locked off.
+- `scripts/run_codex_job.py --watch` polls authenticated loopback endpoints. The systemd queue unit and one-shot unit use `/opt/blogpilot-runtime/venv/bin/python` and `Restart=no`. A failed or ambiguous job is never automatically replayed. Systemd start/stop and worker connectivity on Ubuntu were not tested here.
+- `/api/v1/system/status` remains read-only and now includes worker last-seen time, queue switch, generation state counts, and generation success/failure times. No prompt, token, or internal log content is exposed.
+- Admin secret generation accepts 8 characters at minimum per request; recommend a unique password of at least 14 characters. Loopback binding and login throttling remain required.
+- SQLite backup guidance uses `VACUUM INTO` inside the persistent data volume and copies directly to a persistent host directory. It avoids container `/tmp`, which is a tmpfs. Restore remains untested.
+- Local full test result: 95 passed. MockProvider queue flow, atomic SQLite claims, pause/resume, duplicate/no-retry, stale heartbeat, successful-generation status, and the new migration are covered. Actual Codex requests during Phase 7-1: 0.
+- Phase 6 Ubuntu results in [PHASE_6_REPORT.md](PHASE_6_REPORT.md) are operator-provided and were not independently reproduced. This phase did not touch Ubuntu, the existing DB/volume, PublicHub, or Immich.
+- Remaining checks: pip-audit/Gitleaks/Trivy and CI after push; visual browser inspection; worker systemd checks on the target host; backup restore; full server reboot; scheduled source collection; account-specific confirmation of unattended usage eligibility.

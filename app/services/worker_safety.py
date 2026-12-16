@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from app.models.records import (
     AIRequestReservation,
     DailyAIUsage,
     GenerationJob,
+    SchedulerConfig,
     WorkerHeartbeat,
 )
 
@@ -36,6 +37,7 @@ def set_worker_status(
     available: bool,
     chatgpt_authenticated: bool,
     error_code: str = "none",
+    queue_state: str | None = None,
     now: datetime | None = None,
 ) -> WorkerHeartbeat:
     checked_at = now or datetime.now(UTC)
@@ -48,6 +50,14 @@ def set_worker_status(
     heartbeat.chatgpt_authenticated = chatgpt_authenticated
     heartbeat.ai_paused = auth_failed
     heartbeat.state = "AUTH_REQUIRED" if auth_failed else "CLI_UNAVAILABLE" if not available else "ONLINE"
+    if queue_state is not None:
+        heartbeat.queue_state = queue_state
+    elif auth_failed:
+        heartbeat.queue_state = "AUTH_REQUIRED"
+    elif not available:
+        heartbeat.queue_state = "STOPPED"
+    elif heartbeat.queue_state in {"STOPPED", "AUTH_REQUIRED"}:
+        heartbeat.queue_state = "IDLE"
     heartbeat.checked_at = checked_at
     db.commit()
     db.refresh(heartbeat)
@@ -76,32 +86,50 @@ def source_has_codex_reservation(db: Session, source_item_id: int) -> bool:
 
 
 def claim_codex_job(
-    db: Session, job_id: int | None = None, *, now: datetime | None = None
+    db: Session,
+    job_id: int | None = None,
+    *,
+    now: datetime | None = None,
+    approved_only: bool = False,
 ) -> GenerationJob | None:
+    if db.get_bind().dialect.name == "sqlite":
+        # Acquire the SQLite write lock before checking the running-job invariant.
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     if not worker_is_ready(db, now=now):
         heartbeat = db.get(WorkerHeartbeat, 1)
         status_code = 423 if heartbeat and heartbeat.ai_paused else 503
+        db.rollback()
         raise WorkerBlocked("Codex worker is unavailable or AI is paused", status_code)
 
     if db.scalar(select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")):
+        db.rollback()
         raise WorkerBlocked("A generation job is already running", 409)
 
     if job_id is None:
+        query = select(GenerationJob).where(GenerationJob.status == "AWAITING_HOST_CLI")
+        if approved_only:
+            query = query.where(GenerationJob.approved_for_queue.is_(True))
         job = db.scalar(
-            select(GenerationJob)
-            .where(GenerationJob.status == "AWAITING_HOST_CLI")
+            query
             .order_by(GenerationJob.created_at, GenerationJob.id)
             .limit(1)
         )
     else:
         job = db.get(GenerationJob, job_id)
         if job is None:
+            db.rollback()
             raise LookupError("Generation job not found")
         if job.status != "AWAITING_HOST_CLI":
+            db.rollback()
             raise WorkerBlocked("Generation job is no longer awaiting the host CLI", 409)
     if job is None:
+        db.rollback()
         return None
+    if approved_only and not job.approved_for_queue:
+        db.rollback()
+        raise WorkerBlocked("Generation job was not approved for automatic queue processing", 409)
     if job.source_item_id is None or source_has_codex_reservation(db, job.source_item_id):
+        db.rollback()
         raise WorkerBlocked("This source already has a Codex request reservation", 409)
 
     usage_date = local_usage_date(now)
@@ -122,9 +150,16 @@ def claim_codex_job(
         db.rollback()
         raise WorkerBlocked("Daily Codex request limit reached", 429)
 
+    running_job = exists(
+        select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")
+    )
     claimed = db.execute(
         update(GenerationJob)
-        .where(GenerationJob.id == job.id, GenerationJob.status == "AWAITING_HOST_CLI")
+        .where(
+            GenerationJob.id == job.id,
+            GenerationJob.status == "AWAITING_HOST_CLI",
+            ~running_job,
+        )
         .values(status="HOST_CLI_RUNNING")
     )
     if claimed.rowcount != 1:
@@ -139,6 +174,9 @@ def claim_codex_job(
             reserved_at=now or datetime.now(UTC),
         )
     )
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    if heartbeat is not None:
+        heartbeat.queue_state = "WORKING"
     db.commit()
     db.refresh(job)
     return job
@@ -153,6 +191,23 @@ def finish_codex_job(db: Session, job: GenerationJob, *, succeeded: bool) -> Non
     if reservation is not None:
         reservation.status = "COMPLETED" if succeeded else "FAILED_NO_RETRY"
         reservation.finished_at = datetime.now(UTC)
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    if heartbeat is not None and heartbeat.queue_state == "WORKING":
+        heartbeat.queue_state = "IDLE"
+
+
+def approve_generation_job_for_queue(db: Session, job: GenerationJob) -> None:
+    if job.status != "AWAITING_HOST_CLI":
+        raise WorkerBlocked("Only a queued generation request can be approved", 409)
+    job.approved_for_queue = True
+    job.approved_for_queue_at = datetime.now(UTC)
+
+
+def claim_approved_codex_job(db: Session, *, now: datetime | None = None) -> GenerationJob | None:
+    config = db.get(SchedulerConfig, 1)
+    if config is None or not config.queue_worker_enabled:
+        return None
+    return claim_codex_job(db, now=now, approved_only=True)
 
 
 def recover_interrupted_generation_jobs(db: Session) -> int:

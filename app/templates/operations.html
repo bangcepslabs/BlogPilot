@@ -41,11 +41,30 @@
   </div></section>
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">현재 Codex 작업</h2>
-    <p>Codex worker 상태: {{ schedule.worker_status|status_ko }} · 오늘 예약 요청: {{ schedule.today_generation_count }}/{{ schedule.daily_generation_limit }}</p>
+    <p>Codex worker 상태: {{ schedule.worker_status|status_ko }} · 마지막 확인: {{ schedule.worker_last_seen_at or '기록 없음' }}</p>
+    <p>오늘 예약 요청: {{ schedule.today_generation_count }}/{{ schedule.daily_generation_limit }} · 대기열 {{ schedule.queued_generation_jobs|selectattr('status', 'equalto', 'AWAITING_HOST_CLI')|list|length }}건</p>
     {% if schedule.current_job %}
       <p>작업 #{{ schedule.current_job.id }} 상태: {{ schedule.current_job.status|status_ko }}. 프로세스 중단 후 결과가 불명확하면 자동 재요청하지 않는다.</p>
       <button id="resolve-uncertain" class="btn btn-outline-danger" type="button" data-job-id="{{ schedule.current_job.id }}">불명확한 작업을 실패 처리</button>
     {% else %}<p class="mb-0">실행 중인 작업이 없다.</p>{% endif %}
+  </div></section>
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">승인된 작업 자동 대기열</h2>
+    <p>자동 처리와 수동 one-shot 실행은 별개다. 자동 대기열은 전체 중지 상태가 기본이며, 각 생성 요청도 관리자가 별도 승인해야 한다. 승인된 작업은 한 번만 실행하고 실패하거나 결과가 불명확하면 재시도하지 않는다. Codex 사용량·계정 조건을 확인한 경우에만 자동 처리를 재개한다. 예약 AI 생성은 계속 비활성화한다.</p>
+    <form id="worker-control-form" class="form-check form-switch">
+      <input type="hidden" class="csrf-token" value="{{ csrf_token }}">
+      <input class="form-check-input" id="queue-worker-enabled" type="checkbox" {% if schedule.queue_worker_enabled %}checked{% endif %}>
+      <label class="form-check-label" for="queue-worker-enabled">승인된 생성 작업 자동 처리</label>
+      <button class="btn btn-outline-primary btn-sm ms-2" type="submit">Worker 재개 / 중지</button>
+    </form>
+    <div class="table-responsive mt-3"><table class="table table-sm align-middle">
+      <thead><tr><th>최근 생성 이력</th><th>상태</th><th>등록 시간 (KST)</th><th>자동 처리 승인</th><th>관리</th></tr></thead>
+      <tbody>{% for job in schedule.queued_generation_jobs %}<tr>
+        <td>#{{ job.id }}</td><td>{{ job.status|status_ko }}</td><td>{{ job.created_at }}</td>
+        <td>{{ '승인됨' if job.approved_for_queue else '승인 전' }}</td>
+        <td>{% if job.status == 'AWAITING_HOST_CLI' %}<button type="button" class="btn btn-sm {% if job.approved_for_queue %}btn-outline-danger{% else %}btn-outline-success{% endif %} queue-approval" data-job-id="{{ job.id }}" data-approved="{{ 'true' if job.approved_for_queue else 'false' }}">{{ '승인 취소' if job.approved_for_queue else '한 번 실행 승인' }}</button>{% else %}변경 불가{% endif %}</td>
+      </tr>{% else %}<tr><td colspan="5">대기 중인 생성 요청이 없다.</td></tr>{% endfor %}</tbody>
+    </table></div>
   </div></section>
   <section class="card"><div class="card-body">
     <h2 class="h5">최근 실행 이력</h2>
@@ -79,6 +98,32 @@ document.querySelector('#schedule-form').addEventListener('submit', async event 
     notice.textContent = error.message;
   }
 });
+</script>
+<script>
+const csrfToken = document.querySelector('.csrf-token')?.value || document.querySelector('#csrf-token')?.value || '';
+document.querySelector('#worker-control-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const enabled = document.querySelector('#queue-worker-enabled').checked;
+  if (enabled && !window.confirm('승인된 요청마다 Codex 실제 실행이 발생할 수 있다. 계정 사용량과 과금 조건을 확인했는가?')) return;
+  const response = await fetch('/api/v1/admin/worker-control', {
+    method: 'PUT', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+    body: JSON.stringify({queue_worker_enabled: enabled})
+  });
+  if (!response.ok) { document.querySelector('#notice').className = 'alert alert-danger'; document.querySelector('#notice').textContent = 'Worker 상태를 변경하지 못했다.'; return; }
+  location.reload();
+});
+document.querySelectorAll('.queue-approval').forEach(button => button.addEventListener('click', async event => {
+  const target = event.currentTarget;
+  const approved = target.dataset.approved === 'true';
+  const jobId = target.dataset.jobId;
+  if (!approved && !window.confirm(`요청 #${jobId}의 Codex 자동 실행을 한 번 승인한다. 계정 사용량과 과금 조건을 확인했는가? 실패 시 재시도하지 않는다.`)) return;
+  const action = approved ? 'revoke-queue-approval' : 'approve-for-queue';
+  const response = await fetch(`/api/v1/admin/generation-jobs/${jobId}/${action}`, {
+    method: 'POST', headers: {'X-CSRF-Token': csrfToken}
+  });
+  if (!response.ok) { document.querySelector('#notice').className = 'alert alert-danger'; document.querySelector('#notice').textContent = '작업 승인을 변경하지 못했다.'; return; }
+  location.reload();
+}));
 </script>
 <script>
 document.querySelector('#resolve-uncertain')?.addEventListener('click', async event => {
