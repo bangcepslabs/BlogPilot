@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import exists, select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -42,6 +42,12 @@ from app.services.research.recommendations import (
     normalize_url,
     recommendation_data,
     source_duplicate_check,
+)
+from app.services.worker_safety import (
+    WorkerBlocked,
+    claim_codex_job,
+    finish_codex_job,
+    source_has_codex_reservation,
 )
 
 router = APIRouter()
@@ -238,6 +244,8 @@ def create_generation_job(data: GenerationJobCreate, db: Annotated[Session, Depe
         raise HTTPException(status_code=404, detail="Source item not found")
     if source_duplicate_check(db, source)["duplicate_blocked"]:
         raise HTTPException(status_code=409, detail="This source is already generated or matches existing content")
+    if source_has_codex_reservation(db, source.id):
+        raise HTTPException(status_code=409, detail="This source already used its single Codex request")
     pending = db.scalar(select(GenerationJob.id).where(
         GenerationJob.source_item_id == data.source_item_id,
         GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
@@ -264,21 +272,12 @@ def generation_job_detail(job_id: int, db: Annotated[Session, Depends(get_db)]):
 
 @router.post("/api/v1/generation-jobs/{job_id}/claim")
 def claim_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
-    running = exists(select(GenerationJob.id).where(
-        GenerationJob.status == "HOST_CLI_RUNNING", GenerationJob.id != job_id
-    ))
-    result = db.execute(
-        update(GenerationJob)
-        .where(GenerationJob.id == job_id, GenerationJob.status == "AWAITING_HOST_CLI", ~running)
-        .values(status="HOST_CLI_RUNNING")
-    )
-    if result.rowcount != 1:
-        if db.get(GenerationJob, job_id) is None:
-            raise HTTPException(status_code=404, detail="Generation job not found")
-        raise HTTPException(status_code=409, detail="Generation job is no longer awaiting the host CLI")
-    db.commit()
-    job = db.get(GenerationJob, job_id)
-    db.refresh(job)
+    try:
+        job = claim_codex_job(db, job_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkerBlocked as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return {"job_id": job.id, "status": job.status, "prompt": job.prompt}
 
 
@@ -291,6 +290,7 @@ def fail_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
         raise HTTPException(status_code=409, detail="Generation job is not running on the host CLI")
     job.status = "FAILED_NO_RETRY"
     job.error_message = "The manual host CLI run failed. Create a new request after reviewing the failure."
+    finish_codex_job(db, job, succeeded=False)
     db.commit()
     return _job_data(job)
 
@@ -305,6 +305,8 @@ def generation_job_complete(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finish_codex_job(db, job, succeeded=True)
+    db.commit()
     return {"job": _job_data(job), "article": _article_data(article) if article else None}
 
 
@@ -431,6 +433,8 @@ def create_from_dashboard(
         if source is None:
             raise LookupError("source not found")
         if source_duplicate_check(db, source)["duplicate_blocked"]:
+            return RedirectResponse(url=f"/sources/{source_item_id}?generation=duplicate", status_code=303)
+        if source_has_codex_reservation(db, source_item_id):
             return RedirectResponse(url=f"/sources/{source_item_id}?generation=duplicate", status_code=303)
         pending = db.scalar(select(GenerationJob.id).where(
             GenerationJob.source_item_id == source_item_id,

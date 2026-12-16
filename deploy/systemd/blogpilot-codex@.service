@@ -1,0 +1,36 @@
+[Unit]
+Description=BlogPilot one-shot Codex job %i
+After=docker.service network-online.target
+Requires=docker.service
+StartLimitIntervalSec=5min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=blogpilot
+Group=blogpilot
+WorkingDirectory=/opt/blogpilot
+StateDirectory=blogpilot-worker
+StateDirectoryMode=0700
+Environment=TZ=Asia/Seoul
+Environment=PYTHONUTF8=1
+Environment=PYTHONUNBUFFERED=1
+Environment=CODEX_HOME=/var/lib/blogpilot-worker/codex
+Environment=BLOGPILOT_BASE_URL=http://127.0.0.1:8091
+Environment=BLOGPILOT_CODEX_CLI=/usr/local/bin/codex
+EnvironmentFile=/etc/blogpilot/worker.env
+ExecStart=/usr/bin/bash /opt/blogpilot/scripts/run_codex_job_linux.sh %i
+TimeoutStartSec=15min
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/blogpilot-worker
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

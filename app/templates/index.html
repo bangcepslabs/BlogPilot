@@ -13,6 +13,7 @@
     <div><h1>BlogPilot</h1><p class="text-secondary mb-0">로컬 콘텐츠 수집 및 검토</p></div>
     <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="/articles">게시글 관리</a><a class="btn btn-outline-primary" href="/legacy-posts">기존 게시글 등록</a><form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-outline-secondary">로그아웃</button></form></div>
   </header>
+  <p class="mb-3"><a href="/operations">운영 및 예약 작업 설정</a></p>
   {% if request.query_params.get('collection') %}<div class="alert alert-{% if request.query_params.get('failures')|int %}warning{% else %}success{% endif %}">수집 결과: 신규 {{ request.query_params.get('added', '0') }}건 · 중복 {{ request.query_params.get('duplicates', '0') }}건 · 제한으로 건너뜀 {{ request.query_params.get('skipped', '0') }}건 · 오류 {{ request.query_params.get('failures', '0') }}건</div>{% endif %}
   {% if request.query_params.get('error') %}<div class="alert alert-warning">소재를 저장하지 못했다. 공식 출처 URL과 입력값을 확인한다.</div>{% endif %}
   <section class="card mb-4"><div class="card-body"><h2 class="h5">Codex 생성 연결</h2><p id="codex-status" class="mb-0">호스트 Codex CLI 상태를 확인한다.</p><p class="form-text mb-0">생성 요청은 검토 대기열에 등록된다. 이 화면은 Codex 호출이나 발행을 자동 실행하지 않는다.</p></div></section>

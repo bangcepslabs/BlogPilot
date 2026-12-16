@@ -4,17 +4,26 @@ import html
 from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.article import Article, ArticleStatus
-from app.models.records import ArticleRevision, ArticleSource, GenerationJob
+from app.models.records import (
+    ArticleRevision,
+    ArticleSource,
+    DailyAIUsage,
+    GenerationJob,
+    ScheduledRun,
+    WorkerHeartbeat,
+)
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
+from app.schemas.operations import SchedulerUpdate, WorkerStatusUpdate
 from app.security import (
     clear_login_failures,
     login_allowed,
@@ -23,9 +32,17 @@ from app.security import (
 )
 from app.services.article_history import record_article_history
 from app.services.markdown_export import markdown_to_safe_html
+from app.services.scheduler import ensure_scheduler_config, next_collection_time
+from app.services.worker_safety import (
+    WORKER_STATUS_MAX_AGE_SECONDS,
+    WorkerBlocked,
+    claim_codex_job,
+    finish_codex_job,
+    local_usage_date,
+    set_worker_status,
+)
 
 router = APIRouter()
-WORKER_STATUS = {"available": False, "chatgpt_authenticated": False, "checked_at": None}
 
 
 def _history(db: Session, article: Article, action: str) -> None:
@@ -37,6 +54,69 @@ def _get_article(db: Session, article_id: int, *, include_deleted: bool = False)
     if article is None or (article.deleted_at and not include_deleted):
         raise HTTPException(status_code=404, detail="Article not found")
     return article
+
+
+def _scheduler_data(request: Request, db: Session) -> dict:
+    config = ensure_scheduler_config(db)
+    scheduler = getattr(request.app.state, "collection_scheduler", None)
+    runs = list(
+        db.scalars(
+            select(ScheduledRun)
+            .where(ScheduledRun.task_kind == "collection")
+            .order_by(ScheduledRun.started_at.desc())
+            .limit(10)
+        )
+    )
+    current_job = db.scalar(
+        select(GenerationJob)
+        .where(GenerationJob.status == "HOST_CLI_RUNNING")
+        .order_by(GenerationJob.created_at)
+        .limit(1)
+    )
+    now = datetime.now(UTC)
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    worker_status = "OFFLINE"
+    if heartbeat and heartbeat.ai_paused:
+        worker_status = "AUTH_REQUIRED"
+    elif heartbeat and heartbeat.checked_at:
+        checked_at = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
+        if (now - checked_at).total_seconds() <= WORKER_STATUS_MAX_AGE_SECONDS:
+            worker_status = heartbeat.state
+    usage = db.get(DailyAIUsage, local_usage_date(now))
+    next_run = next_collection_time(
+        list(config.collection_times), now=now, enabled=config.collection_enabled
+    )
+    def kst_iso(value: datetime | None) -> str | None:
+        if value is None:
+            return None
+        moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value
+        return moment.astimezone(ZoneInfo("Asia/Seoul")).isoformat()
+
+    return {
+        "collection_enabled": config.collection_enabled,
+        "collection_times": list(config.collection_times),
+        "timezone": "Asia/Seoul",
+        "scheduler_running": bool(scheduler and scheduler.running),
+        "next_collection_at": next_run.isoformat() if next_run else None,
+        "ai_generation_enabled": False,
+        "ai_generation_reason": "Official account support for unattended content generation is not confirmed",
+        "current_job": (
+            {"id": current_job.id, "status": current_job.status} if current_job else None
+        ),
+        "worker_status": worker_status,
+        "today_generation_count": usage.reserved_count if usage else 0,
+        "daily_generation_limit": 2,
+        "recent_runs": [
+            {
+                "status": run.status,
+                "scheduled_for": kst_iso(run.scheduled_for),
+                "finished_at": kst_iso(run.finished_at),
+                "result_summary": run.result_summary,
+                "error": run.error_message,
+            }
+            for run in runs
+        ],
+    }
 
 
 def _safe_citations_html(citations: list[str]) -> str:
@@ -331,48 +411,94 @@ def restore_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa
     return {"id": article.id, "deleted": False}
 
 
+@router.get("/operations", response_class=HTMLResponse)
+def operations_page(request: Request, db: Annotated[Session, Depends(get_db)]):
+    data = _scheduler_data(request, db)
+    db.commit()
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="operations.html",
+        context={"schedule": data, "csrf_token": request.state.csrf_token},
+    )
+
+
+@router.get("/api/v1/admin/scheduler")
+def scheduler_settings(request: Request, db: Annotated[Session, Depends(get_db)]):
+    result = _scheduler_data(request, db)
+    db.commit()
+    return result
+
+
+@router.put("/api/v1/admin/scheduler")
+def update_scheduler_settings(
+    request: Request, data: SchedulerUpdate, db: Annotated[Session, Depends(get_db)]
+):
+    if data.ai_generation_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="Scheduled AI generation is locked until official account support is confirmed",
+        )
+    config = ensure_scheduler_config(db)
+    config.collection_enabled = data.collection_enabled
+    config.collection_times = data.collection_times
+    config.timezone = "Asia/Seoul"
+    config.ai_generation_enabled = False
+    db.commit()
+    scheduler = getattr(request.app.state, "collection_scheduler", None)
+    if scheduler is not None:
+        scheduler.refresh(enabled=config.collection_enabled, collection_times=list(config.collection_times))
+    return _scheduler_data(request, db)
+
+
+@router.post("/api/v1/admin/generation-jobs/{job_id}/resolve-uncertain")
+def resolve_uncertain_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
+    job = db.get(GenerationJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Generation job not found")
+    if job.status != "HOST_CLI_RUNNING":
+        raise HTTPException(status_code=409, detail="Generation job is not in an uncertain running state")
+    job.status = "FAILED_NO_RETRY"
+    job.error_message = "An administrator marked the interrupted request uncertain; no retry was attempted."
+    finish_codex_job(db, job, succeeded=False)
+    db.commit()
+    return {"id": job.id, "status": job.status}
+
+
 @router.get("/api/v1/admin/codex-status")
 def codex_status(db: Session = Depends(get_db)):  # noqa: B008
     cfg = get_settings()
     waiting = db.scalar(select(GenerationJob.id).where(GenerationJob.status == "AWAITING_HOST_CLI").limit(1))
-    checked = WORKER_STATUS["checked_at"]
-    current = bool(checked and (datetime.now(UTC) - datetime.fromisoformat(checked)).total_seconds() < 300)
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    current = False
+    if heartbeat and heartbeat.checked_at:
+        checked = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
+        current = (datetime.now(UTC) - checked).total_seconds() < 300
     return {"provider": "official_codex_cli", "worker_configured": len(cfg.worker_token) >= 32,
-            "worker_available": bool(current and WORKER_STATUS["available"]),
-            "chatgpt_authenticated": bool(current and WORKER_STATUS["chatgpt_authenticated"]),
-            "status_checked_at": WORKER_STATUS["checked_at"],
+            "worker_available": bool(current and heartbeat and heartbeat.available),
+            "chatgpt_authenticated": bool(current and heartbeat and heartbeat.chatgpt_authenticated),
+            "ai_paused": bool(heartbeat and heartbeat.ai_paused),
+            "worker_state": heartbeat.state if current and heartbeat else "OFFLINE",
+            "status_checked_at": heartbeat.checked_at.isoformat() if heartbeat and heartbeat.checked_at else None,
             "pending_jobs": waiting is not None, "external_ai_api_fallback": False}
 
 
 @router.post("/api/v1/worker/status")
-def worker_status(data: dict):
-    WORKER_STATUS.update({
-        "available": bool(data.get("available")),
-        "chatgpt_authenticated": bool(data.get("chatgpt_authenticated")),
-        "checked_at": datetime.now(UTC).isoformat(),
-    })
-    return {"status": "recorded"}
+def worker_status(data: WorkerStatusUpdate, db: Annotated[Session, Depends(get_db)]):
+    heartbeat = set_worker_status(
+        db,
+        available=data.available,
+        chatgpt_authenticated=data.chatgpt_authenticated,
+        error_code=data.error_code,
+    )
+    return {"status": "recorded", "worker_state": heartbeat.state, "ai_paused": heartbeat.ai_paused}
 
 
 @router.post("/api/v1/worker/claim-next")
 def worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
-    running = exists(select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING"))
-    next_job = (
-        select(GenerationJob.id)
-        .where(GenerationJob.status == "AWAITING_HOST_CLI")
-        .order_by(GenerationJob.created_at, GenerationJob.id)
-        .limit(1)
-        .scalar_subquery()
-    )
-    claimed = db.execute(
-        update(GenerationJob)
-        .where(GenerationJob.id == next_job, ~running)
-        .values(status="HOST_CLI_RUNNING")
-        .returning(GenerationJob.id, GenerationJob.prompt)
-    ).first()
-    if claimed is None and db.scalar(select(running)):
-        raise HTTPException(status_code=409, detail="A generation job is already running")
-    if claimed is None:
+    try:
+        job = claim_codex_job(db)
+    except WorkerBlocked as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    if job is None:
         return {"status": "idle"}
-    db.commit()
-    return {"status": "HOST_CLI_RUNNING", "job_id": claimed.id, "prompt": claimed.prompt}
+    return {"status": "HOST_CLI_RUNNING", "job_id": job.id, "prompt": job.prompt}

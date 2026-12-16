@@ -194,3 +194,13 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 ## Phase 5-3 final CI status
 
 Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature branch, and [GitHub Actions run 49748300958](https://github.com/bangcepslabs/BlogPilot/actions/runs/49748300958) passed. Pytest (61), Ruff, pip-audit, Gitleaks, and Trivy passed. The CUA browser host was unavailable, so the actual editor, Clipboard API, and Tistory Basic mode paste remain unverified. Manual steps are in [the Phase 5-3 report](PHASE_5_3_REPORT.md). Actual AI requests: 0.
+
+## Phase 5-4 handoff (2026-12-16)
+
+- Branch: `feature/phase-5-automation`; starting commit `0ab5748f8bbbdf13c1b39fa65c4998ef8648999b`.
+- Added migration `0005_scheduled_operations` for persistent collection schedule settings/history, worker heartbeat, daily AI usage, and request reservations. This migration was tested on isolated SQLite data; it has **not** been applied to the local service DB.
+- The local Phase 5-3 service remains running and healthy. Its DB integrity was read-only checked as `ok`; counts remain 91 sources, 1 article, and 1 generation job; current migration is `0004_legacy_posts`. The Compose app, volume, `.env`, and PublicHub were not changed.
+- Admin `/operations` configures collection times and displays run history and worker state. Feed collection is disabled by default. AI scheduled generation is independently locked off. The daily-two and single-concurrency safeguards reserve usage before a request; uncertain requests are not automatically retried.
+- The Linux worker wrapper accepts `--check` or one explicit job ID, rejects non-loopback service URLs, and has a systemd one-shot example. CLI installation, authentication, and actual worker connectivity were not checked on Ubuntu. No Codex inference request was sent.
+- Final local verification and CI results are recorded in [the Phase 5-4 report](PHASE_5_4_REPORT.md). Ubuntu setup is documented as preparation only in [the Ubuntu operations guide](UBUNTU_OPERATIONS.md).
+- Remaining verification: run migration and health/API checks on the service only as part of a later authorized upgrade; test the visual operations page in a real browser; inspect CLI authentication and worker connection on the target host; perform Ubuntu installation/deployment; confirm account-specific policy and usage eligibility before considering scheduled AI generation.

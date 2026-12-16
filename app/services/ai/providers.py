@@ -28,6 +28,10 @@ class MockAIProvider:
 class CodexExecutionError(RuntimeError):
     """A safe, user-facing Codex CLI failure without subprocess output."""
 
+    def __init__(self, message: str, *, authentication_error: bool = False):
+        super().__init__(message)
+        self.authentication_error = authentication_error
+
 
 class CodexProvider:
     """Run one explicit Codex CLI request in a fresh read-only Git workspace.
@@ -111,7 +115,8 @@ class CodexProvider:
         status_output = f"{result.stdout}\n{result.stderr}".lower()
         if result.returncode != 0 or "logged in using chatgpt" not in status_output:
             raise CodexExecutionError(
-                "Codex CLI is not authenticated with ChatGPT; API-key auth is not accepted"
+                "Codex CLI is not authenticated with ChatGPT; API-key auth is not accepted",
+                authentication_error=True,
             )
 
     def generate(self, prompt: str) -> str:
@@ -148,8 +153,14 @@ class CodexProvider:
                 ]
                 result = self._run(command, cwd=workspace, timeout=self.timeout_seconds)
                 if result.returncode != 0:
+                    output = f"{result.stdout}\n{result.stderr}".lower()
+                    auth_error = any(
+                        phrase in output
+                        for phrase in ("not authenticated", "authentication required", "unauthorized", "login required")
+                    )
                     raise CodexExecutionError(
-                        f"Codex CLI exited with status {result.returncode}; no automatic retry was attempted"
+                        f"Codex CLI exited with status {result.returncode}; no automatic retry was attempted",
+                        authentication_error=auth_error,
                     )
                 if not output_path.is_file():
                     raise CodexExecutionError("Codex CLI did not produce its final response file")

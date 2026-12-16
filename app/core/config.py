@@ -16,9 +16,7 @@ class Settings(BaseSettings):
     allow_api_fallback: bool = False
     allow_auto_credit_purchase: bool = False
     max_posts_per_day: int = Field(default=2, ge=0)
-    max_ai_requests_per_day: int = Field(default=10, ge=0)
     stop_on_rate_limit: bool = True
-    scheduler_enabled: bool = False
     auto_publish: bool = False
     image_generation: bool = False
     admin_password_hash: str = ""

@@ -185,6 +185,7 @@ def collect_feeds(
         headers={"User-Agent": "BlogPilot/0.1 (+local editorial feed reader)", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"},
     )
     added = duplicates = skipped = failures = 0
+    failure_categories: list[str] = []
     recent_cutoff = current - timedelta(hours=72)
     try:
         for source in selected:
@@ -198,6 +199,7 @@ def collect_feeds(
             if definition is None:
                 source.last_error = "Feed URL is not in the approved source list"
                 failures += 1
+                failure_categories.append(f"{source.name}:InvalidSource")
                 continue
             try:
                 feed_url = source.url
@@ -262,8 +264,15 @@ def collect_feeds(
             except (httpx.HTTPError, ElementTree.ParseError, ValueError) as exc:
                 source.last_error = f"{type(exc).__name__}: {str(exc)[:400]}"
                 failures += 1
+                failure_categories.append(f"{source.name}:{type(exc).__name__}")
                 db.commit()
     finally:
         if owns_client:
             active_client.close()
-    return {"added": added, "duplicates": duplicates, "skipped": skipped, "failures": failures}
+    return {
+        "added": added,
+        "duplicates": duplicates,
+        "skipped": skipped,
+        "failures": failures,
+        "failure_categories": failure_categories,
+    }

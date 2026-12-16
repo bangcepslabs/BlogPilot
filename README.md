@@ -120,3 +120,9 @@ Draft prompts now request source-grounded checks against supplied official mater
 ## Phase 5-3 CI status
 
 Implementation commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to `feature/phase-5-automation`. GitHub Actions [CI run 49748300958](https://github.com/bangcepslabs/BlogPilot/actions/runs/49748300958) passed. Local pytest (61), Ruff, pip-audit, Gitleaks, and Trivy checks passed. Browser clipboard behavior and paste formatting in Tistory Basic mode remain unverified; see [the Phase 5-3 report](docs/PHASE_5_3_REPORT.md).
+
+## Phase 5-4 scheduling and operations
+
+An admin-only `/operations` page configures scheduled official-feed collection at KST times (default 06:00 and 18:00), displays run history and worker state, and lets an administrator mark an ambiguous worker run failed after confirming the process stopped. Collection starts disabled. AI generation scheduling is independently visible and remains locked off. A durable SQLite reservation enforces at most two AI requests per KST day, one active request, and one request per job/source; ambiguous requests are never retried. The public system-status response adds safe operational counts and timestamps while preserving the existing fields.
+
+Migration `0005_scheduled_operations` is ready and tested against an isolated SQLite database. It has not been applied to the existing local service. No Ubuntu host was accessed. See [the Phase 5-4 report](docs/PHASE_5_4_REPORT.md) and [Ubuntu operations preparation guide](docs/UBUNTU_OPERATIONS.md) before any separately authorized deployment. The guide is preparation only; AI scheduling stays disabled pending account-level terms and usage verification.

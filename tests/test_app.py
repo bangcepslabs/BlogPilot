@@ -56,6 +56,9 @@ def test_system_status_is_safe(client):
     assert response.json()["ai_provider"] == "disabled"
     assert response.json()["external_ai_enabled"] is False
     assert response.json()["auto_publish"] is False
+    assert response.json()["collection_times"] == ["06:00", "18:00"]
+    assert response.json()["ai_generation_schedule_enabled"] is False
+    assert response.json()["worker_status"] == "offline"
     for forbidden in ("token", "ACCESS_TOKEN", "DATABASE_URL", "/srv/blogpilot", "secret"):
         assert forbidden.lower() not in response.text.lower()
 
@@ -98,7 +101,11 @@ def test_alembic_upgrade_downgrade_upgrade(tmp_path):
     from sqlalchemy import create_engine, inspect
 
     engine = create_engine(env["DATABASE_URL"])
-    assert {"articles", "topics", "alembic_version", "feed_sources", "source_items"}.issubset(
+    assert {
+        "articles", "topics", "alembic_version", "feed_sources", "source_items",
+        "scheduler_config", "scheduled_runs", "worker_heartbeat", "daily_ai_usage",
+        "ai_request_reservations",
+    }.issubset(
         set(inspect(engine).get_table_names())
     )
     assert {"meta_description", "tags", "generated_at", "validation_status", "publication_status", "deleted_at", "approved_at"}.issubset(
@@ -140,7 +147,11 @@ def test_phase_4_rows_survive_phase_5_2_migration(tmp_path):
         assert connection.execute(text("SELECT title FROM source_items WHERE id=1")).scalar_one() == "Preserved source"
         assert connection.execute(text("SELECT status FROM generation_jobs WHERE id=1")).scalar_one() == "REVIEW_PENDING"
         assert connection.execute(text("SELECT title FROM articles WHERE id=1")).scalar_one() == "Preserved article"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_legacy_posts"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0005_scheduled_operations"
+        schedule = connection.execute(
+            text("SELECT collection_enabled, collection_times, ai_generation_enabled FROM scheduler_config WHERE id=1")
+        ).one()
+        assert schedule[0] == 0 and schedule[1] == '["06:00","18:00"]' and schedule[2] == 0
     engine.dispose()
 
 

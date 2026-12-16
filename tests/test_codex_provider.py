@@ -59,9 +59,25 @@ def test_codex_provider_rejects_api_key_auth_without_starting_generation(monkeyp
         return SimpleNamespace(returncode=0, stdout="Logged in using API key", stderr="")
 
     monkeypatch.setattr("app.services.ai.providers.subprocess.run", fake_run)
-    with pytest.raises(CodexExecutionError, match="ChatGPT"):
+    with pytest.raises(CodexExecutionError, match="ChatGPT") as error:
         CodexProvider().generate("draft")
     assert calls == [["codex", "login", "status"]]
+    assert error.value.authentication_error is True
+
+
+def test_codex_provider_classifies_runtime_auth_error_without_returning_cli_output(monkeypatch):
+    def fake_run(args, **kwargs):
+        if args[1:3] == ["login", "status"]:
+            return SimpleNamespace(returncode=0, stdout="Logged in using ChatGPT", stderr="")
+        if args[0] == "git":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="401 Unauthorized private-token-value")
+
+    monkeypatch.setattr("app.services.ai.providers.subprocess.run", fake_run)
+    with pytest.raises(CodexExecutionError) as error:
+        CodexProvider().generate("test-only prompt")
+    assert error.value.authentication_error is True
+    assert "private-token-value" not in str(error.value)
 
 
 def test_codex_provider_removes_api_keys_and_custom_api_endpoints_from_child_env(monkeypatch):

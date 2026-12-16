@@ -1,6 +1,15 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -35,6 +44,62 @@ class GenerationJob(Base):
     output: Mapped[str] = mapped_column(Text, default="")
     error_message: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SchedulerConfig(Base):
+    __tablename__ = "scheduler_config"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    collection_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    collection_times: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["06:00", "18:00"])
+    timezone: Mapped[str] = mapped_column(String(40), default="Asia/Seoul")
+    ai_generation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class ScheduledRun(Base):
+    __tablename__ = "scheduled_runs"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_scheduled_runs_idempotency_key"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    task_kind: Mapped[str] = mapped_column(String(40), index=True)
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="RUNNING")
+    result_summary: Mapped[str] = mapped_column(Text, default="{}")
+    error_message: Mapped[str] = mapped_column(String(120), default="")
+
+
+class WorkerHeartbeat(Base):
+    __tablename__ = "worker_heartbeat"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    state: Mapped[str] = mapped_column(String(30), default="OFFLINE")
+    available: Mapped[bool] = mapped_column(Boolean, default=False)
+    chatgpt_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    ai_paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DailyAIUsage(Base):
+    __tablename__ = "daily_ai_usage"
+    usage_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    reserved_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class AIRequestReservation(Base):
+    __tablename__ = "ai_request_reservations"
+    __table_args__ = (
+        UniqueConstraint("generation_job_id", name="uq_ai_request_reservations_job"),
+        UniqueConstraint("source_item_id", name="uq_ai_request_reservations_source"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    generation_job_id: Mapped[int] = mapped_column(ForeignKey("generation_jobs.id"))
+    source_item_id: Mapped[int] = mapped_column(ForeignKey("source_items.id"))
+    usage_date: Mapped[str] = mapped_column(String(10), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="RESERVED")
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class FeedSource(Base):

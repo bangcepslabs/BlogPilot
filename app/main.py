@@ -10,14 +10,25 @@ from app import models as _models  # noqa: F401  # register SQLAlchemy models
 from app.api.admin_routes import router as admin_router
 from app.api.content_routes import router as content_router
 from app.api.routes import router
+from app.core.config import get_settings
 from app.db.session import engine
 from app.security import AdminSecurityMiddleware
+from app.services.scheduler import CollectionScheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
-    engine.dispose()
+    scheduler = None
+    if get_settings().app_env != "test":
+        scheduler = CollectionScheduler()
+        scheduler.start()
+    app.state.collection_scheduler = scheduler
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.shutdown()
+        engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -37,6 +48,15 @@ def create_app() -> FastAPI:
         return moment.astimezone(ZoneInfo("Asia/Seoul")).strftime(fmt) + " KST"
     app.state.templates.env.filters["kst"] = kst
     status_labels = {
+        "SUCCEEDED": "성공",
+        "PARTIAL": "부분 성공",
+        "RUNNING": "실행 중",
+        "DUPLICATE": "중복 실행 차단",
+        "SKIPPED_BUSY": "다른 작업 실행 중으로 건너뜀",
+        "AUTH_REQUIRED": "Codex 인증 필요 · AI 일시 중지",
+        "CLI_UNAVAILABLE": "Codex CLI를 찾을 수 없음",
+        "ONLINE": "worker 연결됨",
+        "OFFLINE": "worker 오프라인",
         "DRAFT": "초안",
         "VALIDATING": "자동 검증 중",
         "REVIEW_PENDING": "검토 대기",

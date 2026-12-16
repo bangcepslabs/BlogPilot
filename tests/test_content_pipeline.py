@@ -323,6 +323,10 @@ def test_generation_job_claim_is_one_time_and_not_a_codex_call(client, db_sessio
         db.add(job)
         db.commit()
         job_id = job.id
+    assert client.post(
+        "/api/v1/worker/status",
+        json={"available": True, "chatgpt_authenticated": True},
+    ).status_code == 200
     claim = client.post(f"/api/v1/generation-jobs/{job_id}/claim", json={})
     assert claim.status_code == 200
     assert claim.json()["status"] == "HOST_CLI_RUNNING"

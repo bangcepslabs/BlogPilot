@@ -234,6 +234,17 @@ def test_csrf_required_for_authenticated_json_updates(client, db_session_factory
             json={"title": "Title", "body_markdown": "body", "seo_description": "", "official_sources": []},
         )
         assert preview.status_code == 403
+        scheduler = client.put(
+            "/api/v1/admin/scheduler",
+            json={"collection_enabled": True, "collection_times": ["06:00", "18:00"]},
+        )
+        assert scheduler.status_code == 403
+        scheduler = client.put(
+            "/api/v1/admin/scheduler",
+            headers={"X-CSRF-Token": csrf},
+            json={"collection_enabled": True, "collection_times": ["06:00", "18:00"]},
+        )
+        assert scheduler.status_code == 200
     finally:
         get_settings.cache_clear()
 
@@ -246,16 +257,26 @@ def test_worker_token_and_single_active_job(client, db_session_factory, monkeypa
     get_settings.cache_clear()
     client.app.state.test_auth_bypass = False
     with db_session_factory() as db:
-        from app.models.records import GenerationJob
+        from app.models.records import GenerationJob, SourceItem
 
+        first_source = SourceItem(source_name="OpenAI", title="first", url="https://openai.com/first")
+        second_source = SourceItem(source_name="OpenAI", title="second", url="https://openai.com/second")
+        db.add_all([first_source, second_source])
+        db.flush()
         db.add_all([
-            GenerationJob(status="AWAITING_HOST_CLI", prompt="first"),
-            GenerationJob(status="AWAITING_HOST_CLI", prompt="second"),
+            GenerationJob(status="AWAITING_HOST_CLI", source_item_id=first_source.id, prompt="first"),
+            GenerationJob(status="AWAITING_HOST_CLI", source_item_id=second_source.id, prompt="second"),
         ])
         db.commit()
     try:
         assert client.post("/api/v1/worker/claim-next").status_code == 401
         headers = {"Authorization": "Bearer worker-token-that-is-at-least-32-chars-long"}
+        heartbeat = client.post(
+            "/api/v1/worker/status",
+            headers=headers,
+            json={"available": True, "chatgpt_authenticated": True},
+        )
+        assert heartbeat.status_code == 200
         claimed = client.post("/api/v1/worker/claim-next", headers=headers)
         assert claimed.status_code == 200 and claimed.json()["prompt"] == "first"
         assert client.post("/api/v1/worker/claim-next", headers=headers).status_code == 409

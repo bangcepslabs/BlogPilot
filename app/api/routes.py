@@ -10,6 +10,7 @@ from app.db.session import get_db
 from app.models.article import Article
 from app.models.records import GenerationJob, SourceItem
 from app.schemas.system import SystemStatus
+from app.services.operations import operations_snapshot
 from app.services.research.feeds import FEEDS, seed_feeds
 from app.services.research.recommendations import recommendation_data
 
@@ -33,17 +34,20 @@ def ready(db: Session = Depends(get_db)):  # noqa: B008
 
 
 @router.get("/api/v1/system/status", response_model=SystemStatus)
-def system_status(db: Session = Depends(get_db)):  # noqa: B008
+def system_status(request: Request, db: Session = Depends(get_db)):  # noqa: B008
     db.execute(text("SELECT 1"))
     cfg = get_settings()
+    scheduler = getattr(request.app.state, "collection_scheduler", None) if request else None
+    operations = operations_snapshot(db, scheduler_running=bool(scheduler and scheduler.running))
     return SystemStatus(
         version="0.1.0",
         service="ok",
         database="ok",
         ai_provider=cfg.ai_provider,
-        scheduler_enabled=cfg.scheduler_enabled,
+        scheduler_enabled=operations["collection_enabled"],
         auto_publish=cfg.auto_publish,
         external_ai_enabled=cfg.ai_external_requests_enabled,
+        **operations,
     )
 
 

@@ -65,3 +65,17 @@ Phase 5-3 keeps the existing FastAPI/Jinja2 and SQLite runtime and does not make
 ## Phase 5-3 completion
 
 Rich Tistory copy, editor usability updates, and content prompt quality criteria are implemented. Local and CI checks passed. Browser clipboard behavior and paste formatting in Tistory Basic mode remain user verification items. See [the Phase 5-3 report](PHASE_5_3_REPORT.md).
+
+## Phase 5-4 operations preparation
+
+- [x] Persist collection schedule configuration and run history in SQLite; use Asia/Seoul and default 06:00/18:00 slots, with collection disabled by default
+- [x] Separate collection scheduling from AI scheduling; keep scheduled AI generation locked off
+- [x] Add daily request budget reservation, one-at-a-time execution, duplicate prevention, timeout/authentication pause, and no automatic retry for uncertain requests
+- [x] Add authenticated admin operations controls and a safe additive system-status summary for a future HomePilot reader
+- [x] Add Linux one-shot worker wrapper and systemd service example; preserve official CLI auth outside Docker
+- [x] Add Ubuntu preparation guide without accessing or deploying to a server
+- [ ] Apply migration `0005_scheduled_operations` to the local service after a separately requested upgrade and verify persisted rows
+- [ ] Verify the operations page in a real browser and check worker connectivity on its intended host
+- [ ] Verify account-specific policy and usage before considering unattended AI generation; keep that feature disabled
+
+Implementation and isolated verification are recorded in [the Phase 5-4 report](PHASE_5_4_REPORT.md). This phase makes no AI inference request, Tistory post, PublicHub change, or Ubuntu deployment.

@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SystemStatus(BaseModel):
@@ -9,3 +9,18 @@ class SystemStatus(BaseModel):
     scheduler_enabled: bool
     auto_publish: bool
     external_ai_enabled: bool
+    collection_enabled: bool = False
+    collection_times: list[str] = Field(default_factory=lambda: ["06:00", "18:00"])
+    timezone: str = "Asia/Seoul"
+    scheduler_running: bool = False
+    last_collection_at: str | None = None
+    next_collection_at: str | None = None
+    pending_jobs: int = 0
+    current_generation_status: str = "idle"
+    last_success_at: str | None = None
+    last_failure_at: str | None = None
+    today_generation_count: int = 0
+    daily_generation_limit: int = 2
+    worker_status: str = "offline"
+    ai_generation_schedule_enabled: bool = False
+    source_items: int = 0

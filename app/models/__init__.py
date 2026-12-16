@@ -1,28 +1,38 @@
 from app.models.article import Article, ArticleStatus
 from app.models.records import (
+    AIRequestReservation,
     ArticleRevision,
     ArticleSource,
     AuditLog,
+    DailyAIUsage,
     FeedSource,
     GenerationJob,
     LegacyPost,
     PublicationLog,
+    ScheduledRun,
+    SchedulerConfig,
     SourceItem,
     Topic,
     ValidationResult,
+    WorkerHeartbeat,
 )
 
 __all__ = [
+    "AIRequestReservation",
     "Article",
     "ArticleRevision",
     "ArticleSource",
     "ArticleStatus",
     "AuditLog",
+    "DailyAIUsage",
     "FeedSource",
     "GenerationJob",
     "LegacyPost",
     "PublicationLog",
+    "ScheduledRun",
+    "SchedulerConfig",
     "SourceItem",
     "Topic",
     "ValidationResult",
+    "WorkerHeartbeat",
 ]
