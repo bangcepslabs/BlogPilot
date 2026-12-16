@@ -159,4 +159,14 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 
 실제 Codex 추론은 이 작업에서 실행하지 않았다. 필요하면 계정의 포함 사용량, 구매 크레딧, 자동 재충전을 확인하고 사용자가 직접 승인한 경우에만 Windows host에서 `BLOGPILOT_WORKER_TOKEN`을 설정한 뒤 `python scripts/run_codex_job.py --next`를 실행한다. 한 번에 한 작업만 claim하며 실패 자동 재시도는 하지 않는다. Tistory 로그인/게시, 무인 예약, 유료 API fallback, Docker socket 연결은 구현하지 않았다.
 
-CI와 최종 이미지 취약점 결과는 Phase 4 브랜치 push 후 별도로 확인한다. main 병합이나 운영 배포는 수행하지 않는다.
+초기 Phase 4 커밋의 GitHub Actions CI는 통과했다. 최종 검증과 문서 변경분은 별도 커밋으로 push하고 해당 CI 실행도 확인한다. main 병합이나 운영 배포는 수행하지 않는다.
+
+## Phase 4 최종 검증
+
+2026-12-16에 기존 `127.0.0.1:8091` 서비스를 Phase 4 이미지로 업그레이드했다. 기존 `blogpilot_data` 볼륨을 유지했고 실제 DB는 `0003_admin_review`까지 마이그레이션됐다. SQLite `integrity_check`는 `ok`였으며 게시글/소재 건수는 마이그레이션 전후 모두 `0/0`이었다. `.env`와 SQLite 온라인 백업은 저장소 밖에 보관했다. 복구 절차는 실행하지 않았다.
+
+관리자 로그인을 사용자가 직접 확인했다. 브라우저 자동 조작은 하지 않았다. 그 외 화면별 게시글 편집, 승인/반려, 삭제/복구, HTML 복사와 다운로드는 브라우저에서 확인하지 않았으며 자동화 테스트 결과로 확인했다.
+
+최종 전체 테스트는 50개 통과했고 Ruff, pip-audit, Gitleaks, Trivy 검사를 통과했다. Gitleaks 검사에서 실제 `.env`는 제외했다. 최종 이미지에서 High/Critical Trivy 취약점은 0건이었다.
+
+호스트 Codex CLI 0.147.0의 로그인 상태를 확인했고, worker `--next`는 빈 대기열로 정상 종료했다. Codex 추론 호출은 0회다. MockProvider 전체 생성 흐름은 자동화 테스트로 확인했다. Tistory 게시, 무인 예약, PublicHub 변경, 운영 배포는 하지 않았다.

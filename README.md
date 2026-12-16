@@ -91,7 +91,7 @@ Docker binds to `127.0.0.1`; do not expose it outside localhost. The `scripts/ru
 
 Tistory's Open API posting was discontinued; publishing remains manual. SIWC research remains preserved in the Phase 2-1 documents. See [Phase 2 Codex report](docs/PHASE_2_CODEX_REPORT.md), [Phase 2 generation report](docs/PHASE_2_CODEX_GENERATION_REPORT.md), and [Phase 3 report](docs/PHASE_3_REPORT.md).
 
-For implementation status and the Phase 4 handoff plan, see [Development handoff](docs/DEVELOPMENT_HANDOFF.md).
+For the implementation status and Phase 4 verification results, see the [Development handoff](docs/DEVELOPMENT_HANDOFF.md) and [Phase 4 report](docs/PHASE_4_REPORT.md).
 
 ## Administrator setup and Phase 4 review
 

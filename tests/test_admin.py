@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -7,7 +12,7 @@ from app.core.config import get_settings
 from app.main import create_app
 from app.models.article import Article, ArticleStatus
 from app.models.records import ArticleRevision, ArticleSource
-from app.security import clear_login_failures, hash_password
+from app.security import clear_login_failures, hash_password, verify_password
 
 
 def test_unauthenticated_admin_routes_are_blocked(monkeypatch):
@@ -174,3 +179,37 @@ def test_worker_token_and_single_active_job(client, db_session_factory, monkeypa
         assert client.get("/api/v1/admin/articles").status_code == 401
     finally:
         get_settings.cache_clear()
+
+
+def test_admin_secret_helper_runs_from_scripts_directory():
+    password = secrets.token_urlsafe(24)
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, str(repository / "scripts" / "create_admin_secrets.py")],
+        input=password + "\n",
+        capture_output=True,
+        check=False,
+        cwd=repository,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    password_hash = values["ADMIN_PASSWORD_HASH"].strip("'")
+    assert verify_password(password, password_hash)
+    assert len(values["APP_SESSION_SECRET"]) >= 32
+    assert len(values["WORKER_TOKEN"]) >= 32
+
+
+def test_codex_host_worker_cli_loads_project_package():
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, str(repository / "scripts" / "run_codex_job.py"), "invalid"],
+        capture_output=True,
+        check=False,
+        cwd=repository,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 2
+    assert "Usage:" in result.stdout
