@@ -108,9 +108,10 @@ def test_alembic_upgrade_downgrade_upgrade(tmp_path):
     }.issubset(
         set(inspect(engine).get_table_names())
     )
-    assert {"meta_description", "tags", "generated_at", "validation_status", "publication_status", "deleted_at", "approved_at"}.issubset(
+    assert {"meta_description", "tags", "generated_at", "validation_status", "publication_status", "publication_url", "fact_checked_at", "deleted_at", "approved_at"}.issubset(
         {column["name"] for column in inspect(engine).get_columns("articles")}
     )
+    assert "created_at" in {column["name"] for column in inspect(engine).get_columns("publication_logs")}
     engine.dispose()
 
 
@@ -147,7 +148,7 @@ def test_phase_4_rows_survive_phase_5_2_migration(tmp_path):
         assert connection.execute(text("SELECT title FROM source_items WHERE id=1")).scalar_one() == "Preserved source"
         assert connection.execute(text("SELECT status FROM generation_jobs WHERE id=1")).scalar_one() == "REVIEW_PENDING"
         assert connection.execute(text("SELECT title FROM articles WHERE id=1")).scalar_one() == "Preserved article"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0006_approved_worker_queue"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0007_tistory_publisher"
         schedule = connection.execute(
             text("SELECT collection_enabled, collection_times, ai_generation_enabled, queue_worker_enabled FROM scheduler_config WHERE id=1")
         ).one()

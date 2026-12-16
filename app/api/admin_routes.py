@@ -19,11 +19,16 @@ from app.models.records import (
     ArticleSource,
     DailyAIUsage,
     GenerationJob,
+    PublicationLog,
     ScheduledRun,
     WorkerHeartbeat,
 )
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
-from app.schemas.operations import SchedulerUpdate, WorkerControlUpdate, WorkerStatusUpdate
+from app.schemas.operations import (
+    SchedulerUpdate,
+    WorkerControlUpdate,
+    WorkerStatusUpdate,
+)
 from app.security import (
     clear_login_failures,
     login_allowed,
@@ -32,6 +37,16 @@ from app.security import (
 )
 from app.services.article_history import record_article_history
 from app.services.markdown_export import markdown_to_safe_html
+from app.services.publishing import (
+    ManualPublisher,
+    PublicationBlocked,
+    PublicationStatus,
+    mark_fact_checked,
+    mark_publication_uncertain,
+    prepare_manual_publication,
+    published_title_duplicates,
+    record_publication_result,
+)
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
     WORKER_STATUS_MAX_AGE_SECONDS,
@@ -240,9 +255,14 @@ def article_edit_page(request: Request, article_id: int, db: Session = Depends(g
     article = _get_article(db, article_id)
     sources = list(db.scalars(select(ArticleSource).where(ArticleSource.article_id == article.id)))
     history = list(db.scalars(select(ArticleRevision).where(ArticleRevision.article_id == article.id).order_by(ArticleRevision.created_at.desc()).limit(20)))
+    publication_history = list(db.scalars(
+        select(PublicationLog).where(PublicationLog.article_id == article.id)
+        .order_by(PublicationLog.created_at.desc(), PublicationLog.id.desc()).limit(20)
+    ))
     return request.app.state.templates.TemplateResponse(
         request=request, name="article_edit.html",
         context={"article": article, "sources": sources, "history": history,
+                 "publication_history": publication_history,
                  "csrf_token": request.state.csrf_token,
                  "preview_html": _preview_html(article.body, [source.citation for source in sources])},
     )
@@ -280,6 +300,10 @@ def article_save_form(
     if old_status == ArticleStatus.APPROVED:
         article.status = ArticleStatus.REVIEW_PENDING
         article.approved_at = None
+    article.fact_checked_at = None
+    mark_publication_uncertain(
+        db, article, "준비 후 원고가 수정됐다. 티스토리 편집기와 게시글 목록에서 결과를 확인한다."
+    )
     article.updated_at = datetime.now(UTC)
     _history(db, article, "EDITED")
     db.commit()
@@ -301,6 +325,10 @@ def reject_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B00
     article = _get_article(db, article_id)
     article.status = ArticleStatus.REJECTED
     article.approved_at = None
+    article.fact_checked_at = None
+    mark_publication_uncertain(
+        db, article, "게시글이 반려됐다. 이미 티스토리 편집기에 복사했는지와 발행 결과를 확인한다."
+    )
     _history(db, article, "REJECTED")
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?rejected=1", status_code=303)
@@ -309,6 +337,12 @@ def reject_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B00
 @router.post("/articles/{article_id}/delete")
 def trash_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id)
+    if article.publication_status in {
+        PublicationStatus.PUBLISH_PENDING.value,
+        PublicationStatus.PUBLISHING.value,
+        PublicationStatus.PUBLISH_UNCERTAIN.value,
+    }:
+        raise HTTPException(status_code=409, detail="Resolve the Tistory publication result before moving this article to trash")
     article.deleted_at = datetime.now(UTC)
     _history(db, article, "TRASHED")
     db.commit()
@@ -324,6 +358,104 @@ def restore_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B0
     _history(db, article, "RESTORED")
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?restored=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/fact-check")
+def confirm_article_fact_check(
+    article_id: int,
+    confirmed: Annotated[str, Form()],
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = _get_article(db, article_id)
+    if confirmed != "true":
+        raise HTTPException(status_code=422, detail="Explicit fact-check confirmation is required")
+    try:
+        mark_fact_checked(db, article)
+    except PublicationBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _history(db, article, "FACT_CHECKED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/edit?fact_checked=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/tistory/prepare")
+def prepare_tistory_article(
+    article_id: int,
+    retry_confirmed: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = _get_article(db, article_id)
+    try:
+        prepare_manual_publication(
+            db, article, retry_failed=(retry_confirmed == "true")
+        )
+    except PublicationBlocked as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _history(db, article, "TISTORY_PREPARED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/tistory", status_code=303)
+
+
+@router.get("/articles/{article_id}/tistory", response_class=HTMLResponse)
+def tistory_publisher_page(
+    request: Request,
+    article_id: int,
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = _get_article(db, article_id)
+    status = PublicationStatus(article.publication_status or PublicationStatus.NOT_PUBLISHED.value)
+    if status != PublicationStatus.PUBLISH_UNCERTAIN and (
+        article.status != ArticleStatus.APPROVED or article.fact_checked_at is None
+    ):
+        raise HTTPException(status_code=409, detail="Approval and manual fact-check are required")
+    if status == PublicationStatus.PUBLISHED:
+        raise HTTPException(status_code=409, detail="This article is already marked published")
+    citations = list(db.scalars(
+        select(ArticleSource.citation).where(ArticleSource.article_id == article.id)
+    ))
+    body_html = (
+        ManualPublisher().prepare(article, citations).body_html
+        if status == PublicationStatus.PUBLISH_PENDING
+        else ""
+    )
+    publication_history = list(db.scalars(
+        select(PublicationLog).where(PublicationLog.article_id == article.id)
+        .order_by(PublicationLog.created_at.desc(), PublicationLog.id.desc()).limit(20)
+    ))
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="tistory_publisher.html",
+        context={
+            "article": article,
+            "body_html": body_html,
+            "status": status,
+            "publication_history": publication_history,
+            "title_duplicates": published_title_duplicates(db, article),
+            "csrf_token": request.state.csrf_token,
+        },
+    )
+
+
+@router.post("/articles/{article_id}/tistory/result")
+def save_tistory_result(
+    article_id: int,
+    outcome: Annotated[str, Form()],
+    publication_url: Annotated[str, Form(max_length=2000)] = "",
+    details: Annotated[str, Form(max_length=1000)] = "",
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = _get_article(db, article_id)
+    try:
+        record_publication_result(
+            db, article, outcome=outcome, publication_url=publication_url, details=details
+        )
+    except PublicationBlocked as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _history(db, article, f"TISTORY_{outcome}")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/edit?publication_updated=1", status_code=303)
 
 
 @router.get("/articles/{article_id}/export.md")
@@ -366,6 +498,10 @@ def update_article_api(article_id: int, data: ArticleUpdate, db: Session = Depen
         db.add_all(ArticleSource(article_id=article.id, citation=source) for source in data.official_sources)
     if old_status == ArticleStatus.APPROVED:
         article.status, article.approved_at = ArticleStatus.REVIEW_PENDING, None
+    article.fact_checked_at = None
+    mark_publication_uncertain(
+        db, article, "준비 후 원고가 수정됐다. 티스토리 편집기와 게시글 목록에서 결과를 확인한다."
+    )
     _history(db, article, "EDITED")
     db.commit()
     return {"id": article.id, "status": article.status.value, "publication_status": article.publication_status}
@@ -411,6 +547,10 @@ def approve_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa
 def reject_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id)
     article.status, article.approved_at = ArticleStatus.REJECTED, None
+    article.fact_checked_at = None
+    mark_publication_uncertain(
+        db, article, "게시글이 반려됐다. 이미 티스토리 편집기에 복사했는지와 발행 결과를 확인한다."
+    )
     _history(db, article, "REJECTED")
     db.commit()
     return {"id": article.id, "status": article.status.value}
@@ -419,6 +559,12 @@ def reject_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa:
 @router.post("/api/v1/admin/articles/{article_id}/delete")
 def trash_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id)
+    if article.publication_status in {
+        PublicationStatus.PUBLISH_PENDING.value,
+        PublicationStatus.PUBLISHING.value,
+        PublicationStatus.PUBLISH_UNCERTAIN.value,
+    }:
+        raise HTTPException(status_code=409, detail="Resolve the Tistory publication result before moving this article to trash")
     article.deleted_at = datetime.now(UTC)
     _history(db, article, "TRASHED")
     db.commit()

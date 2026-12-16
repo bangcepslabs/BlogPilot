@@ -156,6 +156,7 @@ class PublicationLog(Base):
     article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"))
     outcome: Mapped[str] = mapped_column(String(40))
     details: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class AuditLog(Base):

@@ -101,3 +101,16 @@ The report is based on operator-provided results; this development session did n
 - [ ] Verify systemd start/stop, worker browser screen, backup restoration, full reboot, scheduled collection, and account-specific unattended-use eligibility
 
 No real Codex request was made during Phase 7-1. See [Phase 7-1 report](PHASE_7_1_REPORT.md) and [Ubuntu operations guide](UBUNTU_OPERATIONS.md).
+
+## Phase 8-1 — Tistory manual publisher
+
+- [x] Add a Publisher abstraction, deterministic MockPublisher, and manual HTML preparation without a remote Tistory request
+- [x] Require editorial approval and a separate administrator fact-check attestation before preparing a post
+- [x] Add rich clipboard transfer and separate title/category/tag copy actions with sanitized Markdown HTML
+- [x] Persist separate publication outcomes, verified public URL, and timestamped history; block duplicates and uncertain retries
+- [x] Investigate official Tistory API/policy material; defer Playwright because explicit permission for browser automation was not found
+- [x] Pass GitHub Actions Gitleaks, pip-audit, Ruff, Pytest, Compose, Docker build, and Trivy checks
+- [ ] Verify formatted paste in a real Tistory editor and test user-managed login/session behavior
+- [ ] Independently verify backup/restore before applying migration `0007` to any operating database
+
+No Tistory login, real post, Codex request, or Ubuntu deployment was performed. See [Phase 8-1 report](PHASE_8_1_REPORT.md) and [Tistory publishing guide](TISTORY_PUBLISHING.md).
