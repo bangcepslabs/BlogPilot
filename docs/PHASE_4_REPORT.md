@@ -48,13 +48,14 @@ The user confirmed administrator login manually. Other visual checks such as edi
 
 ## Git and CI
 
-- The initial Phase 4 commit was pushed to `feature/phase-4-article-management`; its GitHub Actions CI run succeeded.
-- Finalization fixes and documentation updates are being committed and pushed separately. The CI run for that follow-up commit will be recorded after it completes.
+- The initial Phase 4 commit and finalization commit `78db54f` were pushed to `feature/phase-4-article-management`; both GitHub Actions CI runs succeeded.
+- Follow-up CI run [49731078347](https://github.com/bangcepslabs/BlogPilot/actions/runs/49731078347) passed Gitleaks, pip-audit, Ruff, Pytest, Docker build, and Trivy. GitHub emitted a Node.js 20 deprecation notice for the pinned checkout/setup-python actions, but the workflow completed successfully.
+- This report update will be pushed in a documentation-only commit. `main` was not merged or modified.
 - `main` was not merged or modified.
 
 ## Remaining setup and limitations
 
 - Visual browser verification beyond the user's manual login confirmation remains unverified.
 - The backup/restore procedure was not exercised as a rollback because the upgrade succeeded. Recovery copies remain outside the repository.
-- Trivy and pip-audit results reflect the image and vulnerability database available at scan time. CI is also configured to run after the follow-up push.
+- Trivy and pip-audit results reflect the image and vulnerability database available at scan time.
 - No PublicHub container was changed. No external exposure or production deployment was performed.

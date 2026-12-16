@@ -159,7 +159,7 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 
 실제 Codex 추론은 이 작업에서 실행하지 않았다. 필요하면 계정의 포함 사용량, 구매 크레딧, 자동 재충전을 확인하고 사용자가 직접 승인한 경우에만 Windows host에서 `BLOGPILOT_WORKER_TOKEN`을 설정한 뒤 `python scripts/run_codex_job.py --next`를 실행한다. 한 번에 한 작업만 claim하며 실패 자동 재시도는 하지 않는다. Tistory 로그인/게시, 무인 예약, 유료 API fallback, Docker socket 연결은 구현하지 않았다.
 
-초기 Phase 4 커밋의 GitHub Actions CI는 통과했다. 최종 검증과 문서 변경분은 별도 커밋으로 push하고 해당 CI 실행도 확인한다. main 병합이나 운영 배포는 수행하지 않는다.
+초기 Phase 4 커밋과 후속 검증 커밋 `78db54f`의 GitHub Actions CI가 모두 통과했다. 후속 실행은 [run 49731078347](https://github.com/bangcepslabs/BlogPilot/actions/runs/49731078347)에서 확인할 수 있다. main 병합이나 운영 배포는 수행하지 않는다.
 
 ## Phase 4 최종 검증
 
