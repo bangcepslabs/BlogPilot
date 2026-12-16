@@ -27,8 +27,8 @@
 - Python `compileall` 통과. `docker compose config --quiet` 통과. 운영 컨테이너나 DB는 실행/변경하지 않았다.
 - `pip-audit -r requirements.lock`: 알려진 취약점 없음.
 - 앱 이미지 `blogpilot:phase81-check` 빌드 성공. pinned Trivy로 이미지 아카이브의 취약점을 검사했고 High/Critical 0건이었다.
-- 로컬 Gitleaks는 Docker Desktop의 `G:` bind mount 제약 때문에 실행하지 않는다. feature push 후 GitHub Actions의 pinned Gitleaks history scan 결과를 추가한다.
-- CI는 feature push 후 확인 예정이며 결과를 이 보고서에 반영한다.
+- 로컬 Gitleaks는 Docker Desktop의 `G:` bind mount 제약 때문에 실행하지 않았다. [GitHub Actions run 49826777030](https://github.com/bangcepslabs/BlogPilot/actions/runs/49826777030)에서 pinned Gitleaks history scan이 성공했다.
+- GitHub Actions는 Gitleaks, pip-audit, Ruff, Linux worker 검사, Pytest, Compose, Docker build 및 Trivy 전체 통과했다. checkout/setup-python action의 Node.js 20 deprecation annotation만 표시됐고 job 실패는 없었다.
 
 ## 제한 및 미검증
 
@@ -36,4 +36,3 @@
 - Playwright Publisher는 공식 허용 범위가 확인되지 않아 구현하지 않았다.
 - 실제 브라우저 clipboard 호환성과 Tistory Basic mode 서식 보존은 미검증이며 사용자 직접 확인이 필요하다.
 - 실제 Codex 추론 0회. 추가 결제, AI 이미지, Tistory 발행, Ubuntu 배포/DB 변경, PublicHub/Immich 변경은 없다.
-

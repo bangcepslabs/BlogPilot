@@ -109,6 +109,7 @@ No real Codex request was made during Phase 7-1. See [Phase 7-1 report](PHASE_7_
 - [x] Add rich clipboard transfer and separate title/category/tag copy actions with sanitized Markdown HTML
 - [x] Persist separate publication outcomes, verified public URL, and timestamped history; block duplicates and uncertain retries
 - [x] Investigate official Tistory API/policy material; defer Playwright because explicit permission for browser automation was not found
+- [x] Pass GitHub Actions Gitleaks, pip-audit, Ruff, Pytest, Compose, Docker build, and Trivy checks
 - [ ] Verify formatted paste in a real Tistory editor and test user-managed login/session behavior
 - [ ] Independently verify backup/restore before applying migration `0007` to any operating database
 
