@@ -5,12 +5,17 @@
   <article class="card"><div class="card-body">
     <p class="text-secondary">{{ source.source_name }} · {{ source.category }} · {{ '최근 72시간' if recent_72h else '이전 소재' }}</p>
     <h1 class="h3">{{ source.title }}</h1>
-    <p>발표일: {{ source.published_at.isoformat() if source.published_at else '확인할 수 없음' }}</p>
-    <p>수집일: {{ source.collected_at.isoformat() }}</p>
+    <p>발표일: {{ source.published_at|kst if source.published_at else '확인할 수 없음' }}</p>
+    <p>수집일: {{ source.collected_at|kst }}</p>
+    <p>추천 점수: {{ recommendation.recommendation_score }}점 / 100</p>
+    <ul>{% for reason in recommendation.recommendation_reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+    {% if recommendation.duplicate_blocked %}<div class="alert alert-danger">중복 소재로 판정했다. 생성 요청을 차단한다. {{ recommendation.duplicate_reasons|join(' · ') }}</div>{% endif %}
+    {% if recommendation.potential_duplicate %}<div class="alert alert-warning">제목이 비슷한 게시글이 있다. 자동 삭제하지 않으며 관리자 확인이 필요하다: {{ recommendation.similar_title }}</div>{% endif %}
     <p>{{ source.summary or '요약 없음' }}</p>
     <p><a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">공식 원문 열기</a></p>
-    {% if request.query_params.get('generation') %}<div class="alert alert-warning">공식 원문 확인에 실패했다. Codex 요청은 생성되지 않았다.</div>{% endif %}
-    <form method="post" action="/sources/{{ source.id }}/generate"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary">생성 요청 준비</button></form>
+    {% if request.query_params.get('generation') == 'failed' %}<div class="alert alert-warning">공식 원문 확인에 실패했다. 생성 요청은 등록되지 않았다.</div>{% endif %}
+    {% if request.query_params.get('generation') == 'duplicate' %}<div class="alert alert-warning">중복 가능성 때문에 생성 요청을 차단했다.</div>{% endif %}
+    {% if not recommendation.duplicate_blocked %}<form method="post" action="/sources/{{ source.id }}/generate"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary">생성 요청 준비</button></form>{% endif %}
     <p class="form-text mt-2">이 동작은 Codex를 실행하지 않는다. 호스트 CLI 수동 실행을 위한 요청만 준비한다.</p>
   </div></article>
 </main></body></html>

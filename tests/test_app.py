@@ -107,6 +107,43 @@ def test_alembic_upgrade_downgrade_upgrade(tmp_path):
     engine.dispose()
 
 
+def test_phase_4_rows_survive_phase_5_2_migration(tmp_path):
+    db_path = tmp_path / "preserve.sqlite3"
+    env = {**__import__("os").environ, "DATABASE_URL": f"sqlite:///{db_path.as_posix()}"}
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "0003_admin_review"],
+        check=True, env=env, capture_output=True, text=True,
+    )
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(env["DATABASE_URL"])
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO source_items (source_name,title,url,published_at,collected_at,summary,category) "
+            "VALUES ('GitHub Blog','Preserved source','https://github.blog/preserved',NULL,'2026-12-16 00:00:00','summary','개발')"
+        ))
+        connection.execute(text(
+            "INSERT INTO generation_jobs (status,source_item_id,prompt,evidence_snapshot,output,error_message,created_at) "
+            "VALUES ('REVIEW_PENDING',1,'prompt','evidence','output','', '2026-12-16 00:00:00')"
+        ))
+        connection.execute(text(
+            "INSERT INTO articles (title,body,meta_description,category,tags,status,validation_status,created_at,updated_at,publication_status) "
+            "VALUES ('Preserved article','body','description','개발','[]','REVIEW_PENDING','NEEDS_REVIEW','2026-12-16 00:00:00','2026-12-16 00:00:00','NOT_PUBLISHED')"
+        ))
+    engine.dispose()
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        check=True, env=env, capture_output=True, text=True,
+    )
+    engine = create_engine(env["DATABASE_URL"])
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT title FROM source_items WHERE id=1")).scalar_one() == "Preserved source"
+        assert connection.execute(text("SELECT status FROM generation_jobs WHERE id=1")).scalar_one() == "REVIEW_PENDING"
+        assert connection.execute(text("SELECT title FROM articles WHERE id=1")).scalar_one() == "Preserved article"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_legacy_posts"
+    engine.dispose()
+
+
 def test_mock_provider_works_without_network():
     assert "no network request" in MockAIProvider().generate("hello")
 

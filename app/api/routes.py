@@ -11,8 +11,14 @@ from app.models.article import Article
 from app.models.records import GenerationJob, SourceItem
 from app.schemas.system import SystemStatus
 from app.services.research.feeds import FEEDS, seed_feeds
+from app.services.research.recommendations import recommendation_data
 
 router = APIRouter()
+
+
+def _timestamp(value: datetime) -> float:
+    moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return moment.timestamp()
 
 
 @router.get("/health")
@@ -45,7 +51,7 @@ def system_status(db: Session = Depends(get_db)):  # noqa: B008
 def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
     db.execute(text("SELECT 1"))
     seed_feeds(db)
-    sources = list(db.scalars(select(SourceItem).order_by(SourceItem.published_at.desc(), SourceItem.id.desc()).limit(20)))
+    sources = list(db.scalars(select(SourceItem).order_by(SourceItem.published_at.desc(), SourceItem.id.desc()).limit(100)))
     now = datetime.now(UTC)
     cutoff = now - timedelta(hours=72)
     recent_ids = {
@@ -56,6 +62,36 @@ def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
         <= (item.published_at.replace(tzinfo=UTC) if item.published_at.tzinfo is None else item.published_at)
         <= now
     }
+    period = request.query_params.get("period", "72h")
+    sort = request.query_params.get("sort", "recommended")
+    source_filter = request.query_params.get("source", "")
+    category_filter = request.query_params.get("category", "")
+    if period not in {"24h", "72h", "all"}:
+        period = "72h"
+    if sort not in {"recommended", "latest", "source", "category"}:
+        sort = "recommended"
+    source_rows = []
+    for item in sources:
+        if source_filter and item.source_name != source_filter:
+            continue
+        if category_filter and item.category != category_filter:
+            continue
+        moment = item.published_at or item.collected_at
+        moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+        if period != "all" and now - moment > timedelta(hours=24 if period == "24h" else 72):
+            continue
+        recommendation = recommendation_data(db, item, now=now)
+        if recommendation["duplicate_blocked"]:
+            continue
+        source_rows.append({"item": item, **recommendation})
+    if sort == "recommended":
+        source_rows.sort(key=lambda row: (-row["recommendation_score"], -_timestamp(row["item"].published_at or row["item"].collected_at)))
+    elif sort == "latest":
+        source_rows.sort(key=lambda row: -_timestamp(row["item"].published_at or row["item"].collected_at))
+    elif sort == "source":
+        source_rows.sort(key=lambda row: (row["item"].source_name.casefold(), row["item"].title.casefold()))
+    else:
+        source_rows.sort(key=lambda row: (row["item"].category.casefold(), row["item"].title.casefold()))
     articles = list(db.scalars(select(Article).order_by(Article.created_at.desc()).limit(10)))
     jobs = list(db.scalars(select(GenerationJob).order_by(GenerationJob.created_at.desc()).limit(5)))
     return request.app.state.templates.TemplateResponse(
@@ -66,6 +102,14 @@ def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
             "settings": get_settings(),
             "database_status": "정상",
             "sources": sources,
+            "source_rows": source_rows[:30],
+            "top_recommendations": source_rows[:5],
+            "selected_period": period,
+            "selected_sort": sort,
+            "selected_source": source_filter,
+            "selected_category": category_filter,
+            "source_names": sorted({item.source_name for item in sources}),
+            "categories": sorted({item.category for item in sources if item.category}),
             "recent_ids": recent_ids,
             "feed_options": FEEDS,
             "articles": articles,

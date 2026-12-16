@@ -61,6 +61,18 @@ class SourceItem(Base):
     category: Mapped[str] = mapped_column(String(100), default="")
 
 
+class LegacyPost(Base):
+    """Titles and URLs imported for pre-BlogPilot duplicate checks."""
+
+    __tablename__ = "legacy_posts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(500))
+    url: Mapped[str] = mapped_column(String(2000))
+    normalized_title: Mapped[str] = mapped_column(String(500), index=True)
+    normalized_url: Mapped[str] = mapped_column(String(2000), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class ValidationResult(Base):
     __tablename__ = "validation_results"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

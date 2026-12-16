@@ -1,4 +1,6 @@
 from contextlib import asynccontextmanager
+from datetime import UTC
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -28,6 +30,12 @@ def create_app() -> FastAPI:
         openapi_url=None,
     )
     app.state.templates = Jinja2Templates(directory="app/templates")
+    def kst(value, fmt="%Y-%m-%d %H:%M"):
+        if value is None:
+            return "날짜 없음"
+        moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value
+        return moment.astimezone(ZoneInfo("Asia/Seoul")).strftime(fmt) + " KST"
+    app.state.templates.env.filters["kst"] = kst
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
     app.add_middleware(AdminSecurityMiddleware)
     app.include_router(admin_router)

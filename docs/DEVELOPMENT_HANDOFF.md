@@ -170,3 +170,13 @@ Git에는 `.env.example`만 포함하고 실제 `.env`, Codex 로그인 캐시, 
 최종 전체 테스트는 50개 통과했고 Ruff, pip-audit, Gitleaks, Trivy 검사를 통과했다. Gitleaks 검사에서 실제 `.env`는 제외했다. 최종 이미지에서 High/Critical Trivy 취약점은 0건이었다.
 
 호스트 Codex CLI 0.147.0의 로그인 상태를 확인했고, worker `--next`는 빈 대기열로 정상 종료했다. Codex 추론 호출은 0회다. MockProvider 전체 생성 흐름은 자동화 테스트로 확인했다. Tistory 게시, 무인 예약, PublicHub 변경, 운영 배포는 하지 않았다.
+
+## Phase 5-2 인계 (2026-12-16)
+
+- 작업 브랜치: `feature/phase-5-automation`, 시작 커밋 `75ce7b07a109e9ebd198e128d9326651157cf451`.
+- 소재 추천은 AI 호출 없이 최신성 40, 기술 관련성 30, 공식 피드 출처 신뢰도 20, 주제 다양성 10점 규칙으로 계산한다. 24/72시간 기간, 추천/최신/출처/카테고리 정렬과 각 필터를 관리자 화면 및 API에 추가했다.
+- 생성 작업·기존 게시글·출처·수동 등록한 구 티스토리 게시글을 원본 URL, 정규화 URL, 정규화 제목으로 확인한다. 비슷한 제목은 자동 삭제하지 않고 관리자 경고로 표시한다. UTF-8 CSV(`title,url` 또는 `제목,URL`)와 수동 등록을 제공한다.
+- 새 마이그레이션은 `legacy_posts` 테이블만 추가한다. 실제 `blogpilot_data` 볼륨을 그대로 사용했고 Phase 5-1 SQLite 백업은 `local-artifacts/phase52-before.sqlite3`에 보관했다(저장소 무시 대상). 적용 후 무결성 `ok`, 소재 91건·게시글 1건·생성 작업 1건, migration `0004_legacy_posts`를 확인했다. 기존 Copilot Fusion 초안은 `REVIEW_PENDING` 및 `NOT_PUBLISHED` 상태로 보존했다.
+- Phase 5-2 코드 검증: Pytest 58 passed, Ruff 통과, pip-audit 취약점 0건, Gitleaks 13커밋 및 작업 파일 검사 누출 0건, 최종 이미지 아카이브 Trivy High/Critical 0건. Docker 관리자 포트는 계속 loopback `127.0.0.1:8091`에 바인딩한다.
+- 실제 관리자 브라우저 화면은 CUA browser access host unavailable로 확인하지 못했다. 대시보드 및 소재 API/템플릿은 TestClient로 확인했다. 실제 Codex 추론 요청은 0회다. Tistory 발행, PublicHub 변경, Ubuntu 배포는 하지 않았다.
+- GitHub Actions 결과 및 최종 커밋은 [Phase 5-2 보고서](PHASE_5_2_REPORT.md)에 갱신한다. main 병합은 하지 않는다.

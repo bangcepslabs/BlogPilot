@@ -47,6 +47,24 @@ class SourceItemResponse(BaseModel):
     summary: str
     category: str
     recent_72h: bool
+    recommendation_score: int
+    score_breakdown: dict[str, int]
+    recommendation_reasons: list[str]
+    duplicate_blocked: bool
+    duplicate_reasons: list[str]
+    potential_duplicate: bool
+    similar_title: str
+    similarity: float | None
+    generation_status: str
+
+
+class LegacyPostCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    url: HttpUrl
+
+
+class LegacyCsvImport(BaseModel):
+    csv_text: str = Field(max_length=1_000_000)
 
 
 class ArticleResponse(BaseModel):

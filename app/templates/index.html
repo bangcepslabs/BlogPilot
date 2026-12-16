@@ -11,7 +11,7 @@
 <main class="container py-4">
   <header class="d-flex flex-wrap justify-content-between align-items-center mb-4">
     <div><h1>BlogPilot</h1><p class="text-secondary mb-0">로컬 콘텐츠 수집 및 검토</p></div>
-    <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="/articles">게시글 관리</a><form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-outline-secondary">로그아웃</button></form></div>
+    <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="/articles">게시글 관리</a><a class="btn btn-outline-primary" href="/legacy-posts">기존 게시글 등록</a><form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-outline-secondary">로그아웃</button></form></div>
   </header>
   {% if request.query_params.get('collection') %}<div class="alert alert-{% if request.query_params.get('failures')|int %}warning{% else %}success{% endif %}">수집 결과: 신규 {{ request.query_params.get('added', '0') }}건 · 중복 {{ request.query_params.get('duplicates', '0') }}건 · 제한으로 건너뜀 {{ request.query_params.get('skipped', '0') }}건 · 오류 {{ request.query_params.get('failures', '0') }}건</div>{% endif %}
   {% if request.query_params.get('error') %}<div class="alert alert-warning">소재를 저장하지 못했다. 공식 출처 URL과 입력값을 확인한다.</div>{% endif %}
@@ -31,16 +31,18 @@
 
   <section class="card mb-4"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center mb-3">
-      <div><h2 class="h5 mb-1">공식 소재</h2><p class="text-secondary mb-0">최근 72시간 소재를 우선 표시한다.</p></div>
+      <div><h2 class="h5 mb-1">공식 소재</h2><p class="text-secondary mb-0">추천 점수는 Python 규칙으로 계산하며 AI를 호출하지 않는다.</p></div>
       <form method="post" action="/sources/collect"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary" type="submit">공식 피드 수집</button></form>
     </div>
+    <form class="row g-2 mb-3" method="get"><div class="col-md-2"><label class="form-label" for="period">기간</label><select class="form-select" id="period" name="period"><option value="24h" {% if selected_period == '24h' %}selected{% endif %}>최근 24시간</option><option value="72h" {% if selected_period == '72h' %}selected{% endif %}>최근 72시간</option><option value="all" {% if selected_period == 'all' %}selected{% endif %}>전체</option></select></div><div class="col-md-2"><label class="form-label" for="sort">정렬</label><select class="form-select" id="sort" name="sort"><option value="recommended" {% if selected_sort == 'recommended' %}selected{% endif %}>추천순</option><option value="latest" {% if selected_sort == 'latest' %}selected{% endif %}>최신순</option><option value="source" {% if selected_sort == 'source' %}selected{% endif %}>출처별</option><option value="category" {% if selected_sort == 'category' %}selected{% endif %}>카테고리별</option></select></div><div class="col-md-3"><label class="form-label" for="source">출처</label><select class="form-select" id="source" name="source"><option value="">전체 출처</option>{% for name in source_names %}<option value="{{ name }}" {% if selected_source == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div><div class="col-md-3"><label class="form-label" for="category">카테고리</label><select class="form-select" id="category" name="category"><option value="">전체 카테고리</option>{% for name in categories %}<option value="{{ name }}" {% if selected_category == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div><div class="col-md-2 d-flex align-items-end"><button class="btn btn-outline-primary">필터 적용</button></div></form>
+    <h3 class="h6">상위 추천 소재 5개</h3><ol>{% for row in top_recommendations %}<li><a href="/sources/{{ row.item.id }}">{{ row.item.title }}</a> · {{ row.recommendation_score }}점 · {{ row.item.source_name }} — {{ row.recommendation_reasons|join(', ') }}{% if row.potential_duplicate %}<span class="badge text-bg-warning">중복 가능성: {{ row.similar_title }}</span>{% endif %}</li>{% else %}<li class="text-secondary">추천할 소재가 없다.</li>{% endfor %}</ol>
     <div class="table-responsive"><table class="table table-sm align-middle">
-      <thead><tr><th>제목</th><th>출처</th><th>발표일</th><th>구분</th></tr></thead><tbody>
-      {% for source in sources %}<tr>
-        <td><a href="/sources/{{ source.id }}">{{ source.title }}</a></td><td>{{ source.source_name }}</td>
-        <td>{{ source.published_at.strftime('%Y-%m-%d %H:%M UTC') if source.published_at else '날짜 없음' }}</td>
-        <td>{% if source.id in recent_ids %}<span class="badge text-bg-success">최근 72시간</span>{% else %}<span class="badge text-bg-secondary">이전</span>{% endif %}</td>
-      </tr>{% else %}<tr><td colspan="4" class="text-secondary">아직 수집된 소재가 없다.</td></tr>{% endfor %}
+      <thead><tr><th>제목 / 추천 사유</th><th>출처</th><th>발표일 (KST)</th><th>상태</th></tr></thead><tbody>
+      {% for row in source_rows %}{% set source = row.item %}<tr>
+        <td><a href="/sources/{{ source.id }}">{{ source.title }}</a><div class="small text-secondary">{{ row.recommendation_reasons|join(' · ') }}</div>{% if row.potential_duplicate %}<span class="badge text-bg-warning">중복 가능성 · {{ row.similar_title }}</span>{% endif %}</td><td>{{ source.source_name }} · {{ source.category }}</td>
+        <td>{{ source.published_at|kst if source.published_at else '날짜 없음' }}</td>
+        <td>{% if source.id in recent_ids %}<span class="badge text-bg-success">최근 72시간</span>{% else %}<span class="badge text-bg-secondary">이전</span>{% endif %} · {{ row.generation_status }}</td>
+      </tr>{% else %}<tr><td colspan="4" class="text-secondary">필터에 맞는 신규 소재가 없다.</td></tr>{% endfor %}
       </tbody></table></div>
   </div></section>
 
@@ -62,7 +64,7 @@
 
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">최근 생성 요청</h2><ul class="mb-0">
-      {% for job in jobs %}<li><a href="/generation-jobs/{{ job.id }}">요청 #{{ job.id }}</a> · {{ job.status }} · {{ job.created_at }}</li>
+      {% for job in jobs %}<li><a href="/generation-jobs/{{ job.id }}">요청 #{{ job.id }}</a> · {{ job.status }} · {{ job.created_at|kst }}</li>
       {% else %}<li class="text-secondary">요청 없음</li>{% endfor %}
     </ul>
   </div></section>

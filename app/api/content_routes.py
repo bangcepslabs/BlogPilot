@@ -5,19 +5,27 @@ from typing import Annotated
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import exists, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.article import Article, ArticleStatus
-from app.models.records import ArticleSource, GenerationJob, SourceItem, ValidationResult
+from app.models.records import (
+    ArticleSource,
+    GenerationJob,
+    LegacyPost,
+    SourceItem,
+    ValidationResult,
+)
 from app.schemas.content import (
     ArticleResponse,
     GenerationJobComplete,
     GenerationJobCreate,
     GenerationJobResponse,
+    LegacyCsvImport,
+    LegacyPostCreate,
     ManualArticleCreate,
     ManualSourceCreate,
     SourceItemResponse,
@@ -27,6 +35,13 @@ from app.services.research.feeds import FEEDS, collect_feeds, seed_feeds
 from app.services.research.generation import (
     complete_generation_job,
     request_generation_job,
+)
+from app.services.research.recommendations import (
+    import_legacy_csv,
+    normalize_title,
+    normalize_url,
+    recommendation_data,
+    source_duplicate_check,
 )
 
 router = APIRouter()
@@ -40,7 +55,12 @@ def _recent(item: SourceItem) -> bool:
     return now - timedelta(hours=72) <= published <= now
 
 
-def _source_data(item: SourceItem) -> dict:
+def _source_data(item: SourceItem, db: Session | None = None) -> dict:
+    recommendation = recommendation_data(db, item) if db is not None else {
+        "recommendation_score": 0, "score_breakdown": {}, "recommendation_reasons": [],
+        "duplicate_blocked": False, "duplicate_reasons": [], "potential_duplicate": False,
+        "similar_title": "", "similarity": None, "generation_status": "미확인",
+    }
     return {
         "id": item.id,
         "source_name": item.source_name,
@@ -51,6 +71,7 @@ def _source_data(item: SourceItem) -> dict:
         "summary": item.summary,
         "category": item.category,
         "recent_72h": _recent(item),
+        **recommendation,
     }
 
 
@@ -112,9 +133,43 @@ def _sources(db: Session, limit: int = 50) -> list[SourceItem]:
 
 
 @router.get("/api/v1/sources", response_model=list[SourceItemResponse])
-def source_list(db: Annotated[Session, Depends(get_db)]):
+def source_list(
+    db: Annotated[Session, Depends(get_db)],
+    sort: str = Query(default="recommended", pattern="^(recommended|latest|source|category)$"),
+    period: str = Query(default="all", pattern="^(24h|72h|all)$"),
+    source: str | None = None,
+    category: str | None = None,
+):
     seed_feeds(db)
-    return [_source_data(item) for item in _sources(db)]
+    items = _sources(db, limit=500)
+    now = datetime.now(UTC)
+    result = []
+    for item in items:
+        if source and item.source_name != source:
+            continue
+        if category and item.category != category:
+            continue
+        moment = item.published_at or item.collected_at
+        moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+        if period != "all" and now - moment > timedelta(hours=24 if period == "24h" else 72):
+            continue
+        data = _source_data(item, db)
+        if data["duplicate_blocked"]:
+            continue
+        result.append((item, data))
+    def timestamp(item: SourceItem) -> float:
+        moment = item.published_at or item.collected_at
+        moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+        return moment.timestamp()
+    if sort == "recommended":
+        result.sort(key=lambda pair: (-pair[1]["recommendation_score"], -timestamp(pair[0])))
+    elif sort == "latest":
+        result.sort(key=lambda pair: -timestamp(pair[0]))
+    elif sort == "source":
+        result.sort(key=lambda pair: (pair[0].source_name.casefold(), pair[0].title.casefold()))
+    else:
+        result.sort(key=lambda pair: (pair[0].category.casefold(), pair[0].title.casefold()))
+    return [data for _, data in result]
 
 
 @router.get("/api/v1/sources/{item_id}", response_model=SourceItemResponse)
@@ -122,7 +177,7 @@ def source_detail(item_id: int, db: Annotated[Session, Depends(get_db)]):
     item = db.get(SourceItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Source item not found")
-    return _source_data(item)
+    return _source_data(item, db)
 
 
 @router.post("/api/v1/sources/collect")
@@ -135,7 +190,8 @@ def add_manual_source(data: ManualSourceCreate, db: Annotated[Session, Depends(g
     url = str(data.url)
     if not _approved_manual_source(data.source_name, url):
         raise HTTPException(status_code=422, detail="Source host must match a configured official source")
-    if db.scalar(select(SourceItem).where(SourceItem.url == url)):
+    normalized_url = normalize_url(url)
+    if any(normalize_url(existing) == normalized_url for existing in db.scalars(select(SourceItem.url))):
         raise HTTPException(status_code=409, detail="This source URL has already been collected")
     item = SourceItem(
         source_name=data.source_name,
@@ -149,11 +205,39 @@ def add_manual_source(data: ManualSourceCreate, db: Annotated[Session, Depends(g
     db.add(item)
     db.commit()
     db.refresh(item)
-    return _source_data(item)
+    return _source_data(item, db)
+
+
+@router.post("/api/v1/legacy-posts", status_code=201)
+def add_legacy_post(data: LegacyPostCreate, db: Annotated[Session, Depends(get_db)]):
+    url = str(data.url)
+    normalized_url = normalize_url(url)
+    if not normalized_url:
+        raise HTTPException(status_code=422, detail="A valid HTTP(S) URL is required")
+    if db.scalar(select(LegacyPost.id).where(LegacyPost.normalized_url == normalized_url)):
+        raise HTTPException(status_code=409, detail="This legacy post URL is already registered")
+    post = LegacyPost(
+        title=data.title.strip(), url=url, normalized_title=normalize_title(data.title),
+        normalized_url=normalized_url,
+    )
+    db.add(post)
+    db.commit()
+    db.refresh(post)
+    return {"id": post.id, "title": post.title, "url": post.url}
+
+
+@router.post("/api/v1/legacy-posts/import")
+def legacy_post_csv_import(data: LegacyCsvImport, db: Annotated[Session, Depends(get_db)]):
+    return import_legacy_csv(db, data.csv_text)
 
 
 @router.post("/api/v1/generation-jobs", response_model=GenerationJobResponse, status_code=201)
 def create_generation_job(data: GenerationJobCreate, db: Annotated[Session, Depends(get_db)]):
+    source = db.get(SourceItem, data.source_item_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source item not found")
+    if source_duplicate_check(db, source)["duplicate_blocked"]:
+        raise HTTPException(status_code=409, detail="This source is already generated or matches existing content")
     pending = db.scalar(select(GenerationJob.id).where(
         GenerationJob.source_item_id == data.source_item_id,
         GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
@@ -278,7 +362,7 @@ def source_page(request: Request, item_id: int, db: Annotated[Session, Depends(g
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="source_detail.html",
-        context={"source": item, "recent_72h": _recent(item), "csrf_token": request.state.csrf_token},
+        context={"source": item, "recommendation": recommendation_data(db, item), "recent_72h": _recent(item), "csrf_token": request.state.csrf_token},
     )
 
 
@@ -343,6 +427,11 @@ def create_from_dashboard(
     source_item_id: Annotated[int, Form()], db: Annotated[Session, Depends(get_db)]
 ):
     try:
+        source = db.get(SourceItem, source_item_id)
+        if source is None:
+            raise LookupError("source not found")
+        if source_duplicate_check(db, source)["duplicate_blocked"]:
+            return RedirectResponse(url=f"/sources/{source_item_id}?generation=duplicate", status_code=303)
         pending = db.scalar(select(GenerationJob.id).where(
             GenerationJob.source_item_id == source_item_id,
             GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
@@ -376,6 +465,16 @@ def article_page(request: Request, db: Annotated[Session, Depends(get_db)]):
         request=request,
         name="articles.html",
         context={"articles": articles},
+    )
+
+
+@router.get("/legacy-posts", response_class=HTMLResponse)
+def legacy_posts_page(request: Request, db: Annotated[Session, Depends(get_db)]):
+    posts = list(db.scalars(select(LegacyPost).order_by(LegacyPost.created_at.desc()).limit(200)))
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="legacy_posts.html",
+        context={"posts": posts, "csrf_token": request.state.csrf_token},
     )
 
 
