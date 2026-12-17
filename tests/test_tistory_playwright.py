@@ -16,6 +16,7 @@ from scripts.tistory_playwright import (
     _normalized_html_text,
     _normalized_plain_text,
     _normalized_tag_chip,
+    _register_tags,
     _select_category,
     _table_cell_texts,
     _visible_tag_chips,
@@ -139,6 +140,60 @@ def test_publisher_heartbeat_and_admin_status_only_expose_safe_fields(client):
     assert status.json()["automatic_publication"] is False
     assert "cookie" not in status.text.lower()
     assert "token" not in status.text.lower()
+
+
+def test_publisher_auth_required_heartbeat_is_displayed_safely(client):
+    response = client.post(
+        "/api/v1/worker/tistory/heartbeat",
+        json={"state": "AUTH_REQUIRED", "headless": False},
+    )
+    assert response.status_code == 200
+    status = client.get("/api/v1/admin/tistory/status").json()
+    assert status["worker_state"] == "AUTH_REQUIRED"
+    assert status["headless"] is False
+    assert "token" not in str(status).lower()
+
+
+def test_category_mapping_targets_exact_tistory_label(monkeypatch):
+    monkeypatch.setenv("BLOGPILOT_TISTORY_CATEGORY_MAP", '{"개발": "IT 보안"}')
+    class Option:
+        def is_visible(self, **_kwargs): return True
+        def get_attribute(self, _name): return None
+        def inner_text(self): return "IT 보안"
+        def click(self): page.button_text = "카테고리\nIT 보안\n더보기"
+
+    class Options:
+        def count(self): return 1
+        def nth(self, _index): return Option()
+
+    class Menu:
+        def wait_for(self, **_kwargs): pass
+        def locator(self, _selector): return Options()
+
+    class Empty:
+        first = None
+        def __init__(self): self.first = self
+        def is_visible(self, **_kwargs): return False
+
+    class Button:
+        first = None
+        def __init__(self): self.first = self
+        def is_visible(self, **_kwargs): return True
+        def evaluate(self, _script): return "button"
+        def get_attribute(self, _name): return "category-list"
+        def click(self): pass
+        def inner_text(self): return page.button_text
+
+    class Page:
+        button_text = "카테고리\n더보기"
+        def __init__(self): self.button = Button()
+        def locator(self, selector):
+            if selector == "#category-btn": return self.button
+            if selector == "#category-list": return Menu()
+            return Empty()
+
+    page = Page()
+    assert _select_category(page, "개발") is True
 
 
 def test_login_and_security_challenges_are_detected_without_attempting_bypass():
@@ -289,6 +344,23 @@ def test_tag_verification_reads_widget_chip_elements():
             return ["#FastAPI ×", "헬스 체크", "#"]
 
     assert _visible_tag_chips(TagInput()) == ("FastAPI", "헬스 체크")
+
+
+def test_tag_registration_uses_comma_and_verifies_actual_chip():
+    class Page:
+        def wait_for_timeout(self, _milliseconds): pass
+
+    class TagInput:
+        def __init__(self): self.chips = []
+        def fill(self, value): self.value = value
+        def press(self, key):
+            assert key == "Comma"
+            self.chips.append(self.value)
+        def evaluate(self, _script): return self.chips
+
+    control = TagInput()
+    assert _register_tags(Page(), control, ("one", "two")) is True
+    assert control.chips == ["one", "two"]
 
 
 def test_category_button_selects_exact_controlled_option_and_checks_result():

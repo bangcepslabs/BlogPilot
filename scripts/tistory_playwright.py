@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
 import unicodedata
@@ -283,12 +285,14 @@ def _visible_tag_chips(tag_input: Any) -> tuple[str, ...]:
     try:
         values = tag_input.evaluate(
             """input => {
-              const root = input.closest('.inp_tag');
+              const root = input.closest('.editor_tag') || document.querySelector('.editor_tag');
               if (!root) return [];
               const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-              return [...root.querySelectorAll('span,button,li,[role="listitem"],[data-tag]')]
-                .filter(el => el !== input && visible(el))
-                .map(el => el.getAttribute('data-tag') || el.innerText || '')
+              return [...root.querySelectorAll('span.txt_tag,[data-tag]')]
+                .filter(el => visible(el))
+                .map(el => el.getAttribute('data-tag') ||
+                  [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
+                    .map(n => n.textContent).join('').trim() || el.innerText || '')
                 .filter(Boolean);
             }"""
         )
@@ -297,7 +301,31 @@ def _visible_tag_chips(tag_input: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(_normalized_tag_chip(value) for value in values if _normalized_tag_chip(value)))
 
 
+def _register_tags(page: Any, tag_input: Any, expected_tags: tuple[str, ...]) -> bool:
+    for tag in expected_tags:
+        tag_input.fill(tag)
+        tag_input.press("Comma")
+        deadline = time.monotonic() + 2
+        normalized = _normalized_tag_chip(tag)
+        while time.monotonic() < deadline:
+            if normalized in _visible_tag_chips(tag_input):
+                break
+            page.wait_for_timeout(100)
+    expected = {_normalized_tag_chip(tag) for tag in expected_tags}
+    return bool(expected) and expected <= set(_visible_tag_chips(tag_input))
+
+
 def _select_category(page: Any, category_name: str) -> bool:
+    try:
+        mapping = json.loads(os.environ.get("BLOGPILOT_TISTORY_CATEGORY_MAP", "{}"))
+    except json.JSONDecodeError as exc:
+        raise TistoryEditorChanged("BLOGPILOT_TISTORY_CATEGORY_MAP must be a JSON object") from exc
+    if not isinstance(mapping, dict) or any(
+        not isinstance(key, str) or not isinstance(value, str) or not value.strip()
+        for key, value in mapping.items()
+    ):
+        raise TistoryEditorChanged("BLOGPILOT_TISTORY_CATEGORY_MAP must map category names to labels")
+    category_name = mapping.get(category_name, category_name)
     category = _first_visible(
         page,
         (
@@ -327,7 +355,7 @@ def _select_category(page: Any, category_name: str) -> bool:
         menu = page.locator(f"#{menu_id}")
         menu.wait_for(state="visible", timeout=2000)
         wanted = _normalized_plain_text(category_name)
-        for selector in ('[role="option"]', '[role="menuitem"]', "button", "a", "li"):
+        for selector in ('[role="option"]', '[role="menuitem"]', "button", "a", "li", "div"):
             options = menu.locator(selector)
             for index in range(options.count()):
                 option = options.nth(index)
@@ -341,9 +369,9 @@ def _select_category(page: Any, category_name: str) -> bool:
                         return _category_is_selected(actual, wanted)
                 except PlaywrightError:
                     continue
-    except PlaywrightError:
-        return False
-    return False
+    except PlaywrightError as exc:
+        raise TistoryEditorChanged("Tistory category control could not be selected") from exc
+    raise TistoryEditorChanged(f"Tistory category is unavailable: {category_name}")
 
 
 TITLE_SELECTORS = (
@@ -537,12 +565,7 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
     )
     if tags is not None:
         try:
-            for tag in payload.tags:
-                tags.fill(tag)
-                tags.press("Enter")
-            expected_tags = tuple(_normalized_tag_chip(tag) for tag in payload.tags)
-            actual_tags = set(_visible_tag_chips(tags))
-            tags_entered = bool(expected_tags) and set(expected_tags) <= actual_tags
+            tags_entered = _register_tags(page, tags, tuple(payload.tags))
         except PlaywrightError:
             tags_entered = False
 

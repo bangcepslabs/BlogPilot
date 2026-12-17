@@ -28,7 +28,7 @@
   <section class="card mb-3"><div class="card-body d-flex flex-wrap gap-2 align-items-center">
     <span>검토 상태: <strong>{{ article.status.value|status_ko }}</strong></span><span>원문 대조: <strong>관리자 확인 완료</strong></span>
     <span>발행 상태: <strong>{{ status.value|status_ko }}</strong></span>
-    <span>Publisher worker: <strong>{{ publisher_state|status_ko }}</strong></span>
+    <span>Publisher worker: <strong>{% if publisher_state == 'AUTH_REQUIRED' %}티스토리 로그인 필요{% else %}{{ publisher_state|status_ko }}{% endif %}</strong></span>
     <span>마지막 확인: <strong>{{ publisher_checked_at|kst if publisher_checked_at else '기록 없음' }}</strong></span>
     <span>실행 모드: <strong>{{ 'Headless' if publisher_headless else 'Headful 또는 미확인' }}</strong></span>
     {% if status == 'PUBLISH_PENDING' %}<a class="btn btn-primary ms-auto" href="https://www.tistory.com/" target="_blank" rel="noopener noreferrer">티스토리 공식 페이지 열기</a>{% endif %}

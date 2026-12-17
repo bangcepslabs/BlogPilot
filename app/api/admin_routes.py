@@ -475,6 +475,8 @@ def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
             state = heartbeat.state
     return {
         "worker_state": state,
+        "last_success_at": None,
+        "last_failure_at": None,
         "worker_last_seen_at": heartbeat.checked_at.isoformat() if heartbeat else None,
         "headless": heartbeat.headless if heartbeat else False,
         "automatic_publication": False,
@@ -484,7 +486,7 @@ def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
 @router.post("/api/v1/worker/tistory/heartbeat")
 def tistory_worker_heartbeat(data: dict, db: Session = Depends(get_db)):  # noqa: B008
     state = data.get("state")
-    if state not in {"READY", "LOGIN_REQUIRED", "WORKING", "ERROR"}:
+    if state not in {"ONLINE", "IDLE", "RUNNING", "PAUSED", "AUTH_REQUIRED", "OFFLINE", "READY", "LOGIN_REQUIRED", "WORKING", "ERROR"}:
         raise HTTPException(status_code=422, detail="Invalid publisher worker state")
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is None:

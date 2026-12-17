@@ -153,10 +153,10 @@ def main() -> int:
             )
         if is_login_or_challenge(page):
             if args.headless:
-                report_state("LOGIN_REQUIRED", headless=args.headless)
+                report_state("AUTH_REQUIRED", headless=args.headless)
                 raise TistorySessionRequired("Session required; complete login in a visible run-once window")
             while is_login_or_challenge(page):
-                report_state("LOGIN_REQUIRED", headless=args.headless)
+                report_state("AUTH_REQUIRED", headless=args.headless)
                 print("Complete Tistory login or account verification in this same browser window.")
                 input("After the official editor appears, press Enter to recheck without closing the browser: ")
                 print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
@@ -184,7 +184,8 @@ def main() -> int:
             raise TistoryEditorChanged("Editor verification did not pass")
         if not (entry.category_entered and entry.tags_entered):
             raise TistoryEditorChanged(
-                "The editor did not confirm both category and tag entry"
+                "Editor metadata verification failed: "
+                f"category_entered={entry.category_entered}; tags_entered={entry.tags_entered}"
             )
         api_call(
             f"/api/v1/worker/tistory/{article_id}/complete",
@@ -206,7 +207,7 @@ def main() -> int:
         return 0
     except Exception as exc:  # noqa: BLE001 - any Playwright/UI error must fail closed
         error_name = type(exc).__name__
-        state = "LOGIN_REQUIRED" if error_name == "TistorySessionRequired" else "ERROR"
+        state = "AUTH_REQUIRED" if error_name == "TistorySessionRequired" else "ERROR"
         report_state(state, headless=args.headless)
         if article_id is not None:
             detail = (
