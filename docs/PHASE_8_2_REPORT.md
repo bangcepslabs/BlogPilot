@@ -42,7 +42,7 @@ Publisher token requests are restricted to loopback. The worker does not use she
 
 ## Git delivery
 
-The initial implementation is committed locally on `feature/phase-8-2-tistory-playwright`. The follow-up source and report changes will be backed up to that feature branch even if the live browser portion remains incomplete, as requested. GitHub Actions will be checked after push. No merge or deployment will be made.
+The follow-up source and report changes are committed and pushed to `feature/phase-8-2-tistory-playwright` at `152f941abefbfa15e6268adf442f9ca33db466c4`. GitHub Actions run [49954217547](https://github.com/bangcepslabs/BlogPilot/actions/runs/49954217547) passed. Draft PR [#2](https://github.com/bangcepslabs/BlogPilot/pull/2) targets `feature/phase-8-tistory-publisher`; it has not been merged. No deployment was made.
 
 ## Follow-up verification (2026-12-17)
 
