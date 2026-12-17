@@ -21,15 +21,23 @@
   </header>
   <div id="publisher-notice" class="alert d-none" aria-live="polite" role="status"></div>
   <section class="alert alert-info">
-    <strong>수동 입력 전용</strong>
-    <p class="mb-1">BlogPilot은 티스토리에 로그인하거나 원고를 전송하지 않는다. 아래 항목을 복사하고 공식 편집기에서 직접 확인한다.</p>
-    <p class="mb-0">발행을 누른 뒤 실제 공개 글과 URL을 확인하기 전까지 게시 완료로 표시하지 않는다. 결과가 불명확하면 다시 작성하지 말고 먼저 티스토리 글 목록을 확인한다.</p>
+    <strong>관리자 감독형 에디터 입력</strong>
+    <p class="mb-1">Playwright는 별도 프로필로 티스토리 공식 화면을 열고 관리자가 승인·팩트체크한 원고를 입력한다. 카카오 로그인, 추가 인증, CAPTCHA는 사용자가 직접 처리한다.</p>
+    <p class="mb-0">저장 및 공개 발행은 worker가 수행하지 않는다. 실제 공개 글과 URL을 관리자가 확인하기 전까지 게시 완료로 표시하지 않는다.</p>
   </section>
   <section class="card mb-3"><div class="card-body d-flex flex-wrap gap-2 align-items-center">
     <span>검토 상태: <strong>{{ article.status.value|status_ko }}</strong></span><span>원문 대조: <strong>관리자 확인 완료</strong></span>
     <span>발행 상태: <strong>{{ status.value|status_ko }}</strong></span>
+    <span>Publisher worker: <strong>{{ publisher_state|status_ko }}</strong></span>
+    <span>마지막 확인: <strong>{{ publisher_checked_at|kst if publisher_checked_at else '기록 없음' }}</strong></span>
+    <span>실행 모드: <strong>{{ 'Headless' if publisher_headless else 'Headful 또는 미확인' }}</strong></span>
     {% if status == 'PUBLISH_PENDING' %}<a class="btn btn-primary ms-auto" href="https://www.tistory.com/" target="_blank" rel="noopener noreferrer">티스토리 공식 페이지 열기</a>{% endif %}
   </div></section>
+
+  <section class="alert alert-secondary"><strong>전용 프로필 로그인 설정</strong>
+    <p class="mb-1">세션이 필요한 경우 호스트에서 <code>python scripts/run_tistory_publisher.py run-once</code>를 실행하고, 같은 전용 Chromium 창에서 카카오 인증을 직접 마친다. 인증과 에디터 입력을 한 번의 실행에서 진행한다.</p>
+    <p class="mb-0">마지막 worker 보고가 3분을 넘으면 오프라인으로 표시한다. 세션 만료와 추가 인증은 자동 처리하지 않는다.</p>
+  </section>
 
   {% if title_duplicates %}<section class="alert alert-warning"><h2 class="h5">같은 제목의 게시글이 있다</h2><p>자동으로 삭제하거나 차단하지 않았다. 아래 기록을 확인하고 중복 작성 여부를 판단한다.</p><ul class="mb-0">{% for duplicate in title_duplicates %}<li>{{ duplicate.title|e }}{% if duplicate.url %} · <a href="{{ duplicate.url|e }}" target="_blank" rel="noopener noreferrer">등록 URL 열기</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 
@@ -43,6 +51,16 @@
     </div>
     <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-success" id="copy-body" type="button">티스토리 본문 복사</button><span class="align-self-center small text-secondary">HTML 및 일반 텍스트를 함께 복사한다. 저장된 안전한 Markdown 렌더링을 사용한다.</span></div>
     <div class="border rounded p-3 publisher-preview mt-3" id="publisher-body" tabindex="0" aria-label="티스토리 본문 미리보기">{{ body_html|safe }}</div>
+  </div></section>
+
+  <section class="card mb-3"><div class="card-body">
+    <h2 class="h5">공식 에디터에 직접 입력</h2>
+    <p>호스트 Playwright worker가 별도 Chromium 프로필로 제목과 정제된 서식 본문을 입력한다. 카테고리와 태그는 확인 가능한 편집기 필드만 채우며, 저장 또는 공개 발행 버튼은 누르지 않는다.</p>
+    <form method="post" action="/articles/{{ article.id }}/tistory/direct" onsubmit="return confirm('승인·팩트체크된 글을 티스토리 공식 에디터에 입력하도록 요청할까요? 저장과 발행은 수행하지 않는다.')">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary">Playwright 직접 작성 요청</button>
+    </form>
+    <p class="form-text mt-2 mb-0">호스트에서 <code>python scripts/run_tistory_publisher.py run-once</code>를 실행하면 대기 중인 요청 한 건만 처리한다.</p>
   </div></section>
 
   <section class="card mb-3"><div class="card-body">
@@ -72,6 +90,14 @@
     <form method="post" action="/articles/{{ article.id }}/tistory/result" class="row g-2 mb-3"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISHED"><div class="col-md-8"><label class="form-label" for="resolved-url">공개 URL</label><input class="form-control" id="resolved-url" name="publication_url" type="url" maxlength="2000" required></div><div class="col-md-4"><button class="btn btn-success w-100">공개 글 확인</button></div></form>
     <form method="post" action="/articles/{{ article.id }}/tistory/result"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISH_FAILED"><label class="form-label" for="resolved-failure">공개 글이 없음을 확인한 근거</label><textarea class="form-control" id="resolved-failure" name="details" maxlength="1000" required></textarea><button class="btn btn-outline-danger mt-2">미발행 확인</button></form>
   </div></section>
+  {% elif status == 'PUBLISHING' %}
+  <section class="alert alert-info"><h2 class="h5">티스토리 에디터 입력 대기 또는 진행 중</h2><p>호스트 worker가 한 건을 claim했다. worker가 중단됐거나 응답이 사라졌다면 티스토리 편집기와 글 목록을 직접 확인하기 전 재요청하지 않는다. 공개 발행은 이 작업에 포함되지 않는다.</p>
+    <form method="post" action="/articles/{{ article.id }}/tistory/result" class="mt-3" onsubmit="return confirm('실제 티스토리 편집기와 글 목록을 확인했고 작업 결과가 불명확합니까?')">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISH_UNCERTAIN">
+      <label class="form-label" for="worker-uncertain-details">확인한 내용</label><textarea class="form-control" id="worker-uncertain-details" name="details" maxlength="1000" required></textarea>
+      <button class="btn btn-warning mt-2">결과 확인 필요로 기록</button>
+    </form>
+  </section>
   {% elif status == 'PUBLISH_FAILED' %}
   <section class="alert alert-warning"><h2 class="h5">재준비 전에 중복 여부를 확인한다</h2><p>이전 편집기 작업이 실제로 저장되지 않았음을 티스토리에서 확인한 경우에만 아래 버튼으로 새 복사 준비를 만든다.</p><a class="btn btn-outline-dark" href="https://www.tistory.com/" target="_blank" rel="noopener noreferrer">티스토리 공식 페이지 열기</a>
     <form method="post" action="/articles/{{ article.id }}/tistory/prepare" class="mt-3" onsubmit="return confirm('티스토리 게시글 목록을 확인했고 기존 글이 없습니까?')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="retry_confirmed" value="true"><button class="btn btn-primary">중복 확인 후 작성 준비 다시 하기</button></form>

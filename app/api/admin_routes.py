@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -21,6 +21,7 @@ from app.models.records import (
     GenerationJob,
     PublicationLog,
     ScheduledRun,
+    TistoryPublisherHeartbeat,
     WorkerHeartbeat,
 )
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
@@ -45,6 +46,7 @@ from app.services.publishing import (
     mark_publication_uncertain,
     prepare_manual_publication,
     published_title_duplicates,
+    queue_direct_editor_entry,
     record_publication_result,
 )
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
@@ -397,6 +399,22 @@ def prepare_tistory_article(
     return RedirectResponse(f"/articles/{article_id}/tistory", status_code=303)
 
 
+@router.post("/articles/{article_id}/tistory/direct")
+def queue_tistory_editor_entry(
+    article_id: int,
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = _get_article(db, article_id)
+    try:
+        queue_direct_editor_entry(db, article)
+    except PublicationBlocked as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _history(db, article, "TISTORY_DIRECT_QUEUED")
+    db.commit()
+    return RedirectResponse(f"/articles/{article_id}/tistory", status_code=303)
+
+
 @router.get("/articles/{article_id}/tistory", response_class=HTMLResponse)
 def tistory_publisher_page(
     request: Request,
@@ -423,6 +441,13 @@ def tistory_publisher_page(
         select(PublicationLog).where(PublicationLog.article_id == article.id)
         .order_by(PublicationLog.created_at.desc(), PublicationLog.id.desc()).limit(20)
     ))
+    publisher_heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    publisher_state = "OFFLINE"
+    if publisher_heartbeat is not None:
+        checked_at = publisher_heartbeat.checked_at
+        checked_at = checked_at.replace(tzinfo=UTC) if checked_at.tzinfo is None else checked_at
+        if (datetime.now(UTC) - checked_at).total_seconds() <= 180:
+            publisher_state = publisher_heartbeat.state
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="tistory_publisher.html",
@@ -431,10 +456,152 @@ def tistory_publisher_page(
             "body_html": body_html,
             "status": status,
             "publication_history": publication_history,
+            "publisher_state": publisher_state,
+            "publisher_checked_at": publisher_heartbeat.checked_at if publisher_heartbeat else None,
+            "publisher_headless": publisher_heartbeat.headless if publisher_heartbeat else False,
             "title_duplicates": published_title_duplicates(db, article),
             "csrf_token": request.state.csrf_token,
         },
     )
+
+
+@router.get("/api/v1/admin/tistory/status")
+def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    state = "OFFLINE"
+    if heartbeat is not None:
+        checked = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
+        if (datetime.now(UTC) - checked).total_seconds() <= 180:
+            state = heartbeat.state
+    return {
+        "worker_state": state,
+        "worker_last_seen_at": heartbeat.checked_at.isoformat() if heartbeat else None,
+        "headless": heartbeat.headless if heartbeat else False,
+        "automatic_publication": False,
+    }
+
+
+@router.post("/api/v1/worker/tistory/heartbeat")
+def tistory_worker_heartbeat(data: dict, db: Session = Depends(get_db)):  # noqa: B008
+    state = data.get("state")
+    if state not in {"READY", "LOGIN_REQUIRED", "WORKING", "ERROR"}:
+        raise HTTPException(status_code=422, detail="Invalid publisher worker state")
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    if heartbeat is None:
+        heartbeat = TistoryPublisherHeartbeat(id=1)
+        db.add(heartbeat)
+    heartbeat.state = state
+    heartbeat.headless = bool(data.get("headless", False))
+    heartbeat.checked_at = datetime.now(UTC)
+    db.commit()
+    return {"status": "recorded", "state": state}
+
+
+@router.get("/api/v1/worker/tistory/queue")
+def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
+    queued = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
+    article_id = db.scalar(
+        select(Article.id)
+        .join(PublicationLog, PublicationLog.article_id == Article.id)
+        .where(
+            PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+            PublicationLog.details == queued,
+            Article.deleted_at.is_(None),
+            Article.status == ArticleStatus.APPROVED,
+            Article.fact_checked_at.is_not(None),
+            Article.publication_status == PublicationStatus.PUBLISHING.value,
+        )
+        .limit(1)
+    )
+    return {"pending": article_id is not None}
+
+
+@router.post("/api/v1/worker/tistory/claim-next")
+def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
+    """Atomically hand one queued, approved article to the isolated host worker."""
+    queued = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
+    for log in db.scalars(
+        select(PublicationLog)
+        .where(PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+               PublicationLog.details == queued)
+        .order_by(PublicationLog.created_at, PublicationLog.id)
+        .limit(10)
+    ):
+        article = db.get(Article, log.article_id)
+        if (
+            article is None
+            or article.deleted_at is not None
+            or article.status != ArticleStatus.APPROVED
+            or article.fact_checked_at is None
+            or article.publication_status != PublicationStatus.PUBLISHING.value
+        ):
+            continue
+        claimed = db.execute(
+            update(PublicationLog)
+            .where(PublicationLog.id == log.id, PublicationLog.details == queued)
+            .values(details="PLAYWRIGHT_CLAIMED: no save or publish")
+        )
+        if claimed.rowcount != 1:
+            continue
+        citations = list(db.scalars(
+            select(ArticleSource.citation).where(ArticleSource.article_id == article.id)
+        ))
+        payload = ManualPublisher().prepare(article, citations)
+        db.commit()
+        return {
+            "status": "PUBLISHING",
+            "article_id": article.id,
+            "title": payload.title,
+            "body_html": payload.body_html,
+            "category": payload.category,
+            "tags": list(payload.tags),
+        }
+    db.commit()
+    return {"status": "idle"}
+
+
+@router.post("/api/v1/worker/tistory/{article_id}/complete")
+def tistory_worker_complete(
+    article_id: int,
+    data: dict,
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    article = db.get(Article, article_id)
+    if article is None or article.publication_status != PublicationStatus.PUBLISHING.value:
+        raise HTTPException(status_code=409, detail="No active editor-entry job")
+    if not db.scalar(select(PublicationLog.id).where(
+        PublicationLog.article_id == article_id,
+        PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+        PublicationLog.details == "PLAYWRIGHT_CLAIMED: no save or publish",
+    ).limit(1)):
+        raise HTTPException(status_code=409, detail="Editor-entry job was not claimed")
+    outcome = data.get("outcome")
+    details = str(data.get("details", ""))[:1000]
+    if outcome == "EDITOR_READY":
+        article.publication_status = PublicationStatus.PUBLISH_PENDING.value
+        db.add(PublicationLog(
+            article_id=article.id,
+            outcome=PublicationStatus.PUBLISH_PENDING.value,
+            details="Official editor input complete; " + details[:700]
+            + ". No save or publish was submitted.",
+        ))
+        _history(db, article, "TISTORY_EDITOR_READY")
+    elif outcome in {"PUBLISH_FAILED", "PUBLISH_UNCERTAIN"} and details:
+        article.publication_status = outcome
+        db.add(PublicationLog(article_id=article.id, outcome=outcome, details=details))
+        _history(db, article, f"TISTORY_{outcome}")
+    else:
+        raise HTTPException(status_code=422, detail="Invalid editor-entry result")
+    db.execute(
+        update(PublicationLog)
+        .where(
+            PublicationLog.article_id == article_id,
+            PublicationLog.details == "PLAYWRIGHT_CLAIMED: no save or publish",
+        )
+        .values(details=f"PLAYWRIGHT_WORKER_REPORTED_{outcome}")
+    )
+    db.commit()
+    return {"status": article.publication_status}
 
 
 @router.post("/articles/{article_id}/tistory/result")
@@ -453,6 +620,14 @@ def save_tistory_result(
     except PublicationBlocked as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    db.execute(
+        update(PublicationLog)
+        .where(
+            PublicationLog.article_id == article_id,
+            PublicationLog.details == "PLAYWRIGHT_CLAIMED: no save or publish",
+        )
+        .values(details="PLAYWRIGHT_RESOLVED_BY_ADMIN")
+    )
     _history(db, article, f"TISTORY_{outcome}")
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?publication_updated=1", status_code=303)

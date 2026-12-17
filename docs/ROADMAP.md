@@ -114,3 +114,16 @@ No real Codex request was made during Phase 7-1. See [Phase 7-1 report](PHASE_7_
 - [ ] Independently verify backup/restore before applying migration `0007` to any operating database
 
 No Tistory login, real post, Codex request, or Ubuntu deployment was performed. See [Phase 8-1 report](PHASE_8_1_REPORT.md) and [Tistory publishing guide](TISTORY_PUBLISHING.md).
+
+## Phase 8-2 — attended Tistory editor worker
+
+- [x] Add optional host-only Playwright/Chromium dependency without changing the Docker app or Codex worker image
+- [x] Add isolated persistent profile setup, manual Kakao login, explicit visible/headless modes, loopback worker API, heartbeat, and one-job claim
+- [x] Require article approval and explicit fact-check before queueing; paste sanitized HTML into the visible editor; never submit save/publication
+- [x] Record editor readiness, worker status, failure/uncertainty, and administrator-confirmed public URL/time separately
+- [x] Add tests for approval, one-claim behavior, uncertainty blocking, worker authentication, safe status exposure, and `0008_tistory_worker` migration
+- [ ] Verify actual account login/session reuse and current Tistory editor field selectors with a test draft
+- [ ] Confirm formal Playwright permission scope with Tistory support; official policy currently does not explicitly answer this
+- [ ] Verify Ubuntu browser dependencies, headless profile operation, expiry recovery, and service unit before deployment
+
+The host worker is attended and one-shot; automatic public publication remains disabled. No real post, Ubuntu deployment, or Codex inference is performed by this phase. See [Phase 8-2 report](PHASE_8_2_REPORT.md) and [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).

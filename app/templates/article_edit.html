@@ -73,7 +73,7 @@
         {% endif %}
         {% if article.status.value == 'APPROVED' and article.fact_checked_at and article.publication_status == 'NOT_PUBLISHED' %}
         <form method="post" action="/articles/{{ article.id }}/tistory/prepare"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary btn-sm">티스토리 작성 준비</button></form>
-        {% elif article.publication_status in ['PUBLISH_PENDING', 'PUBLISH_UNCERTAIN'] %}
+        {% elif article.publication_status in ['PUBLISH_PENDING', 'PUBLISH_UNCERTAIN', 'PUBLISHING'] %}
         <a class="btn btn-primary btn-sm" href="/articles/{{ article.id }}/tistory">{% if article.publication_status == 'PUBLISH_UNCERTAIN' %}티스토리 결과 확인{% else %}티스토리 작성 이어가기{% endif %}</a>
         {% elif article.publication_status == 'PUBLISH_FAILED' and article.status.value == 'APPROVED' and article.fact_checked_at %}
         <a class="btn btn-primary btn-sm" href="/articles/{{ article.id }}/tistory">중복 확인 후 재작성</a>

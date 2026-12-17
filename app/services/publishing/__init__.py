@@ -235,3 +235,26 @@ def mark_fact_checked(db: Session, article: Article) -> None:
     if has_source is None:
         raise PublicationBlocked("공식 출처를 등록한 후 원문을 대조한다.")
     article.fact_checked_at = datetime.now(UTC)
+
+
+def queue_direct_editor_entry(db: Session, article: Article) -> None:
+    """Queue exactly one attended Playwright run for an approved, fact-checked post."""
+    if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
+        raise PublicationBlocked("Approval and manual fact-check are required")
+    if article.deleted_at is not None:
+        raise PublicationBlocked("Deleted posts cannot be sent to the editor")
+    if article.publication_status != PublicationStatus.PUBLISH_PENDING.value:
+        raise PublicationBlocked("Prepare this post and resolve any previous attempt first")
+    if db.scalar(
+        select(Article.id)
+        .where(Article.publication_status == PublicationStatus.PUBLISHING.value)
+        .limit(1)
+    ) is not None:
+        raise PublicationBlocked("Another Tistory editor-entry request is queued or running")
+    article.publication_status = PublicationStatus.PUBLISHING.value
+    _append_log(
+        db,
+        article,
+        PublicationStatus.PUBLISHING,
+        "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish",
+    )

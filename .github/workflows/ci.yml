@@ -26,11 +26,14 @@ jobs:
       - run: pip install ruff==0.17.7
       - run: pip install pip-audit==2.10.1
       - run: pip-audit -r requirements.lock
-      - run: ruff check app tests migrations
+      - run: pip-audit -r requirements-publisher.lock
+      - run: ruff check app tests migrations scripts
       - name: Validate Linux worker entrypoint
         run: |
           bash -n scripts/run_codex_job_linux.sh
           python -m py_compile scripts/run_codex_job.py
+          python -m py_compile scripts/tistory_playwright.py
+          python -m py_compile scripts/run_tistory_publisher.py
       - run: python -m pytest
       - run: cp .env.example .env
       - run: docker compose config --quiet

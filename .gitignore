@@ -10,6 +10,7 @@ secrets/
 __pycache__/
 *.py[cod]
 .venv/
+.publisher-venv/
 venv/
 .pytest_cache/
 .mypy_cache/
@@ -31,6 +32,9 @@ backup/
 *.backup
 evidence/
 screenshots/
+playwright/.auth/
+tistory-profile/
+browser-profiles/
 
 # Editors and OS
 .vscode/
