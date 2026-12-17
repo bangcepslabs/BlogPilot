@@ -182,6 +182,10 @@ def main() -> int:
         entry = enter_official_editor(page, payload)
         if not (entry.title_entered and entry.body_entered) or entry.publication_submitted:
             raise TistoryEditorChanged("Editor verification did not pass")
+        if not (entry.category_entered and entry.tags_entered):
+            raise TistoryEditorChanged(
+                "The editor did not confirm both category and tag entry"
+            )
         api_call(
             f"/api/v1/worker/tistory/{article_id}/complete",
             data={

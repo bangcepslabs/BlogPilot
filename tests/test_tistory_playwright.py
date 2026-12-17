@@ -12,9 +12,11 @@ from app.services.publishing import (
     queue_direct_editor_entry,
 )
 from scripts.tistory_playwright import (
+    _normalized_plain_text,
     configured_editor_url,
     editor_diagnostics,
     is_login_or_challenge,
+    missing_editor_formatting,
 )
 
 
@@ -215,3 +217,49 @@ def test_editor_diagnostics_exclude_query_and_control_values():
     assert result["frames"][0]["location"] == "bangceps.tistory.com/manage/newpost"
     assert "do-not-log" not in str(result)
     assert "must-not-appear" not in str(result)
+
+
+def test_editor_format_check_accepts_equivalent_rich_text_markup():
+    expected = (
+        '<h2>Heading</h2><strong>Bold</strong><pre><code>print("ok")</code></pre>'
+        '<table><tr><td>Cell</td></tr></table><a href="https://example.com">Link</a>'
+    )
+    rendered = (
+        '<h3>Heading</h3><b>Bold</b><pre class="tt-code">print("ok")</pre>'
+        '<table><tr><td>Cell</td></tr></table><a href="https://example.com">Link</a>'
+    )
+
+    assert missing_editor_formatting(expected, rendered) == []
+    assert missing_editor_formatting(expected, "<p>plain text</p>") == [
+        "heading",
+        "table",
+        "code block",
+        "bold text",
+        "link",
+    ]
+
+
+def test_editor_text_check_normalizes_html_entities_unicode_and_whitespace():
+    assert _normalized_plain_text("<p>안녕&nbsp; 세계</p>") == "안녕 세계"
+    assert _normalized_plain_text("Cafe\u0301\n  API") == "Café API"
+
+
+def test_stale_login_path_with_visible_editor_title_is_not_treated_as_login():
+    class Locator:
+        def __init__(self, selector):
+            self.first = self
+            self.selector = selector
+
+        def is_visible(self, **kwargs):
+            return "placeholder" in self.selector and "제목" in self.selector
+
+        def inner_text(self, **kwargs):
+            return ""
+
+    class Page:
+        url = "https://bangceps.tistory.com/auth/login"
+
+        def locator(self, selector):
+            return Locator(selector)
+
+    assert is_login_or_challenge(Page()) is False

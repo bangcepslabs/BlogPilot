@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import html
+import re
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlsplit
@@ -64,13 +67,44 @@ class EditorEntryResult:
     publication_submitted: bool = False
 
 
+def missing_editor_formatting(expected_html: str, rendered_html: str) -> list[str]:
+    """Compare semantic formatting while allowing Tistory's equivalent markup."""
+    expected = expected_html.lower()
+    rendered = rendered_html.lower()
+    code_block_present = bool(
+        re.search(r"<pre\b", rendered)
+        or re.search(r"data-ke-type\s*=\s*['\"]codeblock", rendered)
+        or re.search(r"class\s*=\s*['\"][^'\"]*(?:code|prism|codemirror)", rendered)
+        or re.search(r"white-space\s*:\s*pre(?:-wrap)?", rendered)
+    )
+    bold_present = bool(
+        re.search(r"<(?:strong|b)\b", rendered)
+        or re.search(r"font-weight\s*:\s*(?:bold|[6-9]00)\b", rendered)
+    )
+    link_present = bool(re.search(r"<a\b[^>]*\bhref\s*=", rendered))
+    checks = {
+        "heading": not re.search(r"<h[1-6]\b", expected)
+        or bool(re.search(r"<h[1-6]\b", rendered)),
+        "table": "<table" not in expected or bool(re.search(r"<table\b", rendered)),
+        "code block": "<pre" not in expected or code_block_present,
+        "bold text": "<strong" not in expected or bold_present,
+        "link": "<a" not in expected or link_present,
+    }
+    return [name for name, present in checks.items() if not present]
+
+
+def _normalized_plain_text(value: str) -> str:
+    text = html.unescape(re.sub(r"<[^>]*>", " ", value))
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
 def _first_visible(page: Any, selectors: tuple[str, ...]):
     for selector in selectors:
         locator = page.locator(selector).first
         try:
             if locator.is_visible(timeout=800):
                 return locator
-        except PlaywrightError:
+        except (AttributeError, PlaywrightError):
             continue
     return None
 
@@ -129,16 +163,21 @@ def editor_diagnostics(page: Any) -> dict[str, Any]:
 
 def is_login_or_challenge(page: Any) -> bool:
     url = (getattr(page, "url", "") or "").lower()
-    if any(part in url for part in ("accounts.kakao.com", "/login", "/captcha", "challenge")):
+    if any(part in url for part in ("accounts.kakao.com", "/captcha", "challenge")):
         return True
+    is_login_url = "/login" in url
     for selector in ('input[type="password"]', 'input[autocomplete="username"]'):
         try:
             if page.locator(selector).first.is_visible(timeout=250):
                 return True
         except (AttributeError, PlaywrightError):
             continue
-    text = (page.locator("body").inner_text(timeout=1500) or "").lower()
-    return any(word in text for word in ("captcha", "보안 확인", "추가 인증", "본인 확인"))
+    if is_login_url:
+        text = (page.locator("body").inner_text(timeout=1500) or "").lower()
+        if any(word in text for word in ("captcha", "보안 확인", "추가 인증", "본인 확인")):
+            return True
+        return _first_visible(page, TITLE_SELECTORS) is None
+    return False
 
 
 def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEntryResult:
@@ -173,10 +212,14 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
     body.press("Control+V")
     body_text = body.inner_text(timeout=3000)
     body_html = body.inner_html(timeout=3000)
-    title_text = title.evaluate(
-        "el => ('value' in el ? el.value : el.innerText)"
-    )
-    if payload.title not in title_text or not body_text.strip():
+    title_text = title.evaluate("el => ('value' in el ? el.value : el.innerText)")
+    expected_body_text = _normalized_plain_text(payload.body_html)
+    actual_body_text = _normalized_plain_text(body_text or body_html)
+    if (
+        _normalized_plain_text(title_text) != _normalized_plain_text(payload.title)
+        or not expected_body_text
+        or expected_body_text not in actual_body_text
+    ):
         raise TistoryEditorChanged("The editor did not retain the title or pasted body")
 
     category_entered = False
@@ -212,17 +255,9 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
         except PlaywrightError:
             tags_entered = False
 
-    expected = payload.body_html.lower()
-    rendered = body_html.lower()
-    required_markup = {
-        "heading": "<h2" not in expected or "<h2" in rendered,
-        "table": "<table" not in expected or "<table" in rendered,
-        "code block": "<pre" not in expected or ("<pre" in rendered and "<code" in rendered),
-        "bold text": "<strong" not in expected or "<strong" in rendered,
-        "link": "<a " not in expected or "<a " in rendered,
-    }
-    if not all(required_markup.values()):
-        missing = ", ".join(name for name, present in required_markup.items() if not present)
+    missing_markup = missing_editor_formatting(payload.body_html, body_html)
+    if missing_markup:
+        missing = ", ".join(missing_markup)
         raise TistoryEditorChanged(f"Formatting was not preserved after paste: {missing}")
 
     return EditorEntryResult(
