@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -42,7 +43,7 @@ class Publisher(Protocol):
 
 
 def _body_with_citations(article: Article, citations: list[str]) -> str:
-    body_html = markdown_to_safe_html(article.body)
+    body_html = _tistory_compatible_html(markdown_to_safe_html(article.body))
     safe_citations = []
     for citation in citations:
         label, separator, url = citation.partition(" | ")
@@ -66,6 +67,22 @@ def _body_with_citations(article: Article, citations: list[str]) -> str:
     if safe_citations:
         body_html += "\n<h2>공식 출처</h2>\n<ul>" + "".join(safe_citations) + "</ul>"
     return body_html
+
+
+def _tistory_compatible_html(body_html: str) -> str:
+    """Use table cells supported by the observed Tistory basic-editor paste DOM."""
+    def convert_header(match: re.Match[str]) -> str:
+        header_cells = re.sub(
+            r"<th>(.*?)</th>", r"<td><strong>\1</strong></td>", match.group(1), flags=re.DOTALL
+        )
+        return f"<tbody><tr>{header_cells}</tr>"
+
+    return re.sub(
+        r"<thead><tr>(.*?)</tr></thead><tbody>",
+        convert_header,
+        body_html,
+        flags=re.DOTALL,
+    )
 
 
 def _escape(value: str) -> str:

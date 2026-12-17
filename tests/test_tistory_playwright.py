@@ -12,8 +12,15 @@ from app.services.publishing import (
     queue_direct_editor_entry,
 )
 from scripts.tistory_playwright import (
+    _category_is_selected,
+    _normalized_html_text,
     _normalized_plain_text,
+    _normalized_tag_chip,
+    _select_category,
+    _table_cell_texts,
+    _visible_tag_chips,
     configured_editor_url,
+    editor_content_diagnostics,
     editor_diagnostics,
     is_login_or_challenge,
     missing_editor_formatting,
@@ -240,8 +247,149 @@ def test_editor_format_check_accepts_equivalent_rich_text_markup():
 
 
 def test_editor_text_check_normalizes_html_entities_unicode_and_whitespace():
-    assert _normalized_plain_text("<p>안녕&nbsp; 세계</p>") == "안녕 세계"
+    assert _normalized_html_text("<p>안녕&nbsp; 세계</p>") == "안녕 세계"
     assert _normalized_plain_text("Cafe\u0301\n  API") == "Café API"
+    assert _normalized_plain_text("literal &amp; entity") == "literal &amp; entity"
+
+
+def test_html_text_comparison_does_not_invent_spaces_at_inline_boundaries():
+    expected_html = '<p>Fast<strong>API</strong>Test <a href="https://example.com">Link</a>End</p>'
+    browser_inner_text = "FastAPITest LinkEnd"
+
+    assert _normalized_html_text(expected_html) == browser_inner_text
+    assert _normalized_plain_text(browser_inner_text) == browser_inner_text
+
+
+def test_table_text_compares_cell_content_and_order_without_invented_separators():
+    expected = "<table><tr><th>확인 항목</th><th>검사 내용</th></tr></table>"
+    rendered = "<table><tr><td>확인 항목</td><td>검사 내용</td></tr></table>"
+
+    assert _normalized_html_text(expected) == ""
+    assert _table_cell_texts(expected) == _table_cell_texts(rendered)
+    assert _table_cell_texts(expected) != _table_cell_texts(
+        "<table><tr><td>검사 내용</td><td>확인 항목</td></tr></table>"
+    )
+
+
+def test_category_selection_requires_a_complete_label_match():
+    assert _category_is_selected("카테고리\n개발\n더보기", "개발")
+    assert _category_is_selected("카테고리\nIT 보안\n더보기", "IT 보안")
+    assert not _category_is_selected("카테고리\n개발 운영\n더보기", "개발")
+
+
+def test_tag_chip_label_normalization_removes_only_widget_markers():
+    assert _normalized_tag_chip("#FastAPI ×") == "FastAPI"
+    assert _normalized_tag_chip("헬스 체크") == "헬스 체크"
+
+
+def test_tag_verification_reads_widget_chip_elements():
+    class TagInput:
+        def evaluate(self, _script):
+            return ["#FastAPI ×", "헬스 체크", "#"]
+
+    assert _visible_tag_chips(TagInput()) == ("FastAPI", "헬스 체크")
+
+
+def test_category_button_selects_exact_controlled_option_and_checks_result():
+    class Option:
+        def is_visible(self, **_kwargs):
+            return True
+
+        def get_attribute(self, name):
+            return None
+
+        def inner_text(self):
+            return "개발"
+
+        def click(self):
+            page.button_text = "카테고리\n개발\n더보기"
+
+    class Options:
+        def count(self):
+            return 1
+
+        def nth(self, _index):
+            return Option()
+
+    class Menu:
+        def wait_for(self, **_kwargs):
+            pass
+
+        def locator(self, selector):
+            return Options() if selector == '[role="option"]' else EmptyOptions()
+
+    class EmptyOptions:
+        def __init__(self):
+            self.first = self
+
+        def is_visible(self, **_kwargs):
+            return False
+
+        def count(self):
+            return 0
+
+    class Button:
+        first = None
+
+        def __init__(self):
+            self.first = self
+
+        def is_visible(self, **_kwargs):
+            return True
+
+        def evaluate(self, _script):
+            return "button"
+
+        def get_attribute(self, name):
+            return "category-list" if name == "aria-controls" else None
+
+        def click(self):
+            pass
+
+        def inner_text(self):
+            return page.button_text
+
+    class Page:
+        button_text = "카테고리\n더보기"
+
+        def __init__(self):
+            self.button = Button()
+
+        def locator(self, selector):
+            if selector == "#category-btn":
+                return self.button
+            if selector == "#category-list":
+                return Menu()
+            return EmptyOptions()
+
+    page = Page()
+    assert _select_category(page, "개발") is True
+
+
+def test_editor_diagnostics_compare_body_exactly_and_report_each_format():
+    expected_html = (
+        '<h2>Heading</h2><p>Fast<strong>API</strong>Test</p><pre><code>x</code></pre>'
+        '<table><tr><td>Cell</td></tr></table><a href="https://example.com">Link</a>'
+    )
+    body_text = "Heading FastAPITest x Cell Link"
+    rendered_html = (
+        '<h3>Heading</h3><p>Fast<b>API</b>Test</p><pre class="tt-code">x</pre>'
+        '<table><tr><td>Cell</td></tr></table><a href="https://example.com">Link</a>'
+    )
+    details = editor_content_diagnostics(
+        "제목", "제목", expected_html, body_text, rendered_html
+    )
+
+    assert details["title"]["matches"] is True
+    assert details["body"]["matches"] is True
+    assert details["table_cells"]["matches"] is True
+    assert all(item["present"] for item in details["formatting"].values())
+
+    extra_text = editor_content_diagnostics(
+        "제목", "제목", "<p>원문</p>", "원문 추가", "<p>원문 추가</p>"
+    )
+    assert extra_text["body"]["matches"] is False
+    assert extra_text["body"]["differences"]
 
 
 def test_stale_login_path_with_visible_editor_title_is_not_treated_as_login():

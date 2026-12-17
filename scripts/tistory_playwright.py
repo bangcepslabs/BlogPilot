@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import html
 import re
 import time
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Protocol
+from difflib import SequenceMatcher
+from html.parser import HTMLParser
+from typing import Any, ClassVar, Protocol
 from urllib.parse import parse_qsl, urlsplit
 
 try:
@@ -69,33 +70,188 @@ class EditorEntryResult:
 
 def missing_editor_formatting(expected_html: str, rendered_html: str) -> list[str]:
     """Compare semantic formatting while allowing Tistory's equivalent markup."""
-    expected = expected_html.lower()
-    rendered = rendered_html.lower()
-    code_block_present = bool(
-        re.search(r"<pre\b", rendered)
-        or re.search(r"data-ke-type\s*=\s*['\"]codeblock", rendered)
-        or re.search(r"class\s*=\s*['\"][^'\"]*(?:code|prism|codemirror)", rendered)
-        or re.search(r"white-space\s*:\s*pre(?:-wrap)?", rendered)
-    )
-    bold_present = bool(
-        re.search(r"<(?:strong|b)\b", rendered)
-        or re.search(r"font-weight\s*:\s*(?:bold|[6-9]00)\b", rendered)
-    )
-    link_present = bool(re.search(r"<a\b[^>]*\bhref\s*=", rendered))
-    checks = {
-        "heading": not re.search(r"<h[1-6]\b", expected)
-        or bool(re.search(r"<h[1-6]\b", rendered)),
-        "table": "<table" not in expected or bool(re.search(r"<table\b", rendered)),
-        "code block": "<pre" not in expected or code_block_present,
-        "bold text": "<strong" not in expected or bold_present,
-        "link": "<a" not in expected or link_present,
-    }
-    return [name for name, present in checks.items() if not present]
+    checks = editor_formatting_diagnostics(expected_html, rendered_html)
+    return [name for name, result in checks.items() if result["expected"] and not result["present"]]
 
 
 def _normalized_plain_text(value: str) -> str:
-    text = html.unescape(re.sub(r"<[^>]*>", " ", value))
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    return " ".join(unicodedata.normalize("NFC", value).split())
+
+
+class _BlockAwareTextParser(HTMLParser):
+    """Extract text without inventing spaces at inline formatting boundaries."""
+
+    _BLOCK_TAGS: ClassVar[set[str]] = {
+        "address", "article", "aside", "blockquote", "body", "dd", "div", "dl",
+        "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2",
+        "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol",
+        "p", "pre", "section", "table", "tbody", "tfoot", "thead",
+        "tr", "ul", "br",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._ignored_depth = 0
+        self._table_depth = 0
+
+    def handle_starttag(self, tag: str, attrs):
+        if tag in {"script", "style"}:
+            self._ignored_depth += 1
+        elif not self._ignored_depth and tag == "table":
+            self._table_depth += 1
+            self.parts.append("\n")
+        elif not self._ignored_depth and not self._table_depth and tag in self._BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str):
+        if tag in {"script", "style"} and self._ignored_depth:
+            self._ignored_depth -= 1
+        elif not self._ignored_depth and tag == "table" and self._table_depth:
+            self._table_depth -= 1
+            self.parts.append("\n")
+        elif not self._ignored_depth and not self._table_depth and tag in self._BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str):
+        if not self._ignored_depth and not self._table_depth:
+            self.parts.append(data)
+
+
+def _normalized_html_text(value: str) -> str:
+    parser = _BlockAwareTextParser()
+    parser.feed(value)
+    parser.close()
+    return _normalized_plain_text("".join(parser.parts))
+
+
+class _TableCellTextParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables: list[list[list[str]]] = []
+        self._table: list[list[str]] | None = None
+        self._row: list[str] | None = None
+        self._cell_parts: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs):
+        if tag == "table":
+            self._table = []
+        elif tag == "tr" and self._table is not None:
+            self._row = []
+        elif tag in {"td", "th"} and self._row is not None:
+            self._cell_parts = []
+
+    def handle_endtag(self, tag: str):
+        if tag in {"td", "th"} and self._cell_parts is not None and self._row is not None:
+            self._row.append(_normalized_plain_text("".join(self._cell_parts)))
+            self._cell_parts = None
+        elif tag == "tr" and self._row is not None and self._table is not None:
+            self._table.append(self._row)
+            self._row = None
+        elif tag == "table" and self._table is not None:
+            self.tables.append(self._table)
+            self._table = None
+
+    def handle_data(self, data: str):
+        if self._cell_parts is not None:
+            self._cell_parts.append(data)
+
+
+def _table_cell_texts(value: str) -> tuple[tuple[tuple[str, ...], ...], ...]:
+    parser = _TableCellTextParser()
+    parser.feed(value)
+    parser.close()
+    return tuple(tuple(tuple(row) for row in table) for table in parser.tables)
+
+
+def _text_difference_summary(expected: str, actual: str, *, limit: int = 8) -> list[dict[str, Any]]:
+    differences = []
+    matcher = SequenceMatcher(None, expected, actual, autojunk=False)
+    for operation, start_expected, end_expected, start_actual, end_actual in matcher.get_opcodes():
+        if operation == "equal":
+            continue
+        differences.append(
+            {
+                "operation": operation,
+                "expected_range": [start_expected, end_expected],
+                "actual_range": [start_actual, end_actual],
+                "expected_codepoints": [f"U+{ord(char):04X}" for char in expected[start_expected:end_expected]][:20],
+                "actual_codepoints": [f"U+{ord(char):04X}" for char in actual[start_actual:end_actual]][:20],
+            }
+        )
+        if len(differences) >= limit:
+            differences.append({"truncated": True})
+            break
+    return differences
+
+
+def editor_content_diagnostics(
+    expected_title: str,
+    title_text: str,
+    expected_body_html: str,
+    body_text: str,
+    body_html: str,
+) -> dict[str, Any]:
+    """Compare source text and each required formatting kind without logging content."""
+    title_expected = _normalized_plain_text(expected_title)
+    title_actual = _normalized_plain_text(title_text)
+    body_expected = _normalized_html_text(expected_body_html)
+    body_actual = _normalized_html_text(body_html)
+    expected_tables = _table_cell_texts(expected_body_html)
+    actual_tables = _table_cell_texts(body_html)
+    formatting = editor_formatting_diagnostics(expected_body_html, body_html)
+    return {
+        "title": {
+            "matches": title_actual == title_expected,
+            "expected_chars": len(title_expected),
+            "actual_chars": len(title_actual),
+        },
+        "body": {
+            "matches": body_actual == body_expected,
+            "expected_chars": len(body_expected),
+            "actual_chars": len(body_actual),
+            "visible_chars": len(_normalized_plain_text(body_text)),
+            "differences": _text_difference_summary(body_expected, body_actual),
+        },
+        "table_cells": {
+            "matches": actual_tables == expected_tables,
+            "expected_tables": len(expected_tables),
+            "actual_tables": len(actual_tables),
+            "expected_rows": [len(table) for table in expected_tables],
+            "actual_rows": [len(table) for table in actual_tables],
+        },
+        "formatting": formatting,
+    }
+
+
+def editor_formatting_diagnostics(expected_html: str, rendered_html: str) -> dict[str, dict[str, bool]]:
+    expected = expected_html.lower()
+    rendered = rendered_html.lower()
+    actual = {
+        "heading": bool(re.search(r"<h[1-6]\b", rendered)),
+        "table": bool(re.search(r"<table\b", rendered)),
+        "code block": bool(
+            re.search(r"<pre\b", rendered)
+            or re.search(r"data-ke-type\s*=\s*['\"]codeblock", rendered)
+            or re.search(r"class\s*=\s*['\"][^'\"]*(?:code|prism|codemirror)", rendered)
+            or re.search(r"white-space\s*:\s*pre(?:-wrap)?", rendered)
+        ),
+        "bold text": bool(
+            re.search(r"<(?:strong|b)\b", rendered)
+            or re.search(r"font-weight\s*:\s*(?:bold|[6-9]00)\b", rendered)
+        ),
+        "link": bool(re.search(r"<a\b[^>]*\bhref\s*=", rendered)),
+    }
+    return {
+        name: {"expected": expected_present, "present": actual[name]}
+        for name, expected_present in {
+            "heading": bool(re.search(r"<h[1-6]\b", expected)),
+            "table": bool(re.search(r"<table\b", expected)),
+            "code block": bool(re.search(r"<pre\b", expected)),
+            "bold text": bool(re.search(r"<strong\b", expected)),
+            "link": bool(re.search(r"<a\b", expected)),
+        }.items()
+    }
 
 
 def _first_visible(page: Any, selectors: tuple[str, ...]):
@@ -107,6 +263,87 @@ def _first_visible(page: Any, selectors: tuple[str, ...]):
         except (AttributeError, PlaywrightError):
             continue
     return None
+
+
+def _normalized_tag_chip(value: str) -> str:
+    value = _normalized_plain_text(value).strip("# \t\r\n")
+    return re.sub(r"\s*[×✕✖]\s*$", "", value).strip()
+
+
+def _category_is_selected(button_text: str, expected: str) -> bool:
+    value = _normalized_plain_text(expected)
+    raw_lines = [line.strip() for line in unicodedata.normalize("NFC", button_text).splitlines() if line.strip()]
+    if _normalized_plain_text(" ".join(raw_lines)) == value:
+        return True
+    label_lines = [line for line in raw_lines if line not in {"카테고리", "더보기"}]
+    return _normalized_plain_text(" ".join(label_lines)) == value
+
+
+def _visible_tag_chips(tag_input: Any) -> tuple[str, ...]:
+    try:
+        values = tag_input.evaluate(
+            """input => {
+              const root = input.closest('.inp_tag');
+              if (!root) return [];
+              const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+              return [...root.querySelectorAll('span,button,li,[role="listitem"],[data-tag]')]
+                .filter(el => el !== input && visible(el))
+                .map(el => el.getAttribute('data-tag') || el.innerText || '')
+                .filter(Boolean);
+            }"""
+        )
+    except PlaywrightError:
+        return ()
+    return tuple(dict.fromkeys(_normalized_tag_chip(value) for value in values if _normalized_tag_chip(value)))
+
+
+def _select_category(page: Any, category_name: str) -> bool:
+    category = _first_visible(
+        page,
+        (
+            'select[name*="category"]',
+            '#category-btn',
+            '[role="combobox"][aria-label*="카테고리"]',
+            'input[placeholder*="카테고리"]',
+        ),
+    )
+    if category is None:
+        return False
+    try:
+        tag_name = category.evaluate("el => el.tagName.toLowerCase()")
+        if tag_name == "select":
+            category.select_option(label=category_name)
+            selected = category.locator("option:checked").inner_text()
+            return _normalized_plain_text(selected) == _normalized_plain_text(category_name)
+        if tag_name != "button":
+            category.fill(category_name)
+            actual = category.input_value()
+            return _normalized_plain_text(actual) == _normalized_plain_text(category_name)
+
+        menu_id = category.get_attribute("aria-controls")
+        if not menu_id:
+            return False
+        category.click()
+        menu = page.locator(f"#{menu_id}")
+        menu.wait_for(state="visible", timeout=2000)
+        wanted = _normalized_plain_text(category_name)
+        for selector in ('[role="option"]', '[role="menuitem"]', "button", "a", "li"):
+            options = menu.locator(selector)
+            for index in range(options.count()):
+                option = options.nth(index)
+                try:
+                    if not option.is_visible(timeout=100):
+                        continue
+                    label = option.get_attribute("aria-label") or option.inner_text()
+                    if _normalized_plain_text(label) == wanted:
+                        option.click()
+                        actual = category.inner_text()
+                        return _category_is_selected(actual, wanted)
+                except PlaywrightError:
+                    continue
+    except PlaywrightError:
+        return False
+    return False
 
 
 TITLE_SELECTORS = (
@@ -213,33 +450,41 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
     body_text = body.inner_text(timeout=3000)
     body_html = body.inner_html(timeout=3000)
     title_text = title.evaluate("el => ('value' in el ? el.value : el.innerText)")
-    expected_body_text = _normalized_plain_text(payload.body_html)
-    actual_body_text = _normalized_plain_text(body_text or body_html)
-    if (
-        _normalized_plain_text(title_text) != _normalized_plain_text(payload.title)
-        or not expected_body_text
-        or expected_body_text not in actual_body_text
-    ):
-        raise TistoryEditorChanged("The editor did not retain the title or pasted body")
-
-    category_entered = False
-    category = _first_visible(
-        page,
-        (
-            'select[name*="category"]',
-            '[role="combobox"][aria-label*="카테고리"]',
-            'input[placeholder*="카테고리"]',
-        ),
+    diagnostics = editor_content_diagnostics(
+        payload.title, title_text, payload.body_html, body_text, body_html
     )
-    if category is not None:
-        try:
-            if category.evaluate("el => el.tagName.toLowerCase()") == "select":
-                category.select_option(label=payload.category)
-            else:
-                category.fill(payload.category)
-            category_entered = True
-        except PlaywrightError:
-            category_entered = False
+    failures = []
+    if not diagnostics["title"]["matches"]:
+        failures.append(
+            "title mismatch "
+            f"(expected_chars={diagnostics['title']['expected_chars']}; "
+            f"actual_chars={diagnostics['title']['actual_chars']})"
+        )
+    if not diagnostics["body"]["matches"]:
+        failures.append(
+            "body text mismatch "
+            f"(expected_chars={diagnostics['body']['expected_chars']}; "
+            f"actual_chars={diagnostics['body']['actual_chars']}; "
+            f"differences={diagnostics['body']['differences']})"
+        )
+    missing_markup = [
+        name for name, result in diagnostics["formatting"].items()
+        if result["expected"] and not result["present"]
+    ]
+    if missing_markup:
+        failures.append("missing formatting: " + ", ".join(missing_markup))
+    if not diagnostics["table_cells"]["matches"]:
+        failures.append(
+            "table cell text/order mismatch "
+            f"(expected_tables={diagnostics['table_cells']['expected_tables']}; "
+            f"actual_tables={diagnostics['table_cells']['actual_tables']}; "
+            f"expected_rows={diagnostics['table_cells']['expected_rows']}; "
+            f"actual_rows={diagnostics['table_cells']['actual_rows']})"
+        )
+    if failures:
+        raise TistoryEditorChanged("Editor validation failed: " + "; ".join(failures))
+
+    category_entered = _select_category(page, payload.category)
 
     tags_entered = False
     tags = _first_visible(
@@ -251,14 +496,11 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
             for tag in payload.tags:
                 tags.fill(tag)
                 tags.press("Enter")
-            tags_entered = True
+            expected_tags = tuple(_normalized_tag_chip(tag) for tag in payload.tags)
+            actual_tags = set(_visible_tag_chips(tags))
+            tags_entered = bool(expected_tags) and set(expected_tags) <= actual_tags
         except PlaywrightError:
             tags_entered = False
-
-    missing_markup = missing_editor_formatting(payload.body_html, body_html)
-    if missing_markup:
-        missing = ", ".join(missing_markup)
-        raise TistoryEditorChanged(f"Formatting was not preserved after paste: {missing}")
 
     return EditorEntryResult(
         title_entered=True,

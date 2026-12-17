@@ -41,6 +41,10 @@ def test_mock_publisher_renders_safe_formatted_html(db_session_factory):
         assert "<h2>서식 유지</h2>" in prepared.body_html
         assert "<strong>굵게</strong>" in prepared.body_html
         assert "<table>" in prepared.body_html
+        assert "<thead>" not in prepared.body_html
+        assert "<th>" not in prepared.body_html
+        assert "<td><strong>항목</strong></td>" in prepared.body_html
+        assert "<td><strong>값</strong></td>" in prepared.body_html
         assert "<pre><code>" in prepared.body_html
         assert '<a href="https://example.com/docs"' in prepared.body_html
         assert "<script>" not in prepared.body_html
