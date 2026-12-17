@@ -24,6 +24,7 @@ from scripts.tistory_playwright import (
     editor_diagnostics,
     is_login_or_challenge,
     missing_editor_formatting,
+    wait_for_settled_editor,
 )
 
 
@@ -390,6 +391,44 @@ def test_editor_diagnostics_compare_body_exactly_and_report_each_format():
     )
     assert extra_text["body"]["matches"] is False
     assert extra_text["body"]["differences"]
+
+
+def test_editor_readback_waits_for_async_paste_and_stable_dom():
+    class Page:
+        waits = 0
+
+        def wait_for_timeout(self, _milliseconds):
+            self.waits += 1
+
+    class Title:
+        def evaluate(self, _script):
+            return "Test title"
+
+    class Body:
+        def __init__(self):
+            self.reads = 0
+
+        def inner_text(self, **_kwargs):
+            return "" if self.reads < 2 else "Async body"
+
+        def inner_html(self, **_kwargs):
+            self.reads += 1
+            return "" if self.reads < 3 else "<p>Async body</p>"
+
+    page = Page()
+    snapshot = wait_for_settled_editor(
+        page,
+        Title(),
+        Body(),
+        expected_title="Test title",
+        expected_body_html="<p>Async body</p>",
+    )
+
+    assert snapshot["title_text"] == "Test title"
+    assert snapshot["body_text"] == "Async body"
+    assert snapshot["body_html"] == "<p>Async body</p>"
+    assert snapshot["diagnostics"]["body"]["matches"] is True
+    assert page.waits >= 3
 
 
 def test_stale_login_path_with_visible_editor_title_is_not_treated_as_login():

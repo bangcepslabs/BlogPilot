@@ -417,6 +417,48 @@ def is_login_or_challenge(page: Any) -> bool:
     return False
 
 
+def wait_for_settled_editor(
+    page: Any,
+    title: Any,
+    body: Any,
+    *,
+    expected_title: str,
+    expected_body_html: str,
+    timeout_seconds: float = 10,
+    stable_samples: int = 3,
+) -> dict[str, Any]:
+    """Read the same editor controls after asynchronous paste reaches a stable DOM."""
+    deadline = time.monotonic() + timeout_seconds
+    previous_snapshot = None
+    stable_count = 0
+    latest: dict[str, Any] = {}
+    while True:
+        body_text = body.inner_text(timeout=3000)
+        body_html = body.inner_html(timeout=3000)
+        title_text = title.evaluate("el => ('value' in el ? el.value : el.innerText)")
+        snapshot_signature = (title_text, body_text, body_html)
+        if snapshot_signature == previous_snapshot:
+            stable_count += 1
+        else:
+            previous_snapshot = snapshot_signature
+            stable_count = 1
+        diagnostics = editor_content_diagnostics(
+            expected_title, title_text, expected_body_html, body_text, body_html
+        )
+        latest = {
+            "title_text": title_text,
+            "body_text": body_text,
+            "body_html": body_html,
+            "diagnostics": diagnostics,
+            "stable_samples": stable_count,
+        }
+        if body_text.strip() and stable_count >= stable_samples:
+            return latest
+        if time.monotonic() >= deadline:
+            return latest
+        page.wait_for_timeout(250)
+
+
 def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEntryResult:
     """Populate a logged-in Tistory editor. Never presses a publish/save control."""
     if is_login_or_challenge(page):
@@ -447,12 +489,14 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
     )
     body.click()
     body.press("Control+V")
-    body_text = body.inner_text(timeout=3000)
-    body_html = body.inner_html(timeout=3000)
-    title_text = title.evaluate("el => ('value' in el ? el.value : el.innerText)")
-    diagnostics = editor_content_diagnostics(
-        payload.title, title_text, payload.body_html, body_text, body_html
+    snapshot = wait_for_settled_editor(
+        page,
+        title,
+        body,
+        expected_title=payload.title,
+        expected_body_html=payload.body_html,
     )
+    diagnostics = snapshot["diagnostics"]
     failures = []
     if not diagnostics["title"]["matches"]:
         failures.append(
