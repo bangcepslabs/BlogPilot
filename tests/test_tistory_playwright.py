@@ -11,7 +11,11 @@ from app.services.publishing import (
     PublicationStatus,
     queue_direct_editor_entry,
 )
-from scripts.tistory_playwright import configured_editor_url, is_login_or_challenge
+from scripts.tistory_playwright import (
+    configured_editor_url,
+    editor_diagnostics,
+    is_login_or_challenge,
+)
 
 
 def _article(db, *, approved=True, fact_checked=True):
@@ -175,3 +179,39 @@ def test_editor_url_must_be_blog_specific_and_safe():
         pass
     else:
         raise AssertionError("external return URLs must not be accepted")
+
+
+def test_editor_diagnostics_exclude_query_and_control_values():
+    class Locator:
+        first = None
+
+        def __init__(self):
+            self.first = self
+
+        def is_visible(self, **kwargs):
+            return False
+
+        def evaluate_all(self, script):
+            assert "el.value" not in script
+            return [{"tag": "input", "name": "title", "placeholder": "제목"}]
+
+    class Frame:
+        name = "editor"
+        url = "https://bangceps.tistory.com/manage/newpost?session=do-not-log"
+
+        def locator(self, _selector):
+            return Locator()
+
+    class Page:
+        def __init__(self):
+            self.url = "https://bangceps.tistory.com/manage/newpost?token=do-not-log"
+            self.frames = [Frame()]
+
+        def locator(self, _selector):
+            return Locator()
+
+    result = editor_diagnostics(Page())
+    assert result["location"] == "bangceps.tistory.com/manage/newpost"
+    assert result["frames"][0]["location"] == "bangceps.tistory.com/manage/newpost"
+    assert "do-not-log" not in str(result)
+    assert "must-not-appear" not in str(result)

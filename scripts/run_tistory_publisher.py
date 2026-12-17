@@ -132,6 +132,7 @@ def main() -> int:
             TistoryEditorChanged,
             TistorySessionRequired,
             configured_editor_url,
+            editor_diagnostics,
             editor_title_field,
             enter_official_editor,
             is_login_or_challenge,
@@ -144,6 +145,8 @@ def main() -> int:
             origin=f"{origin.scheme}://{origin.netloc}",
         )
         response = page.goto(editor_url, wait_until="domcontentloaded", timeout=45_000)
+        print(f"Tistory navigation HTTP status: {response.status if response else 'unknown'}")
+        print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
         if response is not None and response.status >= 400:
             raise TistoryEditorChanged(
                 f"Official editor returned HTTP {response.status}; no job was claimed"
@@ -156,6 +159,7 @@ def main() -> int:
                 report_state("LOGIN_REQUIRED", headless=args.headless)
                 print("Complete Tistory login or account verification in this same browser window.")
                 input("After the official editor appears, press Enter to recheck without closing the browser: ")
+                print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
 
         # Confirm the blog-specific editor is loaded before consuming a queued job.
         editor_title_field(page, wait_seconds=20)

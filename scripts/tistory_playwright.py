@@ -94,6 +94,39 @@ def editor_title_field(page: Any, *, wait_seconds: float = 0) -> Any:
         page.wait_for_timeout(250)
 
 
+def editor_diagnostics(page: Any) -> dict[str, Any]:
+    """Return only structural, value-free editor details for safe UI inspection."""
+    location = urlsplit(getattr(page, "url", "") or "")
+    frame_details = []
+    for frame in page.frames:
+        frame_location = urlsplit(frame.url or "")
+        try:
+            controls = frame.locator(
+                'input, textarea, [role="textbox"], [contenteditable="true"]'
+            ).evaluate_all(
+                """els => els.filter(el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length))
+                  .map(el => ({tag: el.tagName.toLowerCase(), type: el.getAttribute('type'),
+                    name: el.getAttribute('name'), id: el.id || null,
+                    placeholder: el.getAttribute('placeholder'),
+                    aria_label: el.getAttribute('aria-label'), role: el.getAttribute('role'),
+                    contenteditable: el.getAttribute('contenteditable')}))"""
+            )
+        except PlaywrightError:
+            controls = []
+        frame_details.append(
+            {
+                "name": frame.name,
+                "location": f"{frame_location.hostname or ''}{frame_location.path}",
+                "controls": controls,
+            }
+        )
+    return {
+        "location": f"{location.hostname or ''}{location.path}",
+        "title_control_visible": _first_visible(page, TITLE_SELECTORS) is not None,
+        "frames": frame_details,
+    }
+
+
 def is_login_or_challenge(page: Any) -> bool:
     url = (getattr(page, "url", "") or "").lower()
     if any(part in url for part in ("accounts.kakao.com", "/login", "/captcha", "challenge")):
