@@ -204,7 +204,6 @@ def watch_loop(
     )
 
     polls = 0
-    auth_reported = False
     editor_wait_reported = False
     while max_polls is None or polls < max_polls:
         polls += 1
@@ -214,12 +213,9 @@ def watch_loop(
             sleep(10)
             continue
         if is_login_or_challenge(page):
-            if not auth_reported:
-                report_state("AUTH_REQUIRED", headless=headless)
-                auth_reported = True
+            report_state("AUTH_REQUIRED", headless=headless)
             sleep(10)
             continue
-        auth_reported = False
         try:
             editor_title_field(page, wait_seconds=0)
         except TistoryEditorChanged:
@@ -293,7 +289,12 @@ def main() -> int:
             return 0
 
         print("Publisher watch is active; polling every 10 seconds. Ctrl+C stops the worker.")
-        watch_loop(page, editor_url, headless=args.headless)
+        watch_loop(
+            page,
+            editor_url,
+            headless=args.headless,
+            sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
+        )
         return 0
     except Exception as exc:  # noqa: BLE001 - any Playwright/UI error must fail closed
         error_name = type(exc).__name__

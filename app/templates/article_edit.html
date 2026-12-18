@@ -50,6 +50,9 @@
   <form id="reject-form" method="post" action="/articles/{{ article.id }}/reject"><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
   <form id="delete-form" method="post" action="/articles/{{ article.id }}/delete" onsubmit="return confirm('게시글을 휴지통으로 이동할까? 복구할 수 있다.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
 
+  <form id="fact-check-form" method="post" action="/articles/{{ article.id }}/fact-check" onsubmit="return confirm('공식 출처와 글의 핵심 사실을 직접 대조했습니까? 자동 형식 검사는 팩트체크를 대신하지 않는다.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="confirmed" value="true"></form>
+  <form id="tistory-prepare-form" method="post" action="/articles/{{ article.id }}/tistory/prepare"><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+
   <form method="post" action="/articles/{{ article.id }}/edit" id="editor-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="editor-toolbar rounded-bottom mb-3 p-2">
@@ -69,10 +72,10 @@
         <button class="btn btn-warning btn-sm" type="submit" form="reject-form">반려</button>
         <button class="btn btn-outline-danger btn-sm" type="submit" form="delete-form">휴지통으로 이동</button>
         {% if article.status.value == 'APPROVED' and not article.fact_checked_at %}
-        <form method="post" action="/articles/{{ article.id }}/fact-check" onsubmit="return confirm('공식 출처와 글의 핵심 사실을 직접 대조했습니까? 자동 형식 검사는 팩트체크를 대신하지 않는다.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-outline-success btn-sm">원문 대조 완료 기록</button></form>
+        <button class="btn btn-outline-success btn-sm" type="submit" form="fact-check-form">원문 대조 완료 기록</button>
         {% endif %}
         {% if article.status.value == 'APPROVED' and article.fact_checked_at and article.publication_status == 'NOT_PUBLISHED' %}
-        <form method="post" action="/articles/{{ article.id }}/tistory/prepare"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary btn-sm">티스토리 작성 준비</button></form>
+        <button class="btn btn-primary btn-sm" type="submit" form="tistory-prepare-form">티스토리 작성 준비</button>
         {% elif article.publication_status in ['PUBLISH_PENDING', 'PUBLISH_UNCERTAIN', 'PUBLISHING'] %}
         <a class="btn btn-primary btn-sm" href="/articles/{{ article.id }}/tistory">{% if article.publication_status == 'PUBLISH_UNCERTAIN' %}티스토리 결과 확인{% else %}티스토리 작성 이어가기{% endif %}</a>
         {% elif article.publication_status == 'PUBLISH_FAILED' and article.status.value == 'APPROVED' and article.fact_checked_at %}
