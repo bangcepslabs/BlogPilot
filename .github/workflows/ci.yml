@@ -31,6 +31,7 @@ jobs:
       - name: Validate Linux worker entrypoint
         run: |
           bash -n scripts/run_codex_job_linux.sh
+          bash -n scripts/run_tistory_publisher_xvfb.sh
           python -m py_compile scripts/run_codex_job.py
           python -m py_compile scripts/tistory_playwright.py
           python -m py_compile scripts/run_tistory_publisher.py

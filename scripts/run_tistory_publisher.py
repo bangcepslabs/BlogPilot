@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -113,61 +114,23 @@ def report_state(state: str, *, headless: bool) -> None:
         print(f"Publisher heartbeat was not recorded ({type(exc).__name__}).", file=sys.stderr)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("run-once",))
-    parser.add_argument("--headless", action="store_true", help="Use a pre-authenticated profile without a visible window")
-    args = parser.parse_args()
-    manager = context = None
-    article_id = None
+def process_queued_job(page, *, headless: bool) -> bool:
+    from scripts.tistory_playwright import (
+        TistoryEditorChanged,
+        editor_is_blank,
+        editor_title_field,
+        enter_official_editor,
+    )
+
+    editor_title_field(page, wait_seconds=20)
+    if not editor_is_blank(page):
+        print("Editor contains unsaved content; refusing to claim another article.")
+        return False
+    result = api_call("/api/v1/worker/tistory/claim-next")
+    if result.get("status") == "idle":
+        return False
+    article_id = int(result["article_id"])
     try:
-        queued = api_call("/api/v1/worker/tistory/queue", method="GET")
-        if not queued.get("pending"):
-            print("No editor-entry request is queued; the browser profile was not opened.")
-            return 0
-        report_state("WORKING", headless=args.headless)
-        manager, context = launch_browser(headless=args.headless)
-        page = context.pages[0] if context.pages else context.new_page()
-        from tistory_playwright import (
-            TistoryEditorChanged,
-            TistorySessionRequired,
-            configured_editor_url,
-            editor_diagnostics,
-            editor_title_field,
-            enter_official_editor,
-            is_login_or_challenge,
-        )
-
-        editor_url = configured_editor_url(os.environ.get("BLOGPILOT_TISTORY_EDITOR_URL", ""))
-        origin = urlsplit(editor_url)
-        context.grant_permissions(
-            ["clipboard-read", "clipboard-write"],
-            origin=f"{origin.scheme}://{origin.netloc}",
-        )
-        response = page.goto(editor_url, wait_until="domcontentloaded", timeout=45_000)
-        print(f"Tistory navigation HTTP status: {response.status if response else 'unknown'}")
-        print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
-        if response is not None and response.status >= 400:
-            raise TistoryEditorChanged(
-                f"Official editor returned HTTP {response.status}; no job was claimed"
-            )
-        if is_login_or_challenge(page):
-            if args.headless:
-                report_state("AUTH_REQUIRED", headless=args.headless)
-                raise TistorySessionRequired("Session required; complete login in a visible run-once window")
-            while is_login_or_challenge(page):
-                report_state("AUTH_REQUIRED", headless=args.headless)
-                print("Complete Tistory login or account verification in this same browser window.")
-                input("After the official editor appears, press Enter to recheck without closing the browser: ")
-                print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
-
-        # Confirm the blog-specific editor is loaded before consuming a queued job.
-        editor_title_field(page, wait_seconds=20)
-        result = api_call("/api/v1/worker/tistory/claim-next")
-        if result.get("status") == "idle":
-            print("No editor-entry request is queued.")
-            return 0
-        article_id = int(result["article_id"])
         payload = type(
             "PublisherPayload",
             (),
@@ -178,7 +141,8 @@ def main() -> int:
                 "tags": tuple(result["tags"]),
             },
         )()
-        report_state("READY", headless=args.headless)
+        editor_title_field(page, wait_seconds=20)
+        report_state("RUNNING", headless=headless)
         entry = enter_official_editor(page, payload)
         if not (entry.title_entered and entry.body_entered) or entry.publication_submitted:
             raise TistoryEditorChanged("Editor verification did not pass")
@@ -198,34 +162,143 @@ def main() -> int:
             },
         )
         print(
-            "Title/body entered. "
-            f"Category entered: {entry.category_entered}; tags entered: {entry.tags_entered}. "
-            "Complete any unavailable fields manually."
+            f"Editor entry verified for article {article_id}; "
+            "no save or publish action was submitted."
         )
-        print("No save or publish action was submitted. Review the browser before closing it.")
-        input("Press Enter to close this dedicated browser profile: ")
+        return True
+    except Exception as exc:
+        error_name = type(exc).__name__
+        auth_expired_before_entry = error_name == "TistorySessionRequired"
+        if auth_expired_before_entry:
+            report_state("AUTH_REQUIRED", headless=headless)
+        outcome = "PUBLISH_FAILED" if auth_expired_before_entry else "PUBLISH_UNCERTAIN"
+        detail = (
+            str(exc)[:900]
+            if error_name == "TistoryEditorChanged"
+            else f"Worker stopped with {error_name}; inspect the official editor manually."
+        )
+        try:
+            api_call(
+                f"/api/v1/worker/tistory/{article_id}/complete",
+                data={"outcome": outcome, "details": detail},
+            )
+        except (OSError, RuntimeError, ValueError) as report_exc:
+            print(f"Could not record uncertain result ({type(report_exc).__name__}).", file=sys.stderr)
+        raise
+
+
+def watch_loop(
+    page,
+    editor_url: str,
+    *,
+    headless: bool,
+    api=api_call,
+    sleep=time.sleep,
+    max_polls: int | None = None,
+) -> None:
+    """Poll the authenticated queue using one page and one persistent context."""
+    from scripts.tistory_playwright import (
+        TistoryEditorChanged,
+        editor_title_field,
+        is_login_or_challenge,
+    )
+
+    polls = 0
+    auth_reported = False
+    editor_wait_reported = False
+    while max_polls is None or polls < max_polls:
+        polls += 1
+        control = api("/api/v1/worker/tistory/control", method="GET")
+        if control.get("paused"):
+            report_state("PAUSED", headless=headless)
+            sleep(10)
+            continue
+        if is_login_or_challenge(page):
+            if not auth_reported:
+                report_state("AUTH_REQUIRED", headless=headless)
+                auth_reported = True
+            sleep(10)
+            continue
+        auth_reported = False
+        try:
+            editor_title_field(page, wait_seconds=0)
+        except TistoryEditorChanged:
+            if not editor_wait_reported:
+                print("After login, open the selected blog's official editor in this same window.")
+                editor_wait_reported = True
+            report_state("IDLE", headless=headless)
+            sleep(10)
+            continue
+        editor_wait_reported = False
+        process_queued_job(page, headless=headless)
+        report_state("IDLE", headless=headless)
+        sleep(10)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("run-once",), nargs="?", default="run-once")
+    parser.add_argument("--watch", action="store_true", help="Keep one browser context and poll the queue")
+    parser.add_argument("--headless", action="store_true", help="Use a pre-authenticated profile without a visible window")
+    args = parser.parse_args()
+    watch = args.watch
+    if watch and os.environ.get("BLOGPILOT_TISTORY_WATCH_ENABLED", "").lower() not in {"1", "true", "yes"}:
+        print("Watch mode is disabled; set BLOGPILOT_TISTORY_WATCH_ENABLED=1 to opt in.", file=sys.stderr)
+        return 2
+    manager = context = None
+    try:
+        queued = api_call("/api/v1/worker/tistory/queue", method="GET")
+        if not watch and not queued.get("pending"):
+            print("No editor-entry request is queued; the browser profile was not opened.")
+            return 0
+        report_state("ONLINE" if watch else "WORKING", headless=args.headless)
+        manager, context = launch_browser(headless=args.headless)
+        page = context.pages[0] if context.pages else context.new_page()
+        from scripts.tistory_playwright import (
+            TistorySessionRequired,
+            configured_editor_url,
+            editor_diagnostics,
+            editor_title_field,
+            is_login_or_challenge,
+        )
+
+        editor_url = configured_editor_url(os.environ.get("BLOGPILOT_TISTORY_EDITOR_URL", ""))
+        origin = urlsplit(editor_url)
+        context.grant_permissions(
+            ["clipboard-read", "clipboard-write"],
+            origin=f"{origin.scheme}://{origin.netloc}",
+        )
+        def navigate_editor():
+            response = page.goto(editor_url, wait_until="domcontentloaded", timeout=45_000)
+            if response is not None and response.status >= 400:
+                raise RuntimeError(f"Official editor returned HTTP {response.status}")
+
+        navigate_editor()
+        if not watch:
+            print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
+            if is_login_or_challenge(page):
+                if args.headless:
+                    report_state("AUTH_REQUIRED", headless=args.headless)
+                    raise TistorySessionRequired("Session required; use a visible run-once window")
+                while is_login_or_challenge(page):
+                    report_state("AUTH_REQUIRED", headless=args.headless)
+                    input("Complete official login in this window, then press Enter to recheck: ")
+                    print("Tistory page structure: " + json.dumps(editor_diagnostics(page), ensure_ascii=False))
+            editor_title_field(page, wait_seconds=20)
+            if process_queued_job(page, headless=args.headless):
+                print("Review the editor; the worker will now close after Enter.")
+                input("Press Enter to close this dedicated browser profile: ")
+            else:
+                print("No editor-entry request is queued.")
+            return 0
+
+        print("Publisher watch is active; polling every 10 seconds. Ctrl+C stops the worker.")
+        watch_loop(page, editor_url, headless=args.headless)
         return 0
     except Exception as exc:  # noqa: BLE001 - any Playwright/UI error must fail closed
         error_name = type(exc).__name__
         state = "AUTH_REQUIRED" if error_name == "TistorySessionRequired" else "ERROR"
         report_state(state, headless=args.headless)
-        if article_id is not None:
-            detail = (
-                str(exc)[:900]
-                if error_name in {"TistorySessionRequired", "TistoryEditorChanged"}
-                else f"Worker stopped with {error_name}; inspect the official editor manually."
-            )
-            outcome = "PUBLISH_FAILED" if error_name == "TistorySessionRequired" else "PUBLISH_UNCERTAIN"
-            try:
-                api_call(
-                    f"/api/v1/worker/tistory/{article_id}/complete",
-                    data={"outcome": outcome, "details": detail},
-                )
-            except (OSError, RuntimeError, ValueError) as report_exc:
-                print(
-                    f"Could not record the failed attempt ({type(report_exc).__name__}).",
-                    file=sys.stderr,
-                )
         if context is not None and not args.headless and sys.stdin.isatty():
             print("The dedicated browser remains open for inspection; no automatic close will occur.")
             try:
@@ -236,9 +309,15 @@ def main() -> int:
         return 1
     finally:
         if context is not None:
-            context.close()
+            try:
+                context.close()
+            except Exception as close_error:  # noqa: BLE001 - context may already have closed
+                print(f"Browser context already closed ({type(close_error).__name__}).", file=sys.stderr)
         if manager is not None:
-            manager.stop()
+            try:
+                manager.stop()
+            except Exception as stop_error:  # noqa: BLE001 - tolerate interrupted Playwright shutdown
+                print(f"Playwright manager already stopped ({type(stop_error).__name__}).", file=sys.stderr)
 
 
 if __name__ == "__main__":

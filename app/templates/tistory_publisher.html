@@ -31,6 +31,11 @@
     <span>Publisher worker: <strong>{% if publisher_state == 'AUTH_REQUIRED' %}티스토리 로그인 필요{% else %}{{ publisher_state|status_ko }}{% endif %}</strong></span>
     <span>마지막 확인: <strong>{{ publisher_checked_at|kst if publisher_checked_at else '기록 없음' }}</strong></span>
     <span>실행 모드: <strong>{{ 'Headless' if publisher_headless else 'Headful 또는 미확인' }}</strong></span>
+    <form method="post" action="/admin/tistory/control" class="d-flex gap-2 ms-auto">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if publisher_state == 'PAUSED' %}<button class="btn btn-success btn-sm" name="action" value="RESUME">Worker 재개</button>
+      {% else %}<button class="btn btn-outline-warning btn-sm" name="action" value="PAUSE">Worker 중지</button>{% endif %}
+    </form>
     {% if status == 'PUBLISH_PENDING' %}<a class="btn btn-primary ms-auto" href="https://www.tistory.com/" target="_blank" rel="noopener noreferrer">티스토리 공식 페이지 열기</a>{% endif %}
   </div></section>
 

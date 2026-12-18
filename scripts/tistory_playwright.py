@@ -290,9 +290,12 @@ def _visible_tag_chips(tag_input: Any) -> tuple[str, ...]:
               const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
               return [...root.querySelectorAll('span.txt_tag,[data-tag]')]
                 .filter(el => visible(el))
-                .map(el => el.getAttribute('data-tag') ||
-                  [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
-                    .map(n => n.textContent).join('').trim() || el.innerText || '')
+                .map(el => {
+                  const editLink = el.querySelector('a[aria-label]') || el.querySelector('a:not(.btn_delete)');
+                  return el.getAttribute('data-tag') || editLink?.textContent?.trim() ||
+                    [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
+                      .map(n => n.textContent).join('').trim() || el.innerText || '';
+                })
                 .filter(Boolean);
             }"""
         )
@@ -391,6 +394,18 @@ def editor_title_field(page: Any, *, wait_seconds: float = 0) -> Any:
         if time.monotonic() >= deadline:
             raise TistoryEditorChanged("The official editor title field was not found")
         page.wait_for_timeout(250)
+
+
+def editor_is_blank(page: Any) -> bool:
+    """Only claim another item when the current official editor has no unsaved post."""
+    title = editor_title_field(page)
+    title_value = title.evaluate("el => ('value' in el ? el.value : el.innerText).trim()")
+    body = page.frame_locator("iframe#editor-tistory_ifr").locator("body[contenteditable=true]")
+    body_text = body.inner_text(timeout=3000).strip()
+    visible_chips = page.locator(".editor_tag .txt_tag").evaluate_all(
+        "els => els.filter(el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)).length"
+    )
+    return not title_value and not body_text and not visible_chips
 
 
 def editor_diagnostics(page: Any) -> dict[str, Any]:

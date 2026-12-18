@@ -122,8 +122,20 @@ No Tistory login, real post, Codex request, or Ubuntu deployment was performed. 
 - [x] Require article approval and explicit fact-check before queueing; paste sanitized HTML into the visible editor; never submit save/publication
 - [x] Record editor readiness, worker status, failure/uncertainty, and administrator-confirmed public URL/time separately
 - [x] Add tests for approval, one-claim behavior, uncertainty blocking, worker authentication, safe status exposure, and `0008_tistory_worker` migration
-- [ ] Verify actual account login/session reuse and current Tistory editor field selectors with a test draft
+- [x] Verify actual title, body, formatting, category, and tag input in the visible official editor; watch context remains alive after one job
+- [ ] Verify Tistory login survives a worker/browser restart; the 2026-12-18 isolated test redirected to login and required manual reauthentication
 - [ ] Confirm formal Playwright permission scope with Tistory support; official policy currently does not explicitly answer this
 - [ ] Verify Ubuntu browser dependencies, headless profile operation, expiry recovery, and service unit before deployment
 
 The host worker is attended and one-shot; automatic public publication remains disabled. No real post, Ubuntu deployment, or Codex inference is performed by this phase. See [Phase 8-2 report](PHASE_8_2_REPORT.md) and [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).
+
+### Phase 8-2 persistent worker follow-up
+
+- [x] Retain the run-once command and add an opt-in persistent `--watch` mode with 10-second polling and one browser context
+- [x] Persist administrator pause/resume and publisher heartbeat; prevent claims while paused or login is required
+- [x] Keep automatic publication disabled and refuse to claim another item while the current editor contains unsaved content
+- [x] Add a separate Ubuntu Xvfb/systemd unit for `blogpilot-publisher`; `Restart=no`, localhost-only VNC guidance, separate profile and venv
+- [ ] Verify a fresh test article end-to-end in the actual editor with title, body, formatting, category, and tags
+- [ ] Validate Xvfb, VNC reauthentication, and the service unit on Ubuntu before any deployment
+
+Mock watch tests and isolated database/API tests cover state transitions, queue pausing, and polling. The Ubuntu unit is a source example only and was not deployed. See [Phase 8-2 report](PHASE_8_2_REPORT.md) and [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).

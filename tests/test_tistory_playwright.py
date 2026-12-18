@@ -154,6 +154,57 @@ def test_publisher_auth_required_heartbeat_is_displayed_safely(client):
     assert "token" not in str(status).lower()
 
 
+def test_publisher_status_reports_confirmed_publication_success_and_failure(client, db_session_factory):
+    with db_session_factory() as db:
+        article = _article(db)
+        db.add_all(
+            [
+                PublicationLog(article_id=article.id, outcome="PUBLISHED", details="confirmed"),
+                PublicationLog(article_id=article.id, outcome="PUBLISH_FAILED", details="pre-entry failure"),
+            ]
+        )
+        db.commit()
+    status = client.get("/api/v1/admin/tistory/status").json()
+    assert status["last_success_at"] is not None
+    assert status["last_failure_at"] is not None
+    assert status["automatic_publication"] is False
+
+
+def test_publisher_admin_pause_resume_is_persistent_and_worker_respects_it(client):
+    paused = client.post(
+        "/admin/tistory/control", data={"_csrf": "test-csrf", "action": "PAUSE"},
+        follow_redirects=False,
+    )
+    assert paused.status_code == 303
+    assert client.get("/api/v1/worker/tistory/control").json() == {
+        "paused": True,
+        "state": "PAUSED",
+    }
+    client.post("/api/v1/worker/tistory/heartbeat", json={"state": "IDLE"})
+    assert client.get("/api/v1/admin/tistory/status").json()["worker_state"] == "PAUSED"
+
+    resumed = client.post(
+        "/admin/tistory/control", data={"_csrf": "test-csrf", "action": "RESUME"},
+        follow_redirects=False,
+    )
+    assert resumed.status_code == 303
+    assert client.get("/api/v1/worker/tistory/control").json() == {
+        "paused": False,
+        "state": "IDLE",
+    }
+
+
+def test_claim_next_does_not_claim_while_publisher_paused(client, db_session_factory):
+    with db_session_factory() as db:
+        article = _article(db)
+        article_id = article.id
+        db.commit()
+    client.post(f"/articles/{article_id}/tistory/direct", data={"_csrf": "test-csrf"})
+    client.post("/admin/tistory/control", data={"_csrf": "test-csrf", "action": "PAUSE"}, follow_redirects=False)
+    assert client.post("/api/v1/worker/tistory/claim-next", json={}).json() == {"status": "idle"}
+    assert client.get("/api/v1/worker/tistory/queue").json() == {"pending": True}
+
+
 def test_category_mapping_targets_exact_tistory_label(monkeypatch):
     monkeypatch.setenv("BLOGPILOT_TISTORY_CATEGORY_MAP", '{"개발": "IT 보안"}')
     class Option:
@@ -340,10 +391,11 @@ def test_tag_chip_label_normalization_removes_only_widget_markers():
 
 def test_tag_verification_reads_widget_chip_elements():
     class TagInput:
-        def evaluate(self, _script):
-            return ["#FastAPI ×", "헬스 체크", "#"]
+        def evaluate(self, script):
+            assert "a[aria-label]" in script
+            return ["#FastAPI", "#Tistory", "#검증", "#"]
 
-    assert _visible_tag_chips(TagInput()) == ("FastAPI", "헬스 체크")
+    assert _visible_tag_chips(TagInput()) == ("FastAPI", "Tistory", "검증")
 
 
 def test_tag_registration_uses_comma_and_verifies_actual_chip():

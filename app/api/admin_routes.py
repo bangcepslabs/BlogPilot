@@ -473,14 +473,45 @@ def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
         checked = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
         if (datetime.now(UTC) - checked).total_seconds() <= 180:
             state = heartbeat.state
+    last_success = db.scalar(
+        select(PublicationLog.created_at)
+        .where(PublicationLog.outcome == PublicationStatus.PUBLISHED.value)
+        .order_by(PublicationLog.created_at.desc())
+        .limit(1)
+    )
+    last_failure = db.scalar(
+        select(PublicationLog.created_at)
+        .where(PublicationLog.outcome == PublicationStatus.PUBLISH_FAILED.value)
+        .order_by(PublicationLog.created_at.desc())
+        .limit(1)
+    )
     return {
         "worker_state": state,
-        "last_success_at": None,
-        "last_failure_at": None,
+        "last_success_at": last_success.isoformat() if last_success else None,
+        "last_failure_at": last_failure.isoformat() if last_failure else None,
         "worker_last_seen_at": heartbeat.checked_at.isoformat() if heartbeat else None,
         "headless": heartbeat.headless if heartbeat else False,
+        "paused": heartbeat.paused if heartbeat else False,
         "automatic_publication": False,
     }
+
+
+@router.post("/admin/tistory/control")
+def tistory_admin_control(
+    action: Annotated[str, Form()],
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    if action not in {"PAUSE", "RESUME"}:
+        raise HTTPException(status_code=422, detail="Invalid publisher control action")
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    if heartbeat is None:
+        heartbeat = TistoryPublisherHeartbeat(id=1)
+        db.add(heartbeat)
+    heartbeat.paused = action == "PAUSE"
+    heartbeat.state = "PAUSED" if heartbeat.paused else "IDLE"
+    heartbeat.checked_at = datetime.now(UTC)
+    db.commit()
+    return RedirectResponse("/articles", status_code=303)
 
 
 @router.post("/api/v1/worker/tistory/heartbeat")
@@ -492,11 +523,18 @@ def tistory_worker_heartbeat(data: dict, db: Session = Depends(get_db)):  # noqa
     if heartbeat is None:
         heartbeat = TistoryPublisherHeartbeat(id=1)
         db.add(heartbeat)
-    heartbeat.state = state
+    if not heartbeat.paused or state in {"AUTH_REQUIRED", "OFFLINE", "ERROR"}:
+        heartbeat.state = state
     heartbeat.headless = bool(data.get("headless", False))
     heartbeat.checked_at = datetime.now(UTC)
     db.commit()
     return {"status": "recorded", "state": state}
+
+
+@router.get("/api/v1/worker/tistory/control")
+def tistory_worker_control_state(db: Session = Depends(get_db)):  # noqa: B008
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    return {"paused": bool(heartbeat and heartbeat.paused), "state": heartbeat.state if heartbeat else "OFFLINE"}
 
 
 @router.get("/api/v1/worker/tistory/queue")
@@ -521,6 +559,9 @@ def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
 @router.post("/api/v1/worker/tistory/claim-next")
 def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
     """Atomically hand one queued, approved article to the isolated host worker."""
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    if heartbeat is not None and heartbeat.paused:
+        return {"status": "idle"}
     queued = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
     for log in db.scalars(
         select(PublicationLog)

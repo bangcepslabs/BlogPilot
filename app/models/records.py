@@ -165,6 +165,7 @@ class TistoryPublisherHeartbeat(Base):
     state: Mapped[str] = mapped_column(String(30), default="OFFLINE")
     headless: Mapped[bool] = mapped_column(Boolean, default=False)
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class AuditLog(Base):

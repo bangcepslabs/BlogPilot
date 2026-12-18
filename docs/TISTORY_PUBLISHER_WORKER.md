@@ -45,6 +45,39 @@ Install Chromium's Ubuntu system dependencies according to the official Playwrig
 
 This phase does not install system packages, create a systemd unit, or deploy to Ubuntu. A graphical login is required for first-time authentication and challenges. If using a future systemd one-shot service, set `Restart=no`; an interrupted or ambiguous editor attempt must be inspected manually, never replayed automatically.
 
+## Persistent watch worker (Phase 8-2 follow-up)
+
+`python scripts/run_tistory_publisher.py run-once` remains the attended one-item command. The separate `--watch` mode requires `BLOGPILOT_TISTORY_WATCH_ENABLED=1`, keeps one persistent Chromium context alive, and polls the authenticated loopback API every 10 seconds. It only claims already queued, approved, fact-checked work; it does not prepare or publish posts. Public publication remains unavailable to the worker. A filled unsaved editor blocks the next claim until an operator opens a blank official editor in the same context, preventing one post from overwriting another. A claimed job that fails verification becomes uncertain and is never replayed.
+
+The administrator can pause/resume the watch worker from the Tistory publisher page. Pause is persisted in the publisher heartbeat table and also enforced by the claim endpoint. Login expiry changes the heartbeat to `AUTH_REQUIRED` and suppresses claims until the official editor is available again. The status endpoint reports only state, timestamps, headless mode, pause state, and confirmed publication times; no profile path or credential is returned. Automatic publication is always `false`.
+
+### Ubuntu Xvfb service preparation (not deployed)
+
+The standalone unit `deploy/systemd/blogpilot-tistory-publisher.service` uses the dedicated `blogpilot-publisher` account, a `0700` state/profile directory, the separate `/opt/blogpilot-publisher/venv`, fixed Xvfb display `:99`, and `Restart=no`. It does not share the Codex worker account, virtual environment, or profile. Configure `/etc/blogpilot/publisher.env` as root-owned mode `0600` with the loopback worker URL, worker token, and selected blog editor URL. Watch remains disabled unless an operator explicitly sets `BLOGPILOT_TISTORY_WATCH_ENABLED=1` in that protected file; the CLI rejects `--watch` without that switch. Do not enable it on an operating server as part of this source change.
+
+Install Python 3.12, Xvfb, x11vnc, and the browser libraries documented by Playwright for the Ubuntu release, then create and protect the dedicated account and environment:
+
+```sh
+sudo useradd --system --create-home --home-dir /var/lib/blogpilot-publisher --shell /usr/sbin/nologin blogpilot-publisher
+sudo install -d -o blogpilot-publisher -g blogpilot-publisher -m 0700 /var/lib/blogpilot-publisher
+sudo install -d -o root -g root -m 0755 /opt/blogpilot-publisher
+sudo python3.12 -m venv /opt/blogpilot-publisher/venv
+sudo /opt/blogpilot-publisher/venv/bin/pip install -r /opt/blogpilot/requirements-publisher.lock
+sudo /opt/blogpilot-publisher/venv/bin/python -m playwright install chromium
+sudo /opt/blogpilot-publisher/venv/bin/python -m playwright install-deps chromium
+sudo install -o root -g root -m 0600 /dev/null /etc/blogpilot/publisher.env
+```
+
+Populate the protected environment file without putting its values in shell history, then install the service and verify it before any future enablement:
+
+```sh
+sudo install -o root -g root -m 0644 /opt/blogpilot/deploy/systemd/blogpilot-tistory-publisher.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemd-analyze verify /etc/systemd/system/blogpilot-tistory-publisher.service
+```
+
+For first login or reauthentication, run `x11vnc -display :99 -localhost -rfbport 5900 -forever` as the dedicated account while the service is running. Connect from the operator workstation with `ssh -N -L 5900:127.0.0.1:5900 operator@server` and use a local VNC client against `127.0.0.1:5900`. The unit shares the local `/tmp/.X11-unix` socket for this purpose; Xvfb itself listens only on its Unix socket. Never bind VNC to a public interface or add an inbound firewall rule. Stop the temporary VNC process after manual authentication. The X server and browser profile persist only while the service process is running; verify session retention on the target host before relying on unattended watch polling. This configuration was not deployed or tested on Ubuntu in this phase.
+
 ## States and recovery
 
 - `PUBLISH_PENDING`: the article is prepared for entry or is ready for final human review.
