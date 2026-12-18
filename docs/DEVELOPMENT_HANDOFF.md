@@ -1,3 +1,19 @@
+# 현재 인수인계 — Phase 8-3 안정화 및 Phase 9 기반
+
+**기준일:** 2026-12-18
+
+**작업 경로:** `G:\Bang\BlogPilot`
+
+**브랜치:** `feature/phase-8-2-tistory-playwright`
+
+**원격 기준 커밋:** `a234dfa`
+
+현재 원격 핫픽스 기준 작업 트리는 깨끗했고 브랜치와 origin이 일치했다. `a234dfa` push/PR CI는 인증 필요 상태의 heartbeat를 두 polling 주기 동안 보내는 코드와 한 번만 기대하는 테스트가 달라 138 passed / 1 failed였다. 테스트 기대를 수정하고 동일 동작을 회귀 검증한다.
+
+Phase 8-3 변경은 브라우저 폼 파싱 회귀, watch 이벤트 처리·heartbeat, Chromium sandbox, Xvfb Xauthority 및 systemd bounded restart, 중복 출처 제거, Linux/Ubuntu/Docker 카테고리 별칭, 미리보기 관리 버튼, 한국어 오류/상태, Publisher 상태 API와 운영 가이드다. Phase 9는 기존 수집·추천·중복 방지·Codex 승인 큐·Publisher queue를 재사용하고 안전 상태 정보를 확장한다. AI 예약 생성과 자동 공개 발행은 기본 비활성 상태로 유지한다.
+
+Ubuntu NAS는 Phase 8-3에서 접속하거나 수정하지 않는다. 백업 복원 검증은 별도 임시 SQLite 테스트 DB에 한정한다. 실제 AI 요청, Tistory 저장·공개 발행은 실행하지 않는다. 상세 결과는 [Phase 8-3 보고서](PHASE_8_3_REPORT.md), [Phase 9 보고서](PHASE_9_REPORT.md), [Publisher 운영 가이드](TISTORY_PUBLISHER_WORKER.md)를 본다.
+
 # BlogPilot 개발 환경 인수인계
 
 **기준일:** 2026-12-16
@@ -221,3 +237,22 @@ Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature bran
 - Phase 6 Ubuntu results in [PHASE_6_REPORT.md](PHASE_6_REPORT.md) are operator-provided and were not independently reproduced. This phase did not touch Ubuntu, the existing DB/volume, PublicHub, or Immich.
 - CI for implementation commit `6af959e8f6593a4ef05a94ea249de5764f088052` passed in [run 49817249466](https://github.com/bangcepslabs/BlogPilot/actions/runs/49817249466): pytest (95), Ruff, pip-audit, Gitleaks history scan, Compose, image build, and Trivy. A Node.js 20 deprecation annotation was informational. Local Gitleaks could not mount the `G:` checkout in Docker Desktop; CI performed the pinned history scan.
 - Remaining checks: visual browser inspection; worker systemd checks on the target host; backup restore; full server reboot; scheduled source collection; account-specific confirmation of unattended-use eligibility. No Ubuntu host or database was changed, and Phase 7-1 made zero actual Codex requests.
+
+## Phase 8-2 handoff (2026-12-17)
+
+- Base `feature/phase-8-tistory-publisher` at `5bba726`; implementation branch `feature/phase-8-2-tistory-playwright`.
+- Adds host-only `playwright==1.66.0` and `scripts/run_tistory_publisher.py`. App container, Codex worker, and Ubuntu service remain untouched. The browser profile is isolated outside the checkout and profile paths are ignored by Git; Linux directory mode is `0700`, and Windows ACLs are reset to current user, LocalSystem, and local Administrators.
+- Admin queues one approved and explicitly fact-checked article. A bearer-authenticated loopback API atomically claims the single global Tistory entry slot. Worker heartbeat state is separate from Codex worker heartbeat. The status endpoint exposes only worker state, timestamp, headless mode, and auto-publication `false`.
+- Worker pastes the sanitized renderer HTML into the visible official-editor iframe using Chromium clipboard support, checks title/body retention and included heading/table/code/bold/link formatting, fills category/tag fields only when recognized, and leaves the browser open. It does not save or publish. Authentication/CAPTCHA/challenges stop for direct operator handling; uncertain outcomes are never requeued automatically.
+- Migration `0008_tistory_worker` adds only publisher heartbeat state. It has not been applied to the local Phase 8-1 service or any Ubuntu database; test runs use isolated SQLite databases. The currently running Phase 8-1 container/volume were not modified.
+- The Tistory Open API end notice directs users to the editor. Current Tistory and Daum policies do not explicitly confirm or reject this exact visible-UI Playwright workflow; formal permission remains unconfirmed. See [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).
+- The generic editor URL returned HTTP 404; the supplied blog-specific URL returned 200 but redirected to `/auth/login`. The user completed manual login, but my browser context closure interrupted the session. In a later same-run attempt, login was completed again but the worker still saw the login page and exited before claim or content entry. I stopped further browser handling after the user reported the repeated session interruption. No title/body/category/tag entry occurred, so real editor compatibility and formatting remain unverified. The worker now checks the queue and editor before claim, waits for manual authentication in one `run-once` window, and leaves the visible browser open on interactive errors until the operator explicitly closes it.
+- Isolated regression run: 115 passed. Ruff, pip-audit, Gitleaks, Trivy, Compose and image build passed. GitHub Actions and final Git delivery remain pending; actual public post, Codex request, and Ubuntu access/deployment: none. Do not merge main or deploy Ubuntu.
+
+### Phase 8-2 persistent watch follow-up
+
+- Retained `run-once`; added opt-in `--watch` requiring `BLOGPILOT_TISTORY_WATCH_ENABLED=1`. One persistent Playwright context polls the queue every 10 seconds. Existing atomic claim still permits one task at a time; uncertain attempts are not retried.
+- Added persistent admin pause/resume, `AUTH_REQUIRED` claim suppression, safe state/heartbeat and confirmed publication timestamps. Watch refuses to claim a new item while the current editor has unsaved content.
+- Added `blogpilot-publisher` Xvfb wrapper and separate systemd unit with `Restart=no`; SSH tunnel / localhost-only VNC reauthentication steps are in [the Publisher guide](TISTORY_PUBLISHER_WORKER.md). No Ubuntu host or production database was touched.
+- The integrated fresh-article editor verification and Ubuntu systemd/Xvfb execution are pending. Real public publication and AI inference remain disabled. See [Phase 8-2 report](PHASE_8_2_REPORT.md) for verification once completed.
+- Follow-up on 2026-12-18: watch mode, admin controls, migration `0009_tistory_publisher_watch`, Xvfb/systemd example and blank-editor guard are implemented. The real isolated id 2 article passed title/body/format/category/tag verification; the browser stayed open and no second claim was made because the editor was unsaved. id 1 remains `PUBLISH_UNCERTAIN` and was not retried. On restart, the profile required manual Tistory login. Local suite 139 passed, Ruff and both pip-audit locks passed, Trivy archive scan showed 0 High/Critical. Commit `ff1525e` is on the feature branch; push and PR CI runs `50191828654` and `50191837174` passed, including Gitleaks. Ubuntu deployment/runtime validation remains pending. No article was saved or published.

@@ -29,3 +29,10 @@ class SystemStatus(BaseModel):
     generation_counts: dict[str, int] = Field(default_factory=lambda: {"queued": 0, "running": 0, "succeeded": 0, "failed": 0})
     ai_generation_schedule_enabled: bool = False
     source_items: int = 0
+    publisher_status: str = "OFFLINE"
+    publisher_last_seen_at: str | None = None
+    publisher_pending_jobs: int = 0
+    publisher_uncertain_jobs: int = 0
+    publisher_last_success_at: str | None = None
+    publisher_last_failure_at: str | None = None
+    automatic_publication: bool = False

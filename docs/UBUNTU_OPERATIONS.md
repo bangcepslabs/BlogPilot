@@ -1,5 +1,15 @@
 # Ubuntu operations guide
 
+## Phase 8-3 Publisher service hardening
+
+The Publisher uses its own `blogpilot-publisher` account, `/opt/blogpilot-publisher/venv`, and `/var/lib/blogpilot-publisher` profile/state directory. It does not receive access to the Codex worker's authentication directory or the app's SQLite volume. Grant ACL read/execute only on `/opt/blogpilot/app` and `/opt/blogpilot/scripts`; never grant access to `/opt/blogpilot/.env` or `/srv/blogpilot/data`. The systemd unit sets `PYTHONPATH=/opt/blogpilot` explicitly.
+
+The Xvfb wrapper creates a mode `0600` Xauthority cookie in the private state directory, disables TCP listening, verifies readiness with `xdpyinfo`, and removes the cookie on shutdown. Install `xvfb`, `xauth`, `x11-utils`, `x11vnc`, and Playwright's documented browser libraries. The Publisher service restarts only after a non-zero exit, waits 10 seconds, and is limited to three starts in five minutes. A normal stop is not restarted; a claimed uncertain entry is never replayed.
+
+For an attended login, run VNC as the dedicated account with `DISPLAY=:99`, the unit's Xauthority file, and `-localhost`; connect only through an SSH local forward such as `ssh -N -L 5900:127.0.0.1:5900 operator@server`. Do not open an inbound VNC port. Verify `systemd-analyze verify` and `systemctl show` before separately approved deployment. The repository's unit is a source example and has not been installed on the Ubuntu NAS during Phase 8-3.
+
+The test suite now exercises `VACUUM INTO`, SQLite integrity checks, file restoration, and article-row recovery against an isolated database. This is a code-level recovery check, not a restore drill against the NAS backup or production volume. The NAS reboot and its service recovery remain unverified in this checkout.
+
 The operator reported a working host with Ubuntu 26.04.1 LTS, Intel i7-8700 and about 16 GB RAM. BlogPilot is installed at `/opt/blogpilot`; the app container is `blogpilot_app` on `blogpilot_net`, its SQLite volume is `blogpilot_data`, and its admin port is `127.0.0.1:8091`. The deployed schema is reported at `0005_scheduled_operations`; the worker account is `blogpilot`, Codex CLI 0.178.0 is at `/usr/local/bin/codex`, and its persistent home is `/var/lib/blogpilot-worker/codex`. The worker environment file is `/etc/blogpilot/worker.env`. These host details and the Phase 6 operational results were supplied by the operator and were not independently checked during Phase 7-1. This repository contains an additional migration for the approved queue; it has not been applied to that host. Keep the service loopback-only and preserve the existing `blogpilot_data` volume.
 
 Compose binds to `127.0.0.1:8091`, runs the app as non-root with a read-only root filesystem and bounded CPU, memory, PID, and log use. It uses `/tmp` as a small tmpfs; do not use that path as the staging location for backups that must survive container operations.

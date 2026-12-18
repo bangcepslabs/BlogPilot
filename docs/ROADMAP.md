@@ -114,3 +114,54 @@ No real Codex request was made during Phase 7-1. See [Phase 7-1 report](PHASE_7_
 - [ ] Independently verify backup/restore before applying migration `0007` to any operating database
 
 No Tistory login, real post, Codex request, or Ubuntu deployment was performed. See [Phase 8-1 report](PHASE_8_1_REPORT.md) and [Tistory publishing guide](TISTORY_PUBLISHING.md).
+
+## Phase 8-2 — attended Tistory editor worker
+
+- [x] Add optional host-only Playwright/Chromium dependency without changing the Docker app or Codex worker image
+- [x] Add isolated persistent profile setup, manual Kakao login, explicit visible/headless modes, loopback worker API, heartbeat, and one-job claim
+- [x] Require article approval and explicit fact-check before queueing; paste sanitized HTML into the visible editor; never submit save/publication
+- [x] Record editor readiness, worker status, failure/uncertainty, and administrator-confirmed public URL/time separately
+- [x] Add tests for approval, one-claim behavior, uncertainty blocking, worker authentication, safe status exposure, and `0008_tistory_worker` migration
+- [x] Verify actual title, body, formatting, category, and tag input in the visible official editor; watch context remains alive after one job
+- [x] Pass feature push/PR GitHub Actions for tests, Ruff, pip-audit, Gitleaks, Compose, image build, and Trivy
+- [ ] Verify Tistory login survives a worker/browser restart; the 2026-12-18 isolated test redirected to login and required manual reauthentication
+- [ ] Confirm formal Playwright permission scope with Tistory support; official policy currently does not explicitly answer this
+- [ ] Verify Ubuntu browser dependencies, headless profile operation, expiry recovery, and service unit before deployment
+
+The host worker is attended and one-shot; automatic public publication remains disabled. No real post, Ubuntu deployment, or Codex inference is performed by this phase. See [Phase 8-2 report](PHASE_8_2_REPORT.md) and [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).
+
+### Phase 8-2 persistent worker follow-up
+
+- [x] Retain the run-once command and add an opt-in persistent `--watch` mode with 10-second polling and one browser context
+- [x] Persist administrator pause/resume and publisher heartbeat; prevent claims while paused or login is required
+- [x] Keep automatic publication disabled and refuse to claim another item while the current editor contains unsaved content
+- [x] Add a separate Ubuntu Xvfb/systemd unit for `blogpilot-publisher`; `Restart=no`, localhost-only VNC guidance, separate profile and venv
+- [x] Verify a fresh test article end-to-end in the actual editor with title, body, formatting, category, and tags
+- [ ] Validate Xvfb, VNC reauthentication, and the service unit on Ubuntu before any deployment
+
+Mock watch tests and isolated database/API tests cover state transitions, queue pausing, and polling. The Ubuntu unit is a source example only and was not deployed. See [Phase 8-2 report](PHASE_8_2_REPORT.md) and [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).
+
+## Phase 8-3 — stability hardening
+
+- [x] Add Chromium DOM regression coverage for article edit form ownership and publication controls
+- [x] Keep browser events running during watch waits and refresh `AUTH_REQUIRED` heartbeat every poll
+- [x] Enable Chromium sandbox; add private Xauthority, Xvfb readiness checks, clean process teardown, and bounded systemd crash restart
+- [x] De-duplicate official citations and map Linux, Ubuntu, DevOps, Docker, and container categories to existing Tistory labels
+- [x] Add article preview edit/publication controls, Korean error/status labels, and safe Publisher fields to system status
+- [x] Document ACL, `PYTHONPATH`, Xvfb/Xauthority, VNC loopback, and SSH tunnel setup
+- [ ] Verify the service unit and Chromium sandbox on the Ubuntu NAS; deployment remains separate and not performed
+
+See [Phase 8-3 report](PHASE_8_3_REPORT.md). The actual Tistory save and public publication path remains manual and unverified.
+
+## Phase 9 — controlled automation foundation
+
+- [x] Reuse existing KST collection scheduling, rule-based recommendation, and duplicate exclusion
+- [x] Reuse the official Codex CLI worker with daily limit 2, concurrency 1, request-level approval, timeout, auth/limit stops, and no retries
+- [x] Keep source-grounded automated checks separate from administrator fact-check and editorial approval
+- [x] Reuse the attended Publisher queue; expand safe HomePilot status with Publisher heartbeat, counts, and result times
+- [x] Add isolated SQLite backup integrity/restore regression coverage
+- [ ] Enable unattended AI schedule only after supported account scope and account-level usage/billing controls are verified; it remains locked off
+- [ ] Enable unattended Tistory saving/publication only after policy permission and supported workflow are confirmed; current automation stops before save/publish
+- [ ] Verify NAS reboot recovery, systemd service behavior, and restore of the NAS backup before any operation deployment
+
+See [Phase 9 report](PHASE_9_REPORT.md). No AI inference, Tistory publication, NAS deployment, PublicHub change, or Immich change was performed in the development checkout.
