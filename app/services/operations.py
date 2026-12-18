@@ -3,13 +3,16 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.models.article import Article
 from app.models.records import (
     AIRequestReservation,
     DailyAIUsage,
     FeedSource,
     GenerationJob,
+    PublicationLog,
     ScheduledRun,
     SourceItem,
+    TistoryPublisherHeartbeat,
     WorkerHeartbeat,
 )
 from app.services.scheduler import KST, ensure_scheduler_config, next_collection_time
@@ -37,6 +40,15 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         else:
             worker_status = "online"
     worker_last_seen = _kst_iso(heartbeat.checked_at) if heartbeat else None
+    publisher_heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    publisher_status = "OFFLINE"
+    publisher_last_seen = None
+    if publisher_heartbeat is not None:
+        publisher_last_seen = _kst_iso(publisher_heartbeat.checked_at)
+        checked = publisher_heartbeat.checked_at
+        checked = checked.replace(tzinfo=UTC) if checked.tzinfo is None else checked
+        if (current - checked).total_seconds() <= 180:
+            publisher_status = "PAUSED" if publisher_heartbeat.paused else publisher_heartbeat.state
 
     usage = db.get(DailyAIUsage, local_usage_date(current))
     latest_collection = db.scalar(select(func.max(FeedSource.last_checked_at)))
@@ -121,4 +133,25 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "queue_worker_enabled": config.queue_worker_enabled,
         "ai_generation_schedule_enabled": False,
         "source_items": db.scalar(select(func.count(SourceItem.id))) or 0,
+        "publisher_status": publisher_status,
+        "publisher_last_seen_at": publisher_last_seen,
+        "publisher_pending_jobs": db.scalar(
+            select(func.count(Article.id)).where(
+                Article.publication_status == "PUBLISHING", Article.deleted_at.is_(None)
+            )
+        ) or 0,
+        "publisher_uncertain_jobs": db.scalar(
+            select(func.count(Article.id)).where(
+                Article.publication_status == "PUBLISH_UNCERTAIN", Article.deleted_at.is_(None)
+            )
+        ) or 0,
+        "publisher_last_success_at": _kst_iso(db.scalar(
+            select(func.max(PublicationLog.created_at)).where(PublicationLog.outcome == "PUBLISHED")
+        )),
+        "publisher_last_failure_at": _kst_iso(db.scalar(
+            select(func.max(PublicationLog.created_at)).where(
+                PublicationLog.outcome.in_(["PUBLISH_FAILED", "PUBLISH_UNCERTAIN"])
+            )
+        )),
+        "automatic_publication": False,
     }

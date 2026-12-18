@@ -1,3 +1,19 @@
+# 현재 인수인계 — Phase 8-3 안정화 및 Phase 9 기반
+
+**기준일:** 2026-12-18
+
+**작업 경로:** `G:\Bang\BlogPilot`
+
+**브랜치:** `feature/phase-8-2-tistory-playwright`
+
+**원격 기준 커밋:** `a234dfa`
+
+현재 원격 핫픽스 기준 작업 트리는 깨끗했고 브랜치와 origin이 일치했다. `a234dfa` push/PR CI는 인증 필요 상태의 heartbeat를 두 polling 주기 동안 보내는 코드와 한 번만 기대하는 테스트가 달라 138 passed / 1 failed였다. 테스트 기대를 수정하고 동일 동작을 회귀 검증한다.
+
+Phase 8-3 변경은 브라우저 폼 파싱 회귀, watch 이벤트 처리·heartbeat, Chromium sandbox, Xvfb Xauthority 및 systemd bounded restart, 중복 출처 제거, Linux/Ubuntu/Docker 카테고리 별칭, 미리보기 관리 버튼, 한국어 오류/상태, Publisher 상태 API와 운영 가이드다. Phase 9는 기존 수집·추천·중복 방지·Codex 승인 큐·Publisher queue를 재사용하고 안전 상태 정보를 확장한다. AI 예약 생성과 자동 공개 발행은 기본 비활성 상태로 유지한다.
+
+Ubuntu NAS는 Phase 8-3에서 접속하거나 수정하지 않는다. 백업 복원 검증은 별도 임시 SQLite 테스트 DB에 한정한다. 실제 AI 요청, Tistory 저장·공개 발행은 실행하지 않는다. 상세 결과는 [Phase 8-3 보고서](PHASE_8_3_REPORT.md), [Phase 9 보고서](PHASE_9_REPORT.md), [Publisher 운영 가이드](TISTORY_PUBLISHER_WORKER.md)를 본다.
+
 # BlogPilot 개발 환경 인수인계
 
 **기준일:** 2026-12-16

@@ -1,18 +1,23 @@
+import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.db.session import get_db
+from app.db.session import Base, get_db
 from app.main import create_app
 from app.models.article import Article, ArticleStatus
+from app.models.records import PublicationLog, TistoryPublisherHeartbeat
 from app.services.ai.providers import DisabledAIProvider, MockAIProvider
 
 
@@ -63,12 +68,44 @@ def test_system_status_is_safe(client):
         assert forbidden.lower() not in response.text.lower()
 
 
+def test_system_status_exposes_safe_publisher_state_and_history(client, db_session_factory):
+    now = datetime.now(UTC)
+    with db_session_factory() as db:
+        article = Article(
+            title="Publisher status fixture",
+            publication_status="PUBLISH_UNCERTAIN",
+        )
+        db.add(article)
+        db.flush()
+        db.add(TistoryPublisherHeartbeat(id=1, state="AUTH_REQUIRED", checked_at=now))
+        db.add(PublicationLog(article_id=article.id, outcome="PUBLISH_UNCERTAIN", details="private test detail"))
+        db.commit()
+
+    response = client.get("/api/v1/system/status")
+    assert response.status_code == 200
+    status = response.json()
+    assert status["publisher_status"] == "AUTH_REQUIRED"
+    assert status["publisher_last_seen_at"]
+    assert status["publisher_pending_jobs"] == 0
+    assert status["publisher_uncertain_jobs"] == 1
+    assert status["publisher_last_failure_at"]
+    assert status["automatic_publication"] is False
+    assert "private test detail" not in response.text
+
+
 def test_admin_dashboard_renders(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "BlogPilot" in response.text
     assert "시스템 상태" in response.text
     assert "데이터베이스" in response.text and "정상" in response.text
+
+
+def test_operations_page_localizes_worker_state(client):
+    response = client.get("/operations")
+    assert response.status_code == 200
+    assert "Codex worker 상태: 오프라인" in response.text
+    assert "스케줄러: 중지" in response.text
 
 
 def test_article_data_can_be_saved_and_read(db_session_factory):
@@ -84,6 +121,43 @@ def test_article_data_can_be_saved_and_read(db_session_factory):
         assert found is not None and found.title == "Phase 1 verification fixture"
         db.delete(found)
         db.commit()
+
+
+def test_sqlite_snapshot_integrity_and_file_restore_preserve_blogpilot_article(tmp_path):
+    source_path = tmp_path / "source.sqlite3"
+    snapshot_path = tmp_path / "snapshot.sqlite3"
+    restored_path = tmp_path / "restored.sqlite3"
+    source_engine = create_engine(f"sqlite:///{source_path}")
+    Base.metadata.create_all(source_engine)
+    with Session(source_engine) as db:
+        article = Article(
+            title="백업 복원 검증 게시글",
+            body="SQLite 스냅샷을 복원한다.",
+            meta_description="백업 검증용 설명",
+            category="서버 인프라",
+        )
+        db.add(article)
+        db.commit()
+        article_id = article.id
+    with sqlite3.connect(source_path) as connection:
+        connection.execute("VACUUM INTO ?", (str(snapshot_path),))
+    source_engine.dispose()
+
+    snapshot = sqlite3.connect(snapshot_path)
+    assert snapshot.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    snapshot.close()
+    shutil.copy2(snapshot_path, restored_path)
+
+    restored = sqlite3.connect(restored_path)
+    assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    restored.close()
+    restored_engine = create_engine(f"sqlite:///{restored_path}")
+    with Session(restored_engine) as db:
+        restored_article = db.get(Article, article_id)
+        assert restored_article is not None
+        assert restored_article.title == "백업 복원 검증 게시글"
+        assert restored_article.body == "SQLite 스냅샷을 복원한다."
+    restored_engine.dispose()
 
 
 def test_alembic_upgrade_downgrade_upgrade(tmp_path):

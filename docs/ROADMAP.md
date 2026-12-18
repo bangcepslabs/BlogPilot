@@ -136,7 +136,32 @@ The host worker is attended and one-shot; automatic public publication remains d
 - [x] Persist administrator pause/resume and publisher heartbeat; prevent claims while paused or login is required
 - [x] Keep automatic publication disabled and refuse to claim another item while the current editor contains unsaved content
 - [x] Add a separate Ubuntu Xvfb/systemd unit for `blogpilot-publisher`; `Restart=no`, localhost-only VNC guidance, separate profile and venv
-- [ ] Verify a fresh test article end-to-end in the actual editor with title, body, formatting, category, and tags
+- [x] Verify a fresh test article end-to-end in the actual editor with title, body, formatting, category, and tags
 - [ ] Validate Xvfb, VNC reauthentication, and the service unit on Ubuntu before any deployment
 
 Mock watch tests and isolated database/API tests cover state transitions, queue pausing, and polling. The Ubuntu unit is a source example only and was not deployed. See [Phase 8-2 report](PHASE_8_2_REPORT.md) and [Publisher worker guide](TISTORY_PUBLISHER_WORKER.md).
+
+## Phase 8-3 — stability hardening
+
+- [x] Add Chromium DOM regression coverage for article edit form ownership and publication controls
+- [x] Keep browser events running during watch waits and refresh `AUTH_REQUIRED` heartbeat every poll
+- [x] Enable Chromium sandbox; add private Xauthority, Xvfb readiness checks, clean process teardown, and bounded systemd crash restart
+- [x] De-duplicate official citations and map Linux, Ubuntu, DevOps, Docker, and container categories to existing Tistory labels
+- [x] Add article preview edit/publication controls, Korean error/status labels, and safe Publisher fields to system status
+- [x] Document ACL, `PYTHONPATH`, Xvfb/Xauthority, VNC loopback, and SSH tunnel setup
+- [ ] Verify the service unit and Chromium sandbox on the Ubuntu NAS; deployment remains separate and not performed
+
+See [Phase 8-3 report](PHASE_8_3_REPORT.md). The actual Tistory save and public publication path remains manual and unverified.
+
+## Phase 9 — controlled automation foundation
+
+- [x] Reuse existing KST collection scheduling, rule-based recommendation, and duplicate exclusion
+- [x] Reuse the official Codex CLI worker with daily limit 2, concurrency 1, request-level approval, timeout, auth/limit stops, and no retries
+- [x] Keep source-grounded automated checks separate from administrator fact-check and editorial approval
+- [x] Reuse the attended Publisher queue; expand safe HomePilot status with Publisher heartbeat, counts, and result times
+- [x] Add isolated SQLite backup integrity/restore regression coverage
+- [ ] Enable unattended AI schedule only after supported account scope and account-level usage/billing controls are verified; it remains locked off
+- [ ] Enable unattended Tistory saving/publication only after policy permission and supported workflow are confirmed; current automation stops before save/publish
+- [ ] Verify NAS reboot recovery, systemd service behavior, and restore of the NAS backup before any operation deployment
+
+See [Phase 9 report](PHASE_9_REPORT.md). No AI inference, Tistory publication, NAS deployment, PublicHub change, or Immich change was performed in the development checkout.

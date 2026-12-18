@@ -8,7 +8,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -98,7 +97,10 @@ def launch_browser(*, headless: bool):
         raise RuntimeError("Install requirements-publisher.lock and run playwright install chromium") from exc
     manager = sync_playwright().start()
     context = manager.chromium.launch_persistent_context(
-        str(profile_path()), headless=headless, viewport={"width": 1440, "height": 1000}
+        str(profile_path()),
+        headless=headless,
+        chromium_sandbox=True,
+        viewport={"width": 1440, "height": 1000},
     )
     return manager, context
 
@@ -193,7 +195,7 @@ def watch_loop(
     *,
     headless: bool,
     api=api_call,
-    sleep=time.sleep,
+    sleep=None,
     max_polls: int | None = None,
 ) -> None:
     """Poll the authenticated queue using one page and one persistent context."""
@@ -205,16 +207,23 @@ def watch_loop(
 
     polls = 0
     editor_wait_reported = False
+
+    def wait_for_next_poll() -> None:
+        if sleep is not None:
+            sleep(10)
+        else:
+            page.wait_for_timeout(10_000)
+
     while max_polls is None or polls < max_polls:
         polls += 1
         control = api("/api/v1/worker/tistory/control", method="GET")
         if control.get("paused"):
             report_state("PAUSED", headless=headless)
-            sleep(10)
+            wait_for_next_poll()
             continue
         if is_login_or_challenge(page):
             report_state("AUTH_REQUIRED", headless=headless)
-            sleep(10)
+            wait_for_next_poll()
             continue
         try:
             editor_title_field(page, wait_seconds=0)
@@ -223,12 +232,12 @@ def watch_loop(
                 print("After login, open the selected blog's official editor in this same window.")
                 editor_wait_reported = True
             report_state("IDLE", headless=headless)
-            sleep(10)
+            wait_for_next_poll()
             continue
         editor_wait_reported = False
         process_queued_job(page, headless=headless)
         report_state("IDLE", headless=headless)
-        sleep(10)
+        wait_for_next_poll()
 
 
 def main() -> int:
@@ -293,7 +302,6 @@ def main() -> int:
             page,
             editor_url,
             headless=args.headless,
-            sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
         )
         return 0
     except Exception as exc:  # noqa: BLE001 - any Playwright/UI error must fail closed

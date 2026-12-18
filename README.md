@@ -1,5 +1,11 @@
 # BlogPilot
 
+## Phase 8-3 / Phase 9 current status (2026-12-18)
+
+The latest base is `feature/phase-8-2-tistory-playwright` at `a234dfa`. This work hardens the existing attended Tistory Publisher and Phase 9 automation boundaries without changing the Ubuntu NAS. The Publisher uses Chromium sandboxing, private Xauthority on Xvfb, bounded systemd failure restarts, exact category/tag readback, and a safe Publisher status summary. Article HTML exports de-duplicate official source links and article preview pages link to edit and publication management. See [Phase 8-3 report](docs/PHASE_8_3_REPORT.md), [Phase 9 report](docs/PHASE_9_REPORT.md), [Publisher worker guide](docs/TISTORY_PUBLISHER_WORKER.md), and [Ubuntu operations guide](docs/UBUNTU_OPERATIONS.md).
+
+Collection schedules and recommendations, the daily-two approved Codex queue, single-job limits, manual fact-checking, and Publisher editor-entry queue reuse existing SQLite services. Scheduled AI generation stays locked off because the app cannot inspect account usage or billing controls. Tistory saving/publication remains a manual action pending explicit policy support. No AI inference, Tistory save/publication, or NAS deployment is part of this development.
+
 BlogPilot is a local-first workflow for collecting official technology sources and preparing administrator-reviewed blog drafts. It uses FastAPI, Jinja2, SQLite, and a loopback-only admin interface. A dedicated Linux host worker can watch the Codex queue, but processing is off by default, requires both global enablement and per-request admin approval, and never retries an uncertain request. Scheduled AI generation and automatic Tistory publication remain disabled. An optional human-supervised Playwright worker can enter an approved and fact-checked draft into Tistory's official editor without saving or publishing it.
 
 ## Local development

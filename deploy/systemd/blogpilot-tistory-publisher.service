@@ -3,7 +3,7 @@ Description=BlogPilot attended Tistory editor worker
 After=docker.service network-online.target
 Requires=docker.service
 StartLimitIntervalSec=5min
-StartLimitBurst=1
+StartLimitBurst=3
 
 [Service]
 Type=simple
@@ -15,6 +15,7 @@ StateDirectoryMode=0700
 Environment=TZ=Asia/Seoul
 Environment=PYTHONUTF8=1
 Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/opt/blogpilot
 Environment=PATH=/opt/blogpilot-publisher/venv/bin:/usr/local/bin:/usr/bin
 Environment=BLOGPILOT_URL=http://127.0.0.1:8091
 Environment=BLOGPILOT_TISTORY_PROFILE=/var/lib/blogpilot-publisher/chromium
@@ -22,7 +23,8 @@ EnvironmentFile=/etc/blogpilot/publisher.env
 ExecStart=/opt/blogpilot/scripts/run_tistory_publisher_xvfb.sh
 TimeoutStartSec=45s
 TimeoutStopSec=30s
-Restart=no
+Restart=on-failure
+RestartSec=10s
 UMask=0077
 NoNewPrivileges=true
 # x11vnc reauthentication must share the local X11 socket; Xvfb listens only on its Unix socket.

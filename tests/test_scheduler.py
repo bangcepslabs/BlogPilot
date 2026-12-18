@@ -77,7 +77,7 @@ def test_operations_page_shows_collection_and_ai_schedules_separately(client):
     assert "수집 예약 활성화" in response.text
     assert "자동 생성 활성화 (항상 비활성화)" in response.text
     assert "id=\"ai-generation-enabled\" type=\"checkbox\" disabled" in response.text
-    assert "Codex worker 상태: worker 오프라인" in response.text
+    assert "Codex worker 상태: 오프라인" in response.text
     assert "오늘 예약 요청: 0/2" in response.text
 
 
@@ -344,7 +344,7 @@ def test_restart_marks_ambiguous_generation_failed_without_retry(db_session_fact
         reservation = db.scalar(select(AIRequestReservation))
 
     assert job.status == "FAILED_NO_RETRY"
-    assert "uncertain" in job.error_message.lower()
+    assert "불확실" in job.error_message
     assert reservation.status == "FAILED_NO_RETRY"
     assert reservation.usage_date == "2026-12-16"
 

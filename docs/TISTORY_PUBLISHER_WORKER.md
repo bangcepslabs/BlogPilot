@@ -2,7 +2,7 @@
 
 ## Purpose and limits
 
-The optional host worker uses Python Playwright and its bundled Chromium to enter an administrator-approved, manually fact-checked article in the official Tistory web editor. It uses the visible editor UI and a dedicated persistent browser profile. It does not call Tistory APIs, store a Kakao password, bypass a challenge, save a draft, or submit public publication. The operator checks the content and completes category/tag fields or publication settings that the current editor does not expose to the worker.
+The optional host worker uses Python Playwright and its bundled Chromium to enter an administrator-approved, manually fact-checked article in the official Tistory web editor. It uses the visible editor UI and a dedicated persistent browser profile. It does not call Tistory APIs, store a Kakao password, bypass a challenge, save a draft, or submit public publication. Title, body, formatting, category, and visible tag chips are read back after entry; the operator reviews the result and completes publication settings manually.
 
 Tistory's official Open API end notice says writing and editing through the API ended and directs users to manage content through the editor. The current Tistory and Daum operating policies do not explicitly state that Playwright editor entry is permitted or forbidden. This implementation therefore stays attended, one article at a time, and stops on login, CAPTCHA, additional verification, or an unexpected editor layout. Do not use it for unattended posting. Check with Tistory support if the permitted automation scope must be formally established.
 
@@ -27,7 +27,7 @@ python scripts/run_tistory_publisher.py run-once
 
 Before `run-once`, set `BLOGPILOT_TISTORY_EDITOR_URL` to the selected blog's own editor URL, for example `https://your-blog.tistory.com/manage/newpost`. The generic `www.tistory.com/manage/newpost` URL is not an editor and is rejected. The worker checks the response and visible title field before it claims a queued article, so a wrong blog URL does not consume the task.
 
-By default Chromium is visible (`headful`). The worker checks the blog-specific editor URL and visible title field before it claims at most one queued article. If login or verification is needed, complete it directly in that same window; the worker then enters the title and sanitized HTML through the editor's clipboard paste path and keeps the editor open for manual review. If available, it also fills the category and tag fields. If those controls are in the editor's publication dialog or cannot be identified safely, finish them manually. The worker never opens that dialog or clicks a save/publish control. Use `--headless` only with a pre-authenticated profile and when a visible review window is not needed; public publication remains a manual action in either mode.
+By default Chromium is visible (`headful`) and launched with its Chromium sandbox enabled. The worker checks the blog-specific editor URL and visible title field before it claims at most one queued article. If login or verification is needed, complete it directly in that same window; the worker then enters the title and sanitized HTML through the editor's clipboard paste path and keeps the editor open for manual review. It maps the BlogPilot category through `BLOGPILOT_TISTORY_CATEGORY_MAP` (with Linux/Ubuntu/Docker defaults) and commits tags with the editor's comma action, then reads back the selected category and visible tag chips. A missing category or chip fails closed. The worker never opens the publication dialog or clicks a save/publish control. Use `--headless` only with a pre-authenticated profile and when a visible review window is not needed; public publication remains a manual action in either mode.
 
 The profile directory is sensitive session material. Keep it outside the checkout, do not copy it to shared storage, do not commit it, and restrict access to the dedicated OS account. Do not run two Chromium processes against the same profile.
 
@@ -53,20 +53,32 @@ The administrator can pause/resume the watch worker from the Tistory publisher p
 
 ### Ubuntu Xvfb service preparation (not deployed)
 
-The standalone unit `deploy/systemd/blogpilot-tistory-publisher.service` uses the dedicated `blogpilot-publisher` account, a `0700` state/profile directory, the separate `/opt/blogpilot-publisher/venv`, fixed Xvfb display `:99`, and `Restart=no`. It does not share the Codex worker account, virtual environment, or profile. Configure `/etc/blogpilot/publisher.env` as root-owned mode `0600` with the loopback worker URL, worker token, and selected blog editor URL. Watch remains disabled unless an operator explicitly sets `BLOGPILOT_TISTORY_WATCH_ENABLED=1` in that protected file; the CLI rejects `--watch` without that switch. Do not enable it on an operating server as part of this source change.
+The standalone unit `deploy/systemd/blogpilot-tistory-publisher.service` uses the dedicated `blogpilot-publisher` account, a `0700` state/profile directory, the separate `/opt/blogpilot-publisher/venv`, fixed Xvfb display `:99`, and an Xauthority cookie stored mode `0600` under the private state directory. Xvfb listens only on its Unix socket (`-nolisten tcp`). A failed process may restart after 10 seconds, with a three-start systemd limit per five minutes; a normal stop does not restart. An ambiguous editor attempt is still terminal and is never re-claimed. It does not share the Codex worker account, virtual environment, or profile. Configure `/etc/blogpilot/publisher.env` as root-owned mode `0600` with the loopback worker URL, worker token, and selected blog editor URL. Watch remains disabled unless an operator explicitly sets `BLOGPILOT_TISTORY_WATCH_ENABLED=1` in that protected file; the CLI rejects `--watch` without that switch. Do not enable it on an operating server as part of this source change.
 
-Install Python 3.12, Xvfb, x11vnc, and the browser libraries documented by Playwright for the Ubuntu release, then create and protect the dedicated account and environment:
+Install Python 3.12, Xvfb, xauth, x11-utils (`xdpyinfo`), x11vnc, and the browser libraries documented by Playwright for the Ubuntu release, then create and protect the dedicated account and environment:
 
 ```sh
 sudo useradd --system --create-home --home-dir /var/lib/blogpilot-publisher --shell /usr/sbin/nologin blogpilot-publisher
 sudo install -d -o blogpilot-publisher -g blogpilot-publisher -m 0700 /var/lib/blogpilot-publisher
 sudo install -d -o root -g root -m 0755 /opt/blogpilot-publisher
+sudo install -d -o root -g root -m 0755 /etc/blogpilot
 sudo python3.12 -m venv /opt/blogpilot-publisher/venv
 sudo /opt/blogpilot-publisher/venv/bin/pip install -r /opt/blogpilot/requirements-publisher.lock
 sudo /opt/blogpilot-publisher/venv/bin/python -m playwright install chromium
 sudo /opt/blogpilot-publisher/venv/bin/python -m playwright install-deps chromium
 sudo install -o root -g root -m 0600 /dev/null /etc/blogpilot/publisher.env
 ```
+
+Grant the dedicated account read/execute access only to the application source it imports. Do not recursively grant access to `/opt/blogpilot/.env`, the SQLite data directory, or the Codex worker state:
+
+```sh
+sudo setfacl -m u:blogpilot-publisher:--x /opt
+sudo setfacl -m u:blogpilot-publisher:r-x /opt/blogpilot
+sudo setfacl -R -m u:blogpilot-publisher:r-X /opt/blogpilot/app /opt/blogpilot/scripts
+sudo setfacl -m u:blogpilot-publisher:r-- /opt/blogpilot/requirements-publisher.lock
+```
+
+The service sets `PYTHONPATH=/opt/blogpilot` explicitly. The wrapper creates a private Xauthority file before starting Xvfb, waits for `xdpyinfo` to confirm the display is ready, and removes the authority file when the worker stops. Verify the unit and restart policy before enabling it:
 
 Populate the protected environment file without putting its values in shell history, then install the service and verify it before any future enablement:
 
@@ -76,7 +88,7 @@ sudo systemctl daemon-reload
 sudo systemd-analyze verify /etc/systemd/system/blogpilot-tistory-publisher.service
 ```
 
-For first login or reauthentication, run `x11vnc -display :99 -localhost -rfbport 5900 -forever` as the dedicated account while the service is running. Connect from the operator workstation with `ssh -N -L 5900:127.0.0.1:5900 operator@server` and use a local VNC client against `127.0.0.1:5900`. The unit shares the local `/tmp/.X11-unix` socket for this purpose; Xvfb itself listens only on its Unix socket. Never bind VNC to a public interface or add an inbound firewall rule. Stop the temporary VNC process after manual authentication. The X server and browser profile persist only while the service process is running; verify session retention on the target host before relying on unattended watch polling. This configuration was not deployed or tested on Ubuntu in this phase.
+For first login or reauthentication, run `sudo -u blogpilot-publisher env DISPLAY=:99 XAUTHORITY=/var/lib/blogpilot-publisher/Xauthority x11vnc -display :99 -localhost -rfbport 5900 -forever` while the service is running. Connect from the operator workstation with `ssh -N -L 5900:127.0.0.1:5900 operator@server` and use a local VNC client against `127.0.0.1:5900`. The unit shares the local `/tmp/.X11-unix` socket for this purpose; Xvfb itself listens only on its Unix socket. Never bind VNC to a public interface or add an inbound firewall rule. Stop the temporary VNC process after manual authentication. The X server and browser profile persist only while the service process is running; verify session retention on the target host before relying on unattended watch polling. This configuration was not deployed or tested on Ubuntu in this phase.
 
 ## States and recovery
 

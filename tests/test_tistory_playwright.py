@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -13,6 +14,7 @@ from app.services.publishing import (
 )
 from scripts.tistory_playwright import (
     _category_is_selected,
+    _mapped_category_name,
     _normalized_html_text,
     _normalized_plain_text,
     _normalized_tag_chip,
@@ -245,6 +247,18 @@ def test_category_mapping_targets_exact_tistory_label(monkeypatch):
 
     page = Page()
     assert _select_category(page, "개발") is True
+
+
+@pytest.mark.parametrize(
+    ("source_category", "expected"),
+    [("Linux", "리눅스"), ("Ubuntu", "리눅스"), ("Docker", "가상화"), ("DevOps", "서버 인프라")],
+)
+def test_common_infrastructure_categories_map_to_existing_blog_labels(source_category, expected):
+    assert _mapped_category_name(source_category, {}) == expected
+
+
+def test_explicit_blog_category_mapping_overrides_infrastructure_alias():
+    assert _mapped_category_name("Docker", {"Docker": "서버 인프라"}) == "서버 인프라"
 
 
 def test_login_and_security_challenges_are_detected_without_attempting_bypass():

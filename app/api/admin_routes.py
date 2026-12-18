@@ -3,7 +3,6 @@ from __future__ import annotations
 import html
 from datetime import UTC, datetime
 from typing import Annotated
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -48,6 +47,7 @@ from app.services.publishing import (
     published_title_duplicates,
     queue_direct_editor_entry,
     record_publication_result,
+    safe_citations_html,
 )
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
@@ -71,7 +71,7 @@ def _history(db: Session, article: Article, action: str) -> None:
 def _get_article(db: Session, article_id: int, *, include_deleted: bool = False) -> Article:
     article = db.get(Article, article_id)
     if article is None or (article.deleted_at and not include_deleted):
-        raise HTTPException(status_code=404, detail="Article not found")
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없다.")
     return article
 
 
@@ -161,18 +161,8 @@ def _scheduler_data(request: Request, db: Session) -> dict:
     }
 
 
-def _safe_citations_html(citations: list[str]) -> str:
-    if not citations:
-        return ""
-    rows = []
-    for citation in citations:
-        label, separator, url = citation.partition(" | ")
-        parsed = urlparse(url)
-        if separator and parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
-            rows.append(f'<li><a href="{html.escape(url, quote=True)}">{html.escape(label)}</a></li>')
-        else:
-            rows.append(f"<li>{html.escape(citation)}</li>")
-    return "\n<h2>공식 출처</h2>\n<ul>" + "".join(rows) + "</ul>"
+def _safe_citations_html(citations: list[str], *, existing_html: str = "") -> str:
+    return safe_citations_html(citations, existing_html=existing_html)
 
 
 def _article_html(title: str, description: str, body: str, citations: list[str]) -> str:
@@ -183,13 +173,14 @@ def _article_html(title: str, description: str, body: str, citations: list[str])
         + "</title><meta name=\"description\" content=\""
         + html.escape(description, quote=True)
         + "\"></head><body>"
-        + head + body + _safe_citations_html(citations) + "</body></html>"
+        + head + body + _safe_citations_html(citations, existing_html=body) + "</body></html>"
     )
     return safe
 
 
 def _preview_html(markdown: str, citations: list[str]) -> str:
-    return markdown_to_safe_html(markdown) + _safe_citations_html(citations)
+    body = markdown_to_safe_html(markdown)
+    return body + _safe_citations_html(citations, existing_html=body)
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -209,10 +200,10 @@ def login_submit(
 ):
     cfg = get_settings()
     if not cfg.admin_password_hash or len(cfg.app_session_secret) < 32:
-        raise HTTPException(status_code=503, detail="Administrator credentials are not configured")
+        raise HTTPException(status_code=503, detail="관리자 인증 정보를 설정해야 한다.")
     remote = request.client.host if request.client else "unknown"
     if not login_allowed(remote):
-        raise HTTPException(status_code=429, detail="Too many failed login attempts. Try again later.")
+        raise HTTPException(status_code=429, detail="로그인 실패 횟수 제한에 도달했다. 잠시 후 다시 시도한다.")
     if not verify_password(password, cfg.admin_password_hash):
         record_login_failure(remote)
         return RedirectResponse("/login?error=invalid", status_code=303)
@@ -291,7 +282,7 @@ def article_save_form(
         or len(sources) > 30000
         or any(len(source) > 4000 for source in source_values)
     ):
-        raise HTTPException(status_code=422, detail="Article fields exceed their allowed limits")
+        raise HTTPException(status_code=422, detail="게시글 입력값이 허용 길이를 초과했다.")
     old_status = article.status
     article.title, article.body = title.strip(), body
     article.meta_description, article.category, article.tags = meta_description.strip(), category.strip(), tag_values
@@ -344,7 +335,7 @@ def trash_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
         PublicationStatus.PUBLISHING.value,
         PublicationStatus.PUBLISH_UNCERTAIN.value,
     }:
-        raise HTTPException(status_code=409, detail="Resolve the Tistory publication result before moving this article to trash")
+        raise HTTPException(status_code=409, detail="티스토리 처리 결과를 확인한 뒤 휴지통으로 이동한다.")
     article.deleted_at = datetime.now(UTC)
     _history(db, article, "TRASHED")
     db.commit()
@@ -355,7 +346,7 @@ def trash_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
 def restore_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id, include_deleted=True)
     if article.deleted_at is None:
-        raise HTTPException(status_code=409, detail="Article is not in trash")
+        raise HTTPException(status_code=409, detail="게시글이 휴지통에 없다.")
     article.deleted_at = None
     _history(db, article, "RESTORED")
     db.commit()
@@ -370,7 +361,7 @@ def confirm_article_fact_check(
 ):
     article = _get_article(db, article_id)
     if confirmed != "true":
-        raise HTTPException(status_code=422, detail="Explicit fact-check confirmation is required")
+        raise HTTPException(status_code=422, detail="원문 대조 확인을 명시적으로 요청해야 한다.")
     try:
         mark_fact_checked(db, article)
     except PublicationBlocked as exc:
@@ -426,9 +417,9 @@ def tistory_publisher_page(
     if status != PublicationStatus.PUBLISH_UNCERTAIN and (
         article.status != ArticleStatus.APPROVED or article.fact_checked_at is None
     ):
-        raise HTTPException(status_code=409, detail="Approval and manual fact-check are required")
+        raise HTTPException(status_code=409, detail="관리자 승인과 원문 대조 확인이 필요하다.")
     if status == PublicationStatus.PUBLISHED:
-        raise HTTPException(status_code=409, detail="This article is already marked published")
+        raise HTTPException(status_code=409, detail="이 게시글은 이미 티스토리 공개 완료로 확인됐다.")
     citations = list(db.scalars(
         select(ArticleSource.citation).where(ArticleSource.article_id == article.id)
     ))
@@ -502,7 +493,7 @@ def tistory_admin_control(
     db: Session = Depends(get_db),  # noqa: B008
 ):
     if action not in {"PAUSE", "RESUME"}:
-        raise HTTPException(status_code=422, detail="Invalid publisher control action")
+        raise HTTPException(status_code=422, detail="지원하지 않는 Publisher 제어 요청이다.")
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is None:
         heartbeat = TistoryPublisherHeartbeat(id=1)
@@ -518,7 +509,7 @@ def tistory_admin_control(
 def tistory_worker_heartbeat(data: dict, db: Session = Depends(get_db)):  # noqa: B008
     state = data.get("state")
     if state not in {"ONLINE", "IDLE", "RUNNING", "PAUSED", "AUTH_REQUIRED", "OFFLINE", "READY", "LOGIN_REQUIRED", "WORKING", "ERROR"}:
-        raise HTTPException(status_code=422, detail="Invalid publisher worker state")
+        raise HTTPException(status_code=422, detail="지원하지 않는 Publisher 작업 상태다.")
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is None:
         heartbeat = TistoryPublisherHeartbeat(id=1)
@@ -611,13 +602,13 @@ def tistory_worker_complete(
 ):
     article = db.get(Article, article_id)
     if article is None or article.publication_status != PublicationStatus.PUBLISHING.value:
-        raise HTTPException(status_code=409, detail="No active editor-entry job")
+        raise HTTPException(status_code=409, detail="진행 중인 티스토리 에디터 입력 작업이 없다.")
     if not db.scalar(select(PublicationLog.id).where(
         PublicationLog.article_id == article_id,
         PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
         PublicationLog.details == "PLAYWRIGHT_CLAIMED: no save or publish",
     ).limit(1)):
-        raise HTTPException(status_code=409, detail="Editor-entry job was not claimed")
+        raise HTTPException(status_code=409, detail="티스토리 입력 작업이 worker에 할당되지 않았다.")
     outcome = data.get("outcome")
     details = str(data.get("details", ""))[:1000]
     if outcome == "EDITOR_READY":
@@ -634,7 +625,7 @@ def tistory_worker_complete(
         db.add(PublicationLog(article_id=article.id, outcome=outcome, details=details))
         _history(db, article, f"TISTORY_{outcome}")
     else:
-        raise HTTPException(status_code=422, detail="Invalid editor-entry result")
+        raise HTTPException(status_code=422, detail="지원하지 않는 티스토리 입력 결과다.")
     db.execute(
         update(PublicationLog)
         .where(
@@ -782,7 +773,7 @@ def trash_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: 
         PublicationStatus.PUBLISHING.value,
         PublicationStatus.PUBLISH_UNCERTAIN.value,
     }:
-        raise HTTPException(status_code=409, detail="Resolve the Tistory publication result before moving this article to trash")
+        raise HTTPException(status_code=409, detail="티스토리 처리 결과를 확인한 뒤 휴지통으로 이동한다.")
     article.deleted_at = datetime.now(UTC)
     _history(db, article, "TRASHED")
     db.commit()
@@ -793,7 +784,7 @@ def trash_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: 
 def restore_article_api(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
     article = _get_article(db, article_id, include_deleted=True)
     if article.deleted_at is None:
-        raise HTTPException(status_code=409, detail="Article is not in trash")
+        raise HTTPException(status_code=409, detail="게시글이 휴지통에 없다.")
     article.deleted_at = None
     _history(db, article, "RESTORED")
     db.commit()
@@ -825,7 +816,7 @@ def update_scheduler_settings(
     if data.ai_generation_enabled:
         raise HTTPException(
             status_code=409,
-            detail="Scheduled AI generation is locked until official account support is confirmed",
+            detail="계정의 무인 Codex 사용 범위와 과금 설정을 확인할 때까지 예약 생성을 사용할 수 없다.",
         )
     config = ensure_scheduler_config(db)
     config.collection_enabled = data.collection_enabled
@@ -861,7 +852,7 @@ def update_worker_control(data: WorkerControlUpdate, db: Annotated[Session, Depe
 def approve_for_queue(job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Generation job not found")
+        raise HTTPException(status_code=404, detail="생성 요청을 찾을 수 없다.")
     try:
         approve_generation_job_for_queue(db, job)
     except WorkerBlocked as exc:
@@ -874,9 +865,9 @@ def approve_for_queue(job_id: int, db: Annotated[Session, Depends(get_db)]):
 def revoke_queue_approval(job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Generation job not found")
+        raise HTTPException(status_code=404, detail="생성 요청을 찾을 수 없다.")
     if job.status != "AWAITING_HOST_CLI":
-        raise HTTPException(status_code=409, detail="Only an unclaimed request can be changed")
+        raise HTTPException(status_code=409, detail="아직 가져가지 않은 생성 요청만 변경할 수 있다.")
     job.approved_for_queue = False
     job.approved_for_queue_at = None
     db.commit()
@@ -887,9 +878,9 @@ def revoke_queue_approval(job_id: int, db: Annotated[Session, Depends(get_db)]):
 def resolve_uncertain_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Generation job not found")
+        raise HTTPException(status_code=404, detail="생성 요청을 찾을 수 없다.")
     if job.status != "HOST_CLI_RUNNING":
-        raise HTTPException(status_code=409, detail="Generation job is not in an uncertain running state")
+        raise HTTPException(status_code=409, detail="생성 요청이 실행 중 불확실 상태가 아니다.")
     job.status = "FAILED_NO_RETRY"
     job.error_message = "An administrator marked the interrupted request uncertain; no retry was attempted."
     finish_codex_job(db, job, succeeded=False)

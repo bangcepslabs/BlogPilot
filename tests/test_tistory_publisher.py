@@ -55,6 +55,28 @@ def test_mock_publisher_renders_safe_formatted_html(db_session_factory):
         assert article.publication_status == PublicationStatus.PUBLISH_PENDING.value
 
 
+def test_publisher_deduplicates_official_citations_against_body_and_each_other(db_session_factory):
+    from app.services.publishing import _body_with_citations
+
+    with db_session_factory() as db:
+        article = _article(
+            db,
+            body="본문의 [공식 문서](https://example.com/docs?utm_source=article)를 확인한다.",
+        )
+        rendered = _body_with_citations(
+            article,
+            [
+                "공식 문서 | https://example.com/docs",
+                "중복 링크 | https://EXAMPLE.com/docs/?utm_campaign=source",
+                "별도 문서 | https://example.com/other",
+            ],
+        )
+
+    assert rendered.count('href="https://example.com/docs?utm_source=article"') == 1
+    assert rendered.count('href="https://example.com/other"') == 1
+    assert "<h2>공식 출처</h2>" in rendered
+
+
 def test_manual_publisher_requires_approval_and_explicit_fact_check(db_session_factory):
     with db_session_factory() as db:
         draft = _article(db, status=ArticleStatus.REVIEW_PENDING, fact_checked=True)

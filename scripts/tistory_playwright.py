@@ -272,6 +272,24 @@ def _normalized_tag_chip(value: str) -> str:
     return re.sub(r"\s*[×✕✖]\s*$", "", value).strip()
 
 
+DEFAULT_TISTORY_CATEGORY_ALIASES = {
+    "linux": "리눅스",
+    "ubuntu": "리눅스",
+    "devops": "서버 인프라",
+    "docker": "가상화",
+    "container": "가상화",
+    "containers": "가상화",
+}
+
+
+def _mapped_category_name(category_name: str, mapping: dict[str, str]) -> str:
+    normalized = unicodedata.normalize("NFC", category_name).strip().casefold()
+    for source, target in mapping.items():
+        if unicodedata.normalize("NFC", source).strip().casefold() == normalized:
+            return target.strip()
+    return DEFAULT_TISTORY_CATEGORY_ALIASES.get(normalized, category_name)
+
+
 def _category_is_selected(button_text: str, expected: str) -> bool:
     value = _normalized_plain_text(expected)
     raw_lines = [line.strip() for line in unicodedata.normalize("NFC", button_text).splitlines() if line.strip()]
@@ -328,7 +346,7 @@ def _select_category(page: Any, category_name: str) -> bool:
         for key, value in mapping.items()
     ):
         raise TistoryEditorChanged("BLOGPILOT_TISTORY_CATEGORY_MAP must map category names to labels")
-    category_name = mapping.get(category_name, category_name)
+    category_name = _mapped_category_name(category_name, mapping)
     category = _first_visible(
         page,
         (

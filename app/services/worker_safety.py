@@ -99,11 +99,11 @@ def claim_codex_job(
         heartbeat = db.get(WorkerHeartbeat, 1)
         status_code = 423 if heartbeat and heartbeat.ai_paused else 503
         db.rollback()
-        raise WorkerBlocked("Codex worker is unavailable or AI is paused", status_code)
+        raise WorkerBlocked("Codex worker가 연결되지 않았거나 AI 처리가 중지됐다.", status_code)
 
     if db.scalar(select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")):
         db.rollback()
-        raise WorkerBlocked("A generation job is already running", 409)
+        raise WorkerBlocked("이미 다른 생성 요청이 실행 중이다.", 409)
 
     if job_id is None:
         query = select(GenerationJob).where(GenerationJob.status == "AWAITING_HOST_CLI")
@@ -118,19 +118,19 @@ def claim_codex_job(
         job = db.get(GenerationJob, job_id)
         if job is None:
             db.rollback()
-            raise LookupError("Generation job not found")
+            raise LookupError("생성 요청을 찾을 수 없다.")
         if job.status != "AWAITING_HOST_CLI":
             db.rollback()
-            raise WorkerBlocked("Generation job is no longer awaiting the host CLI", 409)
+            raise WorkerBlocked("생성 요청이 호스트 Codex 실행 대기 상태가 아니다.", 409)
     if job is None:
         db.rollback()
         return None
     if approved_only and not job.approved_for_queue:
         db.rollback()
-        raise WorkerBlocked("Generation job was not approved for automatic queue processing", 409)
+        raise WorkerBlocked("생성 요청을 대기열 처리하도록 승인하지 않았다.", 409)
     if job.source_item_id is None or source_has_codex_reservation(db, job.source_item_id):
         db.rollback()
-        raise WorkerBlocked("This source already has a Codex request reservation", 409)
+        raise WorkerBlocked("이 소재에 Codex 요청을 이미 등록했다.", 409)
 
     usage_date = local_usage_date(now)
     db.execute(
@@ -148,7 +148,7 @@ def claim_codex_job(
     )
     if budget.rowcount != 1:
         db.rollback()
-        raise WorkerBlocked("Daily Codex request limit reached", 429)
+        raise WorkerBlocked("오늘 Codex 생성 한도에 도달했다.", 429)
 
     running_job = exists(
         select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")
@@ -164,7 +164,7 @@ def claim_codex_job(
     )
     if claimed.rowcount != 1:
         db.rollback()
-        raise WorkerBlocked("Generation job could not be claimed", 409)
+        raise WorkerBlocked("생성 요청을 작업 대기열에서 가져오지 못했다.", 409)
     db.add(
         AIRequestReservation(
             generation_job_id=job.id,
@@ -198,7 +198,7 @@ def finish_codex_job(db: Session, job: GenerationJob, *, succeeded: bool) -> Non
 
 def approve_generation_job_for_queue(db: Session, job: GenerationJob) -> None:
     if job.status != "AWAITING_HOST_CLI":
-        raise WorkerBlocked("Only a queued generation request can be approved", 409)
+        raise WorkerBlocked("대기 중인 생성 요청만 승인할 수 있다.", 409)
     job.approved_for_queue = True
     job.approved_for_queue_at = datetime.now(UTC)
 
@@ -218,7 +218,7 @@ def recover_interrupted_generation_jobs(db: Session) -> int:
     )
     for job in jobs:
         job.status = "FAILED_NO_RETRY"
-        job.error_message = "Interrupted during restart; result is uncertain. No automatic retry was attempted."
+        job.error_message = "재시작 중 요청이 중단됐다. 결과가 불확실해 자동 재시도하지 않았다."
         finish_codex_job(db, job, succeeded=False)
     if jobs:
         db.commit()
