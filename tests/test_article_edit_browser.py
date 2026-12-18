@@ -22,7 +22,10 @@ def test_article_action_forms_are_not_nested_and_keep_their_owners(client, db_se
     response = client.get(f"/articles/{article_id}/edit")
     assert response.status_code == 200
     with playwright_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
+        # GitHub-hosted kernels disable Chromium user namespaces. These tests
+        # parse only an isolated local response; the production publisher keeps
+        # chromium_sandbox=True in its persistent context.
+        browser = playwright.chromium.launch(headless=True, chromium_sandbox=False)
         page = browser.new_page()
         page.set_content(response.text)
         parsed = page.evaluate(

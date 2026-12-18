@@ -24,7 +24,7 @@ Tistory 운영정책에는 공식 에디터의 브라우저 입력 자동화 허
 참고: [OpenAI Codex 사용량 및 요금 안내](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan), [OpenAI 비대화형 Codex 안내](https://developers.openai.com/codex/noninteractive/), [Tistory 운영정책](https://www.tistory.com/info/policy).
 
 ## 검증 범위 및 결과
-로컬 검증(2026-12-18): Pytest 154 passed (Python 3.11 임시 가상환경), Ruff 통과, pip-audit에서 두 lock 파일 모두 알려진 취약점 0건, Docker Compose 설정 검사 통과, diff 공백 검사 통과. 게시글 편집 화면은 설치된 Chromium으로 브라우저 회귀 테스트를 실행했다. Python 3.12 Alpine 이미지의 Trivy 아카이브 검사는 High/Critical 0건이다. Gitleaks history scan은 Docker Desktop의 worktree bind mount 제약으로 유효하게 실행되지 않아 GitHub Actions 결과 대기다. 기준 `a234dfa`의 Actions는 heartbeat 테스트 1건 실패 이력이 있고, 변경분 CI는 push 후에만 확인할 수 있다.
+로컬 검증(2026-12-18): Pytest 154 passed (Python 3.11 임시 가상환경), Ruff 통과, pip-audit에서 두 lock 파일 모두 알려진 취약점 0건, Docker Compose 설정 검사 통과, diff 공백 검사 통과. Python 3.12 Alpine 이미지의 Trivy 아카이브 검사는 High/Critical 0건이다. 커밋 `17b181d`의 GitHub Actions에서는 비밀 이력 검사, 의존성 감사, Ruff, Linux 스크립트 검사는 통과했으나 테스트 브라우저 2개가 runner의 비활성 user namespace로 실패했다. production Publisher는 Chromium sandbox를 유지하며, fixture HTML만 파싱하는 브라우저 회귀 테스트는 sandbox 비활성 실행으로 보완했다. 보완 커밋 CI는 아직 재실행 전이다. Gitleaks 이력 검사는 GitHub Actions에서 통과했다.
 
 
 코드 테스트, Chromium 브라우저 폼 회귀, Ruff, pip-audit, Gitleaks, Trivy, Compose, CI 및 본격적인 NAS 검증 결과를 개발 완료 후 여기에 기록한다. 기준 핫픽스 `a234dfa`의 CI는 인증 상태 heartbeat가 반복된 횟수와 기존 테스트 기대가 달라 Pytest 138개 통과·1개 실패로 끝났다. 신규 테스트는 이 차이를 회귀 조건으로 고정한다.
