@@ -123,6 +123,7 @@ No Tistory login, real post, Codex request, or Ubuntu deployment was performed. 
 - [x] Record editor readiness, worker status, failure/uncertainty, and administrator-confirmed public URL/time separately
 - [x] Add tests for approval, one-claim behavior, uncertainty blocking, worker authentication, safe status exposure, and `0008_tistory_worker` migration
 - [x] Verify actual title, body, formatting, category, and tag input in the visible official editor; watch context remains alive after one job
+- [x] Pass feature push/PR GitHub Actions for tests, Ruff, pip-audit, Gitleaks, Compose, image build, and Trivy
 - [ ] Verify Tistory login survives a worker/browser restart; the 2026-12-18 isolated test redirected to login and required manual reauthentication
 - [ ] Confirm formal Playwright permission scope with Tistory support; official policy currently does not explicitly answer this
 - [ ] Verify Ubuntu browser dependencies, headless profile operation, expiry recovery, and service unit before deployment
