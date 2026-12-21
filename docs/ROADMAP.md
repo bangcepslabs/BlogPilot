@@ -200,3 +200,7 @@ Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No accou
 ## Phase 9-6
 
 SQLite 온라인 백업/복구 검증, SHA-256 완료 마커, 선택적 GPG 운영 설정 아카이브와 기본 삭제 없는 systemd 예약 예제를 추가했다. timer는 예시이며 운영 서버에는 적용하지 않았다. [백업 복구 안내](BACKUP_RECOVERY.md)와 [Phase 9-6 보고서](PHASE_9_6_REPORT.md)를 참조한다.
+
+## Phase 9-7
+
+재시작 시 애매한 실행 작업을 재시도 없이 종료/uncertain 처리하고, 반복 오류 시 기본 자동화 일시 중지를 추가했다. 피드부터 백업 복원까지 격리 통합 테스트를 추가했다. 운영 배포는 하지 않았으며 업그레이드 체크리스트와 미검증 항목은 [Phase 9-7 보고서](PHASE_9_7_REPORT.md)에 기록한다.

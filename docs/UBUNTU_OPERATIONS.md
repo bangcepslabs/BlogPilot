@@ -124,3 +124,19 @@ On app restart, the scheduler restores feed collection times from SQLite. APSche
 - [Using Codex with a ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) explains that CLI activity uses plan limits and that limits vary. It does not establish this account's allowance or authorize unattended content-generation schedules.
 
 Before any future Ubuntu deployment, separately review the current Docker configuration, host firewall, backup restore, filesystem ownership, service unit, account usage settings, and security scan results. No deployment is authorized or performed by this guide.
+
+## Phase 9-7 업그레이드 체크리스트
+
+이 단계에서는 운영 NAS에 접속하지 않는다. 별도 유지보수 시 다음 순서를 지킨다.
+
+1. `/opt/blogpilot`의 branch/commit/diff, container mounts/ports, service definitions 및 `/etc/blogpilot` 권한을 읽기 전용으로 기록한다.
+2. 현재 서비스 상태와 SQLite URL을 확인하고 기존 `.env`, Codex worker env, Chromium 프로필 경로/ACL, 현재 image ID를 메타데이터만 기록한다. 인증파일 내용을 로그/터미널에 출력하지 않는다.
+3. 운영 DB에 `scripts/backup_sqlite.py`를 실행하고 complete marker, checksum, integrity, counts, Alembic revision 및 격리 restore 결과를 검토한다. 이 검증이 실패하면 업그레이드를 중단한다.
+4. 실행 중인 이미지를 삭제하지 않고 image ID/tag와 systemd unit/timer를 보존한다. 신규 image build와 migration은 별도 복제 DB에서 먼저 시험한다.
+5. Phase 9 코드와 0011–0013 migration 차이를 비교하고 worker/publisher env file·프로필 bind path가 유지되는지 확인한다. migration을 실제 DB에 적용하기 직전 백업을 다시 만든다.
+6. BlogPilot app만 maintenance window에서 정지하고 백업을 다시 확인한 뒤 앱을 올려 migration을 적용한다. Codex/Publisher worker는 자동 재실행하지 않는다. 필요하면 운영자 확인 후 기존 방식대로 각각 재시작한다.
+7. Health, migration head, SQLite integrity, 기존 source/article/job/event counts, worker/publisher heartbeat, loopback bind, resource/security options를 검증한다.
+8. 실패하면 BlogPilot만 정지하고 보존 이미지와 원본 DB 백업으로 되돌린다. Phase 9 DB를 기존 앱이 직접 열기 전 schema downgrade 호환을 확인한다. PublicHub/Immich/HomePilot은 조작하지 않는다.
+9. 백업 timer는 service user와 GPG 키 권한을 별도로 확인한 뒤 등록한다. Timer 상태, 수동 1회 백업, 격리 복원, 재부팅 후 자동 시작 확인을 완료해야 운영 검증으로 기록한다.
+
+현재는 위 절차를 문서화했을 뿐, 실제 NAS 배포/복원/재부팅은 수행하지 않았다.

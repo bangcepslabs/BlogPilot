@@ -310,3 +310,11 @@ HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/s
 `scripts/backup_sqlite.py`는 SQLite Backup API, integrity_check, 테이블별 count, Alembic revision, SHA-256 후 완료 마커를 작성한다. 선택적 운영 설정 tar.gz는 GPG recipient가 있을 때만 암호화하여 저장한다. Codex OAuth와 Chromium profile은 제외한다. 실패 이벤트가 운영 DB에 기록되며 성공/실패 요약은 HomePilot 상태 API의 `backup` 객체로 집계한다. 성공 이벤트의 크기와 시각은 제공하되 경로/체크섬은 노출하지 않는다. 예약 timer 예시는 `deploy/systemd/blogpilot-backup.timer`이며 daily 04:30 Asia/Seoul, 자동 파일 삭제 없음이다.
 
 `scripts/verify_restore.py`는 marker, hash, restored integrity, table counts, migration revision을 검증한다. 검증은 격리 복원이다. 운영 DB restore, systemd 설치 및 복호화 키 생성/보관은 수행하지 않는다. 자세한 절차는 [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md).
+
+## Phase 9-7 인수인계
+
+`app/services/recovery.py`의 `mark_interrupted_work()`는 앱 lifespan에서 기존 DB schema가 감지된 경우 실행한다. HOST_CLI_RUNNING은 FAILED_NO_RETRY, PUBLISHING은 PUBLISH_UNCERTAIN 및 PublicationLog 기록으로 정리한다. 자동 재시도하지 않는다. 운영 이벤트 ERROR/CRITICAL이 동일 유형으로 30분 내 5개 누적되면 `SchedulerConfig.automation_paused`를 켠다. 관리자 파이프라인 control로 재개한다.
+
+격리 E2E는 feed Mock, recommendation duplicate gate, official page Mock, `complete_generation_job`, 관리자 승인/원문 확인, ManualPublisher payload, 큐 상태, 공개 페이지 Mock, 발행 로그와 별도 SQLite 백업/restore primitive까지 한 테스트 안에서 확인한다. 실제 AI와 인터넷 발행은 없다.
+
+기존 heartbeat TTL은 Worker 300초, Publisher 180초다. Backup API timer 상태는 systemd를 직접 조회하지 않는다. 운영자가 timer 검증 후 `BLOGPILOT_BACKUP_TIMER_ENABLED=1`을 구성해야 계산된 다음 슬롯을 반환한다. 구체적인 미완료 감지/운영 검증은 Phase 9-7 보고서를 읽는다.

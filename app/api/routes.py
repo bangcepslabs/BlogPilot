@@ -1,4 +1,6 @@
+import os
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
@@ -65,6 +67,11 @@ def monitoring_status(request: Request, db: Session = Depends(get_db)):  # noqa:
     ).order_by(OperationalEvent.occurred_at.desc()).limit(2)))
     last_backup_success = next((event for event in backup_events if event.kind == "BACKUP_SUCCEEDED"), None)
     last_backup_failure = next((event for event in backup_events if event.kind == "BACKUP_FAILED"), None)
+    backup_timer_enabled = os.environ.get("BLOGPILOT_BACKUP_TIMER_ENABLED", "0") == "1"
+    now_kst = datetime.now(ZoneInfo("Asia/Seoul"))
+    next_backup = now_kst.replace(hour=4, minute=30, second=0, microsecond=0)
+    if next_backup <= now_kst:
+        next_backup += timedelta(days=1)
     return {
         "service": "ok", "database": "ok", "version": "0.1.0",
         "uptime_seconds": max(0, int((datetime.now(UTC) - SERVICE_STARTED_AT).total_seconds())),
@@ -77,7 +84,8 @@ def monitoring_status(request: Request, db: Session = Depends(get_db)):  # noqa:
             "size_bytes": int(last_backup_success.details.partition("=")[2])
                 if last_backup_success and last_backup_success.details.startswith("size_bytes=") else None,
             "integrity": "ok" if last_backup_success else None,
-            "next_scheduled_at": None,
+            "timer_enabled": backup_timer_enabled,
+            "next_scheduled_at": next_backup.isoformat() if backup_timer_enabled else None,
         },
         "events": [{"type": event.kind, "severity": event.severity,
                     "status": event.status, "related_job_id": event.related_job_id,

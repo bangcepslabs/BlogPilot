@@ -26,3 +26,5 @@ python scripts/verify_restore.py /tmp/blogpilot-backups/blogpilot-<stamp>.sqlite
 ## 관제
 
 `/api/v1/monitoring/status`의 `backup` 객체는 완료/실패 이벤트 기준 최신 상태, 성공/실패 시각, 백업 크기와 integrity, 다음 예약 시각 필드를 제공한다. 다음 실행 값은 이 빌드가 timer를 직접 조회하지 않으므로 현재 `null`이다. 파일 경로, 체크섬, 암호화 키 및 인증자료는 상태 API에 노출하지 않는다.
+
+Timer status requires the administrator to set `BLOGPILOT_BACKUP_TIMER_ENABLED=1` in the app environment only after the systemd timer is installed and verified. The API then calculates the next 04:30 KST slot; it does not inspect systemd directly. A returned schedule is configuration-derived, not proof the timer is active.

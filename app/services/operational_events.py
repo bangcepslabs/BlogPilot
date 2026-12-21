@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.records import OperationalEvent
+from app.models.records import OperationalEvent, SchedulerConfig
 
 SEVERITIES = {"INFO", "WARNING", "ERROR", "CRITICAL"}
 
@@ -29,6 +29,16 @@ def record_event(
                              occurred_at=now or datetime.now(UTC))
     db.add(event)
     db.flush()
+    if severity in {"ERROR", "CRITICAL"}:
+        cutoff = event.occurred_at - timedelta(minutes=30)
+        repeats = db.scalar(select(func.count(OperationalEvent.id)).where(
+            OperationalEvent.kind == kind, OperationalEvent.severity.in_(["ERROR", "CRITICAL"]),
+            OperationalEvent.occurred_at >= cutoff, OperationalEvent.status == "OPEN",
+        )) or 0
+        if repeats >= 5:
+            config = db.get(SchedulerConfig, 1)
+            if config is not None:
+                config.automation_paused = True
     AlertSink().emit(event)
     return event
 

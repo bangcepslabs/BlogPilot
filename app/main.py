@@ -5,14 +5,16 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import inspect
 
 from app import models as _models  # noqa: F401  # register SQLAlchemy models
 from app.api.admin_routes import router as admin_router
 from app.api.content_routes import router as content_router
 from app.api.routes import router
 from app.core.config import get_settings
-from app.db.session import engine
+from app.db.session import SessionLocal, engine
 from app.security import AdminSecurityMiddleware
+from app.services.recovery import mark_interrupted_work
 from app.services.scheduler import CollectionScheduler
 
 
@@ -20,6 +22,9 @@ from app.services.scheduler import CollectionScheduler
 async def lifespan(app: FastAPI):
     scheduler = None
     if get_settings().app_env != "test":
+        if inspect(engine).has_table("generation_jobs"):
+            with SessionLocal() as db:
+                mark_interrupted_work(db)
         scheduler = CollectionScheduler()
         scheduler.start()
     app.state.collection_scheduler = scheduler

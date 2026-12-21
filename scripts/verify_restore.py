@@ -31,7 +31,10 @@ def verify(backup: Path, marker: Path, restore_dir: Path) -> dict:
         if counts != metadata["record_counts"]:
             target.unlink(missing_ok=True)
             raise ValueError("restored table counts do not match backup metadata")
-        version = db.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+        has_version = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+        ).fetchone()
+        version = db.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone() if has_version else None
         version = version[0] if version else None
         if version != metadata.get("migration_version"):
             target.unlink(missing_ok=True)

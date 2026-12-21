@@ -1,6 +1,8 @@
+from datetime import datetime
+
 from sqlalchemy import select
 
-from app.models.records import OperationalEvent
+from app.models.records import OperationalEvent, SchedulerConfig
 from app.services.operational_events import record_event
 
 
@@ -40,3 +42,23 @@ def test_invalid_severity_is_rejected(db_session_factory):
             pass
         else:
             raise AssertionError("unsupported severity was accepted")
+
+
+def test_repeated_errors_pause_automation(db_session_factory):
+    with db_session_factory() as db:
+        config = SchedulerConfig(id=1, publisher_auto_queue_enabled=True)
+        db.add(config)
+        for index in range(5):
+            record_event(db, event_key=f"repeat-{index}", kind="CODEx_WORKER_FAILURE",
+                         severity="ERROR", details="worker failed")
+        db.commit()
+        assert config.automation_paused is True
+
+
+def test_monitoring_reports_configured_backup_timer_in_kst(client, monkeypatch):
+    monkeypatch.setenv("BLOGPILOT_BACKUP_TIMER_ENABLED", "1")
+    payload = client.get("/api/v1/monitoring/status").json()["backup"]
+    assert payload["timer_enabled"] is True
+    scheduled = datetime.fromisoformat(payload["next_scheduled_at"])
+    assert scheduled.utcoffset().total_seconds() == 9 * 60 * 60
+    assert (scheduled.hour, scheduled.minute) == (4, 30)

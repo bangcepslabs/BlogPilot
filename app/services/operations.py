@@ -100,6 +100,13 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         .order_by(GenerationJob.created_at)
         .limit(1)
     )
+    from app.models.records import OperationalEvent
+    latest_backup_success = db.scalar(select(OperationalEvent).where(
+        OperationalEvent.kind == "BACKUP_SUCCEEDED"
+    ).order_by(OperationalEvent.occurred_at.desc()).limit(1))
+    latest_backup_failure = db.scalar(select(OperationalEvent).where(
+        OperationalEvent.kind == "BACKUP_FAILED"
+    ).order_by(OperationalEvent.occurred_at.desc()).limit(1))
     latest_success = max(
         (value for value in (last_success, last_generation_success) if value is not None),
         default=None,
@@ -160,4 +167,7 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
             )
         )),
         "automatic_publication": False,
+        "automation_paused": config.automation_paused,
+        "backup_last_success_at": _kst_iso(latest_backup_success.occurred_at) if latest_backup_success else None,
+        "backup_last_failure_at": _kst_iso(latest_backup_failure.occurred_at) if latest_backup_failure else None,
     }

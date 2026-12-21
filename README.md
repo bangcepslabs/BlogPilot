@@ -176,3 +176,7 @@ The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TIS
 ## Phase 9-6 — SQLite 백업 및 복원 검증
 
 `SQLite Backup API` 기반 일관 백업, integrity/count/revision/SHA-256 검증, 마지막 완료 마커 및 격리 복원 검증 도구를 추가했다. 운영 설정은 GPG 수신자가 설정된 경우에만 암호화 아카이브로 보관하며 OAuth 및 Chromium 프로필은 제외한다. systemd 04:30 KST timer 예제와 절차는 [백업·복구 안내](docs/BACKUP_RECOVERY.md), 테스트 결과는 [Phase 9-6 보고서](docs/PHASE_9_6_REPORT.md)에 기록한다.
+
+## Phase 9-7 — 통합 복구 안정화
+
+실행 중 단절된 AI 작업은 `FAILED_NO_RETRY`, Publisher 작업은 `PUBLISH_UNCERTAIN`으로 시작 시 정리한다. 30분 안 같은 종류의 ERROR/CRITICAL 이벤트 5건이면 자동화를 멈춘다. 피드 Mock부터 생성·검증·승인·Publisher 입력·Mock 공개 확인·백업/복원까지 격리 통합 테스트를 추가했다. 운영 업그레이드 절차는 [Ubuntu 운영 안내](docs/UBUNTU_OPERATIONS.md), 범위와 미검증 항목은 [Phase 9-7 보고서](docs/PHASE_9_7_REPORT.md)를 참조한다.
