@@ -160,3 +160,7 @@ The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TIS
 ## Phase 9-2 — 공식 원문 식별자 대조와 품질 검사
 
 생성 요청은 허용된 공식 HTTPS 원문을 제한된 크기·리다이렉트·시간 안에서 가져와 근거 스냅샷을 저장한다. 생성 완료 후 RSS 요약 대신 공식 원문 발췌에 제품 버전, 날짜, CVE, 수치가 있는지 대조하고, 서식·길이·SEO·키워드·중복·카테고리·태그 규칙을 검사한다. 결과와 미확인 항목은 게시글 편집 화면에서 확인할 수 있다. 자동 식별자 일치는 전체 문장 팩트체크가 아니며 관리자 원문 대조 및 승인은 계속 필수다. 명시적 검증 실패 글은 Publisher 대기열에 넣지 않는다. 운영 DB 변경이나 실제 AI/Tistory 호출 없이 fixture로 검증했다. 자세한 결과는 [Phase 9-2 보고서](docs/PHASE_9_2_REPORT.md)를 참조한다.
+
+## Phase 9-3 — 파이프라인 및 Publisher 연계
+
+검토·승인, 관리자 원문 대조, 자동 검증 상태와 Publisher 대기 흐름을 연결한다. 자동 Publisher 대기열 스위치는 기본 비활성화이며 전역 자동화 일시 중지와 게시글 단계 조회 API를 추가한다. 실행/검증 결과는 [Phase 9-3 보고서](docs/PHASE_9_3_REPORT.md)에 기록한다.

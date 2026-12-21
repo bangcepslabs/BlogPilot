@@ -58,6 +58,8 @@ class SchedulerConfig(Base):
     ai_generation_times: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["09:00"])
     ai_generation_support_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     queue_worker_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    publisher_auto_queue_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    automation_paused: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 

@@ -77,6 +77,20 @@ def _get_article(db: Session, article_id: int, *, include_deleted: bool = False)
     return article
 
 
+def _auto_queue_approved_article(db: Session, article: Article) -> bool:
+    config = ensure_scheduler_config(db)
+    if config.automation_paused or not config.publisher_auto_queue_enabled:
+        return False
+    if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
+        return False
+    if article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
+        return False
+    if article.deleted_at is not None or article.publication_status != PublicationStatus.NOT_PUBLISHED.value:
+        return False
+    queue_direct_editor_entry(db, article)
+    return True
+
+
 def _scheduler_data(request: Request, db: Session) -> dict:
     config = ensure_scheduler_config(db)
     scheduler = getattr(request.app.state, "collection_scheduler", None)
@@ -336,6 +350,7 @@ def approve_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B0
     article.status = ArticleStatus.APPROVED
     article.approved_at = datetime.now(UTC)
     _history(db, article, "APPROVED")
+    _auto_queue_approved_article(db, article)
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?approved=1", status_code=303)
 
@@ -394,6 +409,7 @@ def confirm_article_fact_check(
     except PublicationBlocked as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     _history(db, article, "FACT_CHECKED")
+    _auto_queue_approved_article(db, article)
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?fact_checked=1", status_code=303)
 
@@ -835,6 +851,53 @@ def scheduler_settings(request: Request, db: Annotated[Session, Depends(get_db)]
     result = _scheduler_data(request, db)
     db.commit()
     return result
+
+
+@router.get("/api/v1/admin/pipeline")
+def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
+    config = ensure_scheduler_config(db)
+    articles = list(db.scalars(select(Article).where(Article.deleted_at.is_(None)).order_by(Article.updated_at.desc()).limit(100)))
+    stages = []
+    for article in articles:
+        stage = article.publication_status or "NOT_PUBLISHED"
+        if article.publication_status == PublicationStatus.PUBLISH_UNCERTAIN.value:
+            stage = "STOPPED_UNCERTAIN"
+        elif article.publication_status == PublicationStatus.PUBLISH_FAILED.value:
+            stage = "FAILED"
+        elif article.publication_status == PublicationStatus.PUBLISHED.value:
+            stage = "PUBLISHED"
+        elif article.publication_status == PublicationStatus.PUBLISH_PENDING.value:
+            stage = "PUBLISH_CONFIRMATION_WAIT"
+        elif article.status == ArticleStatus.REVIEW_PENDING:
+            stage = "REVIEW_PENDING"
+        elif article.status == ArticleStatus.APPROVED and not article.fact_checked_at:
+            stage = "FACT_CHECK_REQUIRED"
+        elif article.publication_status == PublicationStatus.PUBLISHING.value:
+            stage = "EDITOR_INPUT_RUNNING"
+        elif article.publication_status == PublicationStatus.PUBLISH_UNCERTAIN.value:
+            stage = "STOPPED_UNCERTAIN"
+        stages.append({"article_id": article.id, "title": article.title, "stage": stage,
+                       "updated_at": article.updated_at.isoformat(),
+                       "validation_status": article.validation_status})
+    return {"automatic_publisher_queue": config.publisher_auto_queue_enabled,
+            "automation_paused": config.automation_paused, "articles": stages,
+            "daily_generation_limit": 2}
+
+
+@router.put("/api/v1/admin/pipeline/control")
+def update_pipeline_control(data: dict, db: Session = Depends(get_db)):  # noqa: B008
+    if set(data) - {"publisher_auto_queue_enabled", "automation_paused"}:
+        raise HTTPException(status_code=422, detail="지원하지 않는 자동화 설정이다.")
+    if any(not isinstance(value, bool) for value in data.values()):
+        raise HTTPException(status_code=422, detail="자동화 설정은 true 또는 false여야 한다.")
+    config = ensure_scheduler_config(db)
+    if "publisher_auto_queue_enabled" in data:
+        config.publisher_auto_queue_enabled = data["publisher_auto_queue_enabled"]
+    if "automation_paused" in data:
+        config.automation_paused = data["automation_paused"]
+    db.commit()
+    return {"publisher_auto_queue_enabled": config.publisher_auto_queue_enabled,
+            "automation_paused": config.automation_paused}
 
 
 @router.put("/api/v1/admin/scheduler")
