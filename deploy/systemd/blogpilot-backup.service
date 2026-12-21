@@ -1,0 +1,20 @@
+[Unit]
+Description=Verified BlogPilot SQLite backup
+After=docker.service
+RequiresMountsFor=/mnt/backup/blogpilot/automated
+
+[Service]
+Type=oneshot
+User=blogpilot-backup
+Group=blogpilot-backup
+WorkingDirectory=/opt/blogpilot
+EnvironmentFile=/etc/blogpilot/backup.env
+ExecStart=/opt/blogpilot-runtime/venv/bin/python /opt/blogpilot/scripts/backup_sqlite.py --output /mnt/backup/blogpilot/automated
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/mnt/backup/blogpilot/automated /opt/blogpilot/data
+ReadOnlyPaths=/opt/blogpilot
+TimeoutStartSec=10min

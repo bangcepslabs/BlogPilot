@@ -172,3 +172,7 @@ The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TIS
 ## Phase 9-5 — 장애 이벤트와 관제
 
 이벤트 중복 제한을 갖춘 운영 이벤트 저장소 및 INFO/WARNING/ERROR/CRITICAL 심각도를 정의했다. HomePilot 연동용 읽기 전용 `/api/v1/monitoring/status`는 서비스·DB·uptime·기존 operations 요약과 미해결 장애 이벤트만 반환한다. 관리자 이벤트 목록과 해결 확인 API, 외부 발송을 하지 않는 AlertSink 경계를 제공한다. 명세는 [Phase 9-5 보고서](docs/PHASE_9_5_REPORT.md)에 적는다.
+
+## Phase 9-6 — SQLite 백업 및 복원 검증
+
+`SQLite Backup API` 기반 일관 백업, integrity/count/revision/SHA-256 검증, 마지막 완료 마커 및 격리 복원 검증 도구를 추가했다. 운영 설정은 GPG 수신자가 설정된 경우에만 암호화 아카이브로 보관하며 OAuth 및 Chromium 프로필은 제외한다. systemd 04:30 KST timer 예제와 절차는 [백업·복구 안내](docs/BACKUP_RECOVERY.md), 테스트 결과는 [Phase 9-6 보고서](docs/PHASE_9_6_REPORT.md)에 기록한다.

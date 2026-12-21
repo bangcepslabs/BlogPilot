@@ -196,3 +196,7 @@ Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No accou
 ## Phase 9-5
 
 운영 장애 이벤트를 SQLite에 저장하고 중복 이벤트를 제한한다. 읽기 전용 `/api/v1/monitoring/status`로 안전한 서비스 운영 요약과 미해결 이벤트를 제공한다. 외부 알림은 발송하지 않는다. [Phase 9-5 보고서](PHASE_9_5_REPORT.md)를 참조한다.
+
+## Phase 9-6
+
+SQLite 온라인 백업/복구 검증, SHA-256 완료 마커, 선택적 GPG 운영 설정 아카이브와 기본 삭제 없는 systemd 예약 예제를 추가했다. timer는 예시이며 운영 서버에는 적용하지 않았다. [백업 복구 안내](BACKUP_RECOVERY.md)와 [Phase 9-6 보고서](PHASE_9_6_REPORT.md)를 참조한다.

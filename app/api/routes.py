@@ -60,11 +60,25 @@ def monitoring_status(request: Request, db: Session = Depends(get_db)):  # noqa:
     open_events = list(db.scalars(select(OperationalEvent).where(
         OperationalEvent.status == "OPEN"
     ).order_by(OperationalEvent.occurred_at.desc()).limit(50)))
+    backup_events = list(db.scalars(select(OperationalEvent).where(
+        OperationalEvent.kind.in_(["BACKUP_SUCCEEDED", "BACKUP_FAILED"])
+    ).order_by(OperationalEvent.occurred_at.desc()).limit(2)))
+    last_backup_success = next((event for event in backup_events if event.kind == "BACKUP_SUCCEEDED"), None)
+    last_backup_failure = next((event for event in backup_events if event.kind == "BACKUP_FAILED"), None)
     return {
         "service": "ok", "database": "ok", "version": "0.1.0",
         "uptime_seconds": max(0, int((datetime.now(UTC) - SERVICE_STARTED_AT).total_seconds())),
         "automation_paused": operations.get("automation_paused", False),
         "operations": operations,
+        "backup": {
+            "status": backup_events[0].kind if backup_events else "UNKNOWN",
+            "last_success_at": last_backup_success.occurred_at.isoformat() if last_backup_success else None,
+            "last_failure_at": last_backup_failure.occurred_at.isoformat() if last_backup_failure else None,
+            "size_bytes": int(last_backup_success.details.partition("=")[2])
+                if last_backup_success and last_backup_success.details.startswith("size_bytes=") else None,
+            "integrity": "ok" if last_backup_success else None,
+            "next_scheduled_at": None,
+        },
         "events": [{"type": event.kind, "severity": event.severity,
                     "status": event.status, "related_job_id": event.related_job_id,
                     "occurred_at": event.occurred_at.isoformat(), "details": event.details}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily BlogPilot backup at 04:30 Korea time
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Asia/Seoul
+Persistent=true
+RandomizedDelaySec=0
+Unit=blogpilot-backup.service
+
+[Install]
+WantedBy=timers.target

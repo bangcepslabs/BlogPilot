@@ -304,3 +304,9 @@ Migration `0013_operational_events`가 중복 방지 키, 유형, 심각도, 관
 HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/status`와 별도로 제공한다. 응답에는 서비스/DB 상태, 버전, 프로세스 uptime 초, operations heartbeat/예약/작업 수, 그리고 최대 50개 미해결 이벤트의 유형·심각도·관련 작업 ID·발생 시각·설명이 포함된다. 본문, 토큰, 암호, 쿠키, 프로필 경로는 포함하지 않는다. 실제 HomePilot 소비는 수행하지 않았다.
 
 이번 단계의 Mock/SQLite 테스트 및 남은 감지 범위는 [Phase 9-5 보고서](PHASE_9_5_REPORT.md)에 기록한다. 영구 장애 자동 중지 정책 및 운영 DB 배포는 실제 운영 적용 전 별도 확인이 필요하다.
+
+## Phase 9-6 인수인계
+
+`scripts/backup_sqlite.py`는 SQLite Backup API, integrity_check, 테이블별 count, Alembic revision, SHA-256 후 완료 마커를 작성한다. 선택적 운영 설정 tar.gz는 GPG recipient가 있을 때만 암호화하여 저장한다. Codex OAuth와 Chromium profile은 제외한다. 실패 이벤트가 운영 DB에 기록되며 성공/실패 요약은 HomePilot 상태 API의 `backup` 객체로 집계한다. 성공 이벤트의 크기와 시각은 제공하되 경로/체크섬은 노출하지 않는다. 예약 timer 예시는 `deploy/systemd/blogpilot-backup.timer`이며 daily 04:30 Asia/Seoul, 자동 파일 삭제 없음이다.
+
+`scripts/verify_restore.py`는 marker, hash, restored integrity, table counts, migration revision을 검증한다. 검증은 격리 복원이다. 운영 DB restore, systemd 설치 및 복호화 키 생성/보관은 수행하지 않는다. 자세한 절차는 [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md).
