@@ -175,7 +175,8 @@ See [Phase 9 report](PHASE_9_REPORT.md). No AI inference, Tistory publication, N
 - [x] Add admin controls and safe operations state for generation times, next run, state, and run history
 - [x] Add MockProvider selection-to-queue-to-review tests; real Codex inference remains 0
 - [x] Pass Trivy High/Critical 0 on the Phase 9-1 app image
-- [ ] Complete Gitleaks history scan and GitHub Actions after commit push approval
+- [x] Scan 43 Git commits with Gitleaks; no leaks found
+- [ ] Complete GitHub Actions after commit push approval
 - [ ] Confirm account-specific unattended Codex scope and usage/billing controls before any schedule activation
 
 Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No account setting, real AI request, PublicHub/Immich, Tistory publication, or Ubuntu server was changed.

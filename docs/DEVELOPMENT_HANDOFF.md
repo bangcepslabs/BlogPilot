@@ -1,4 +1,4 @@
-# 현재 인수인계 — Phase 9-1 예약 자동 대기열
+﻿# 현재 인수인계 — Phase 9-1 예약 자동 대기열
 
 ## 2026-12-21 현재 개발 상태
 
@@ -9,7 +9,7 @@
 - 기본 예약 생성과 계정 지원 확인은 모두 꺼져 있다. 켜려면 계정의 무인 사용 범위/과금 조건 확인, 별도 예약 설정, 기존 queue-worker 활성화를 모두 요구한다. 계정 잔여량을 앱에서 감지하지 않는다.
 - SQLite migration은 `0010_scheduled_generation`이다. 슬롯 idempotency, 선택 소재 이력, terminal 실패 사유를 보존하며 실패 소재는 다음 일정에서도 다시 선택하지 않는다.
 - 자동 큐는 기존 하루 2건 제한, 동시 실행 1건, auth/stale heartbeat 차단, no-retry 규칙을 재사용한다. 예약 경로는 Codex provider를 직접 호출하지 않는다.
-- Python 3.12 Docker의 전체 Pytest는 162 passed다. Ruff 전체 검사를 통과했다. Docker 테스트 context의 Windows 파일 모드 오탐은 Linux 검사 전 실행 비트를 정규화해 해소했다. 두 lock 파일 pip-audit는 모두 취약점 0건이고 배포 이미지 Trivy High/Critical도 0건이다. Gitleaks와 Actions는 push 전/후 최종 확인이 남아 있다.
+- Python 3.12 Docker의 전체 Pytest는 162 passed다. Ruff 전체 검사를 통과했다. Docker 테스트 context의 Windows 파일 모드 오탐은 Linux 검사 전 실행 비트를 정규화해 해소했다. 두 lock 파일 pip-audit는 모두 취약점 0건이고 배포 이미지 Trivy High/Critical도 0건이다. Gitleaks는 44개 커밋 이력에서 누출 0건이다. GitHub Actions는 push 승인 후 확인한다.
 - 실제 Codex 요청은 0회이며, 테스트 Mock만 호출한다. Ubuntu/NAS 배포, Tistory 저장/공개 발행, PublicHub, Immich는 변경하지 않았다.
 
 Phase 9-1 보고서: [PHASE_9_REPORT.md](PHASE_9_REPORT.md). GitHub push는 새 브랜치의 현재 커밋이 준비된 뒤 별도 승인을 받아야 한다.
@@ -276,3 +276,5 @@ Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature bran
 - Added `blogpilot-publisher` Xvfb wrapper and separate systemd unit with `Restart=no`; SSH tunnel / localhost-only VNC reauthentication steps are in [the Publisher guide](TISTORY_PUBLISHER_WORKER.md). No Ubuntu host or production database was touched.
 - The integrated fresh-article editor verification and Ubuntu systemd/Xvfb execution are pending. Real public publication and AI inference remain disabled. See [Phase 8-2 report](PHASE_8_2_REPORT.md) for verification once completed.
 - Follow-up on 2026-12-18: watch mode, admin controls, migration `0009_tistory_publisher_watch`, Xvfb/systemd example and blank-editor guard are implemented. The real isolated id 2 article passed title/body/format/category/tag verification; the browser stayed open and no second claim was made because the editor was unsaved. id 1 remains `PUBLISH_UNCERTAIN` and was not retried. On restart, the profile required manual Tistory login. Local suite 139 passed, Ruff and both pip-audit locks passed, Trivy archive scan showed 0 High/Critical. Commit `ff1525e` is on the feature branch; push and PR CI runs `50191828654` and `50191837174` passed, including Gitleaks. Ubuntu deployment/runtime validation remains pending. No article was saved or published.
+
+\r\n

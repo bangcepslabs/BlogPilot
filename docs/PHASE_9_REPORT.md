@@ -1,4 +1,4 @@
-# Phase 9 자동화 기반 보고서
+﻿# Phase 9 자동화 기반 보고서
 
 **기준 브랜치:** `feature/phase-8-2-tistory-playwright`
 **기준 커밋:** `a234dfa`
@@ -43,6 +43,8 @@ NAS 재부팅 자동 시작, 실제 서비스 재시작, 운영 백업 복원, �
 - Jinja 관리자 화면과 운영 상태 API는 생성 일정, 다음 실행, 예약 생성 활성화 및 작업 이력/실패 분류를 제공한다. 예약 AI 생성은 현재 개발 DB에서도 활성화하지 않았다.
 - 격리 테스트의 MockProvider는 queue 연결부터 검토 대기 저장을 확인하기 위한 모의 실행만 한다. 이 검증 중 실제 Codex 호출은 0회다.
 
-Phase 9-1 개발 검증: Python 3.12 Docker 기반 전체 Pytest **162 passed**, 브라우저 편집 화면 회귀 포함. Ruff 전체 검사 통과. Windows에서 만든 Docker 테스트 컨텍스트가 Linux 검사 시 파일 모드를 실행 가능으로 복사해 `EXE002` 오탐을 냈으므로 테스트 컨테이너 안에서 Python 소스의 실행 비트를 정상화한 뒤 전체 Ruff 검사를 실행했다. 두 lock 파일 pip-audit는 모두 취약점 0건이며, 배포 Docker 이미지의 Trivy High/Critical 취약점은 **0건**이다. Gitleaks 이력 검사와 GitHub Actions는 새 브랜치 push 승인 후 검증한다.
+Phase 9-1 개발 검증: Python 3.12 Docker 기반 전체 Pytest **162 passed**, 브라우저 편집 화면 회귀 포함. Ruff 전체 검사 통과. Windows에서 만든 Docker 테스트 컨텍스트가 Linux 검사 시 파일 모드를 실행 가능으로 복사해 `EXE002` 오탐을 냈으므로 테스트 컨테이너 안에서 Python 소스의 실행 비트를 정상화한 뒤 전체 Ruff 검사를 실행했다. 두 lock 파일 pip-audit는 모두 취약점 0건, 배포 Docker 이미지의 Trivy High/Critical 취약점은 **0건**, Gitleaks는 44개 커밋 이력에서 누출 0건이다. GitHub Actions는 새 브랜치 push 승인 후 확인한다.
 
 운영 NAS/DB 배포, 실제 Codex 추론, 사용량·과금 설정 조회, Tistory 입력/저장/공개 게시, PublicHub 및 Immich 변경은 수행하지 않았다. 계정 지원 범위가 확인될 때까지 예약 AI 스케줄은 비활성으로 유지한다.
+
+\r\n
