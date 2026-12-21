@@ -55,6 +55,8 @@ class SchedulerConfig(Base):
     collection_times: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["06:00", "18:00"])
     timezone: Mapped[str] = mapped_column(String(40), default="Asia/Seoul")
     ai_generation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    ai_generation_times: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["09:00"])
+    ai_generation_support_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     queue_worker_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
@@ -65,6 +67,7 @@ class ScheduledRun(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     idempotency_key: Mapped[str] = mapped_column(String(100))
     task_kind: Mapped[str] = mapped_column(String(40), index=True)
+    source_item_id: Mapped[int | None] = mapped_column(ForeignKey("source_items.id"), nullable=True)
     scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

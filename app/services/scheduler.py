@@ -12,6 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.records import ScheduledRun, SchedulerConfig, SourceItem
+from app.services.research.automation import (
+    recover_interrupted_generation_runs,
+    run_generation_once,
+)
 from app.services.research.feeds import collect_feeds
 from app.services.research.recommendations import recommendation_data
 from app.services.worker_safety import recover_interrupted_generation_jobs
@@ -157,43 +161,69 @@ class CollectionScheduler:
             with self.session_factory() as db:
                 recover_interrupted_generation_jobs(db)
                 recover_interrupted_collection_runs(db)
-                config = ensure_scheduler_config(db)
+                recover_interrupted_generation_runs(db)
+                ensure_scheduler_config(db)
                 db.commit()
-                times = list(config.collection_times)
-                enabled = config.collection_enabled
         except SQLAlchemyError:
             logger.warning("Collection scheduler stayed idle because the database schema is unavailable")
             self.scheduler.start()
             return
         self.scheduler.start()
-        self.refresh(enabled=enabled, collection_times=times)
+        self.refresh()
 
-    def refresh(self, *, enabled: bool | None = None, collection_times: list[str] | None = None) -> None:
-        if enabled is None or collection_times is None:
+    def refresh(
+        self,
+        *,
+        enabled: bool | None = None,
+        collection_times: list[str] | None = None,
+        ai_enabled: bool | None = None,
+        ai_times: list[str] | None = None,
+        ai_support_confirmed: bool | None = None,
+    ) -> None:
+        if any(value is None for value in (enabled, collection_times, ai_enabled, ai_times, ai_support_confirmed)):
             with self.session_factory() as db:
                 config = ensure_scheduler_config(db)
                 db.commit()
-                enabled = config.collection_enabled
-                collection_times = list(config.collection_times)
+                enabled = config.collection_enabled if enabled is None else enabled
+                collection_times = list(config.collection_times) if collection_times is None else collection_times
+                ai_enabled = config.ai_generation_enabled if ai_enabled is None else ai_enabled
+                ai_times = list(config.ai_generation_times) if ai_times is None else ai_times
+                ai_support_confirmed = (
+                    config.ai_generation_support_confirmed
+                    if ai_support_confirmed is None
+                    else ai_support_confirmed
+                )
         if not self.scheduler.running:
             return
         for job in self.scheduler.get_jobs():
-            if job.id.startswith("collection-"):
+            if job.id.startswith(("collection-", "generation-")):
                 self.scheduler.remove_job(job.id)
-        if not enabled:
-            return
-        for value in collection_times:
-            hour, minute = (int(part) for part in value.split(":"))
-            self.scheduler.add_job(
-                self._run_collection_slot,
-                trigger=CronTrigger(hour=hour, minute=minute, timezone=KST),
-                id=f"collection-{hour:02d}{minute:02d}",
-                kwargs={"slot": value},
-                replace_existing=True,
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=3600,
-            )
+        if enabled:
+            for value in collection_times or []:
+                hour, minute = (int(part) for part in value.split(":"))
+                self.scheduler.add_job(
+                    self._run_collection_slot,
+                    trigger=CronTrigger(hour=hour, minute=minute, timezone=KST),
+                    id=f"collection-{hour:02d}{minute:02d}",
+                    kwargs={"slot": value},
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=3600,
+                )
+        if ai_enabled and ai_support_confirmed:
+            for value in ai_times or []:
+                hour, minute = (int(part) for part in value.split(":"))
+                self.scheduler.add_job(
+                    self._run_generation_slot,
+                    trigger=CronTrigger(hour=hour, minute=minute, timezone=KST),
+                    id=f"generation-{hour:02d}{minute:02d}",
+                    kwargs={"slot": value},
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=60,
+                )
 
     def _run_collection_slot(self, *, slot: str) -> dict:
         now = datetime.now(KST)
@@ -207,6 +237,23 @@ class CollectionScheduler:
                 return {"status": "DISABLED"}
             db.commit()
             return run_collection_once(db, slot_key=slot_key, scheduled_for=scheduled_for)
+
+    def _run_generation_slot(self, *, slot: str) -> dict:
+        now = datetime.now(KST)
+        hour, minute = (int(part) for part in slot.split(":"))
+        scheduled_for = datetime.combine(now.date(), time(hour, minute), tzinfo=KST)
+        slot_key = f"generation:{now.date().isoformat()}:{slot}"
+        with self.session_factory() as db:
+            config = ensure_scheduler_config(db)
+            if (
+                not config.ai_generation_enabled
+                or not config.ai_generation_support_confirmed
+                or slot not in config.ai_generation_times
+            ):
+                db.rollback()
+                return {"status": "DISABLED"}
+            db.commit()
+            return run_generation_once(db, slot_key=slot_key, scheduled_for=scheduled_for)
 
     def shutdown(self) -> None:
         if self.scheduler.running:

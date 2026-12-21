@@ -30,3 +30,19 @@ Tistory 운영정책에는 공식 에디터의 브라우저 입력 자동화 허
 코드 테스트와 Chromium 브라우저 폼 회귀, Ruff, pip-audit, Gitleaks, Trivy, Compose 및 GitHub Actions push/PR 결과는 위에 기록했다. Ubuntu NAS에서의 systemd/Xvfb 실기동, 재부팅 및 백업 복원은 이 작업에서 검증하지 않았다. 기존 핫픽스의 heartbeat 기대 불일치는 반복 heartbeat 회귀 테스트로 보완했다.
 
 NAS 재부팅 자동 시작, 실제 서비스 재시작, 운영 백업 복원, 계정별 Codex 허용 사용량, 실제 계정 사용량 감지, Tistory 정책상 Playwright 허용 범위, 실제 게시 저장 및 공개 발행은 이번 개발 환경에서 검증하지 않는다. 작업 중 실제 Codex 추론, Tistory 저장·게시, 운영 배포는 실행하지 않는다.
+
+## Phase 9-1 — 일정 기반 자동 대기열 (2026-12-21)
+
+작업 브랜치는 `feature/phase-9-autonomous-pipeline`이며 기준은 Phase 8-3 문서 커밋 `e8cfbb2`다. 이번 구현은 기존 추천·중복 검사, `GenerationJob`, SQLite 예약 이력 및 Codex worker 안전 장치를 재사용한다.
+
+- SQLite migration `0010_scheduled_generation`은 생성 시각, 별도 계정 지원 확인, 명시적 지원 확인 상태와 예약 실행 소재 ID를 추가한다. 기존 예약/게시 데이터를 보존한다.
+- 관리자는 KST 기준 생성 시간을 최대 4개까지 설정할 수 있다. 예약 AI 생성과 계정 지원 확인 기본값은 모두 꺼져 있다. 실제 계정 사용량/요금제 확인 여부를 앱이 감지하지 못하므로 확인 전에는 스케줄을 켜지 않는다.
+- 예약 슬롯마다 최근 72시간 소재의 기존 추천 점수를 계산하고, URL/제목 중복, 유사 제목, 기존 게시글·생성 작업 및 이전 예약 시도 소재를 제외한 뒤 점수가 가장 높은 하나를 선택한다.
+- 선정한 소재 ID를 SQLite에 먼저 기록한다. 공식 출처 확인이나 큐 등록 중 실패·중단되어도 이후 슬롯에서 같은 소재를 다시 시도하지 않는다. 예약 실패 이유와 슬롯 결과는 `scheduled_runs`에 저장한다.
+- 큐 등록은 기존 승인 대기열만 사용한다. 자동 예약은 계정 지원 확인, 예약 설정 및 승인 큐 활성화가 모두 필요하다. worker heartbeat/auth 상태가 오래됐거나 인증이 만료되면 등록을 건너뛰고, 일일 요청 한도 2건 또는 이미 대기/실행 중인 승인 작업이 있으면 중단한다. 실제 Codex 호출은 이 경로에서 직접 수행하지 않는다.
+- Jinja 관리자 화면과 운영 상태 API는 생성 일정, 다음 실행, 예약 생성 활성화 및 작업 이력/실패 분류를 제공한다. 예약 AI 생성은 현재 개발 DB에서도 활성화하지 않았다.
+- 격리 테스트의 MockProvider는 queue 연결부터 검토 대기 저장을 확인하기 위한 모의 실행만 한다. 이 검증 중 실제 Codex 호출은 0회다.
+
+Phase 9-1 개발 검증: Python 3.12 Docker 기반 전체 Pytest **162 passed**, 브라우저 편집 화면 회귀 포함. Ruff 전체 검사 통과. Windows에서 만든 Docker 테스트 컨텍스트가 Linux 검사 시 파일 모드를 실행 가능으로 복사해 `EXE002` 오탐을 냈으므로 테스트 컨테이너 안에서 Python 소스의 실행 비트를 정상화한 뒤 전체 Ruff 검사를 실행했다. 두 lock 파일 pip-audit는 모두 취약점 0건이며, 배포 Docker 이미지의 Trivy High/Critical 취약점은 **0건**이다. Gitleaks 이력 검사와 GitHub Actions는 새 브랜치 push 승인 후 검증한다.
+
+운영 NAS/DB 배포, 실제 Codex 추론, 사용량·과금 설정 조회, Tistory 입력/저장/공개 게시, PublicHub 및 Immich 변경은 수행하지 않았다. 계정 지원 범위가 확인될 때까지 예약 AI 스케줄은 비활성으로 유지한다.

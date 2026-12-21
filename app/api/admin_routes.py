@@ -81,7 +81,7 @@ def _scheduler_data(request: Request, db: Session) -> dict:
     runs = list(
         db.scalars(
             select(ScheduledRun)
-            .where(ScheduledRun.task_kind == "collection")
+            .where(ScheduledRun.task_kind.in_(["collection", "generation"]))
             .order_by(ScheduledRun.started_at.desc())
             .limit(10)
         )
@@ -117,6 +117,10 @@ def _scheduler_data(request: Request, db: Session) -> dict:
     next_run = next_collection_time(
         list(config.collection_times), now=now, enabled=config.collection_enabled
     )
+    next_generation_run = next_collection_time(
+        list(config.ai_generation_times), now=now,
+        enabled=config.ai_generation_enabled and config.ai_generation_support_confirmed,
+    )
     def kst_iso(value: datetime | None) -> str | None:
         if value is None:
             return None
@@ -129,8 +133,15 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "timezone": "Asia/Seoul",
         "scheduler_running": bool(scheduler and scheduler.running),
         "next_collection_at": next_run.isoformat() if next_run else None,
-        "ai_generation_enabled": False,
-        "ai_generation_reason": "Official account support for unattended content generation is not confirmed",
+        "ai_generation_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
+        "ai_generation_times": list(config.ai_generation_times),
+        "ai_generation_support_confirmed": config.ai_generation_support_confirmed,
+        "next_generation_at": next_generation_run.isoformat() if next_generation_run else None,
+        "ai_generation_reason": (
+            "예약 생성은 명시 설정과 별도 대기열 활성화가 모두 필요하다"
+            if config.ai_generation_support_confirmed
+            else "계정의 무인 사용 범위와 과금 조건 확인 전에는 예약 생성이 비활성화된다"
+        ),
         "current_job": (
             {"id": current_job.id, "status": current_job.status} if current_job else None
         ),
@@ -151,6 +162,7 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "recent_runs": [
             {
                 "status": run.status,
+                "task_kind": run.task_kind,
                 "scheduled_for": kst_iso(run.scheduled_for),
                 "finished_at": kst_iso(run.finished_at),
                 "result_summary": run.result_summary,
@@ -813,7 +825,7 @@ def scheduler_settings(request: Request, db: Annotated[Session, Depends(get_db)]
 def update_scheduler_settings(
     request: Request, data: SchedulerUpdate, db: Annotated[Session, Depends(get_db)]
 ):
-    if data.ai_generation_enabled:
+    if data.ai_generation_enabled and not data.ai_generation_support_confirmed:
         raise HTTPException(
             status_code=409,
             detail="계정의 무인 Codex 사용 범위와 과금 설정을 확인할 때까지 예약 생성을 사용할 수 없다.",
@@ -822,11 +834,13 @@ def update_scheduler_settings(
     config.collection_enabled = data.collection_enabled
     config.collection_times = data.collection_times
     config.timezone = "Asia/Seoul"
-    config.ai_generation_enabled = False
+    config.ai_generation_enabled = data.ai_generation_enabled
+    config.ai_generation_times = data.ai_generation_times
+    config.ai_generation_support_confirmed = data.ai_generation_support_confirmed
     db.commit()
     scheduler = getattr(request.app.state, "collection_scheduler", None)
     if scheduler is not None:
-        scheduler.refresh(enabled=config.collection_enabled, collection_times=list(config.collection_times))
+        scheduler.refresh()
     return _scheduler_data(request, db)
 
 

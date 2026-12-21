@@ -1,6 +1,10 @@
 # BlogPilot
 
-## Phase 8-3 / Phase 9 current status (2026-12-21)
+## Phase 9-1 development status (2026-12-21)
+
+Development is underway on `feature/phase-9-autonomous-pipeline` from `e8cfbb2`. Phase 9-1 adds a KST generation schedule, one-source recommendation/duplicate filtering, durable slot history, and safe connection to the existing approved Codex queue. Scheduled AI remains disabled by default and requires a separate account-support confirmation, the schedule switch, and the existing queue-worker switch. The selector excludes previously attempted sources after a terminal failure, and daily (2) and concurrency (1) guards remain in force. Mock integration tests do not call Codex. Full validation results and boundaries are in [Phase 9 report](docs/PHASE_9_REPORT.md); current GitHub Actions are pending push approval.
+
+## Phase 8-3 / Phase 9 baseline status (2026-12-21)
 
 Phase 8-3 stabilization is complete on `feature/phase-8-2-tistory-playwright` at `c3e21b2`. It hardens the attended Tistory Publisher and Phase 9 automation boundaries without changing the Ubuntu NAS. The Publisher keeps Chromium sandboxing, private Xauthority on Xvfb, bounded systemd failure restarts, category/tag readback, and a safe status summary. Article HTML exports de-duplicate official source links and article previews link to edit and publication management. Push CI [50700576348](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700576348) and PR CI [50700582457](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700582457) passed, including 154 tests, Gitleaks, pip-audit, Ruff, Compose, image build, and Trivy High/Critical 0. See [Phase 8-3 report](docs/PHASE_8_3_REPORT.md), [Phase 9 report](docs/PHASE_9_REPORT.md), [Publisher worker guide](docs/TISTORY_PUBLISHER_WORKER.md), and [Ubuntu operations guide](docs/UBUNTU_OPERATIONS.md).
 

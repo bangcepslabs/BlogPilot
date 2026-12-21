@@ -165,3 +165,17 @@ See [Phase 8-3 report](PHASE_8_3_REPORT.md). The actual Tistory save and public 
 - [ ] Verify NAS reboot recovery, systemd service behavior, and restore of the NAS backup before any operation deployment
 
 See [Phase 9 report](PHASE_9_REPORT.md). No AI inference, Tistory publication, NAS deployment, PublicHub change, or Immich change was performed in the development checkout.
+
+## Phase 9-1 — scheduled source-to-queue automation
+
+- [x] Add a separate KST AI-generation schedule with up to four configurable times; keep it disabled by default and require explicit account-support confirmation
+- [x] Select one highest-scored source from the last 72 hours and exclude exact/normalized/similar duplicates, existing articles, generation jobs, and previously attempted schedule sources
+- [x] Persist idempotent run results, selected source IDs, and terminal failure reasons; do not retry a failed slot or source
+- [x] Connect the selection to the existing approved Codex queue; retain daily limit 2, single-job concurrency, stale/auth heartbeat stops, and queue master switch
+- [x] Add admin controls and safe operations state for generation times, next run, state, and run history
+- [x] Add MockProvider selection-to-queue-to-review tests; real Codex inference remains 0
+- [x] Pass Trivy High/Critical 0 on the Phase 9-1 app image
+- [ ] Complete Gitleaks history scan and GitHub Actions after commit push approval
+- [ ] Confirm account-specific unattended Codex scope and usage/billing controls before any schedule activation
+
+Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No account setting, real AI request, PublicHub/Immich, Tistory publication, or Ubuntu server was changed.

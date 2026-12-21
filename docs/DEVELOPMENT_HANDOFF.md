@@ -1,4 +1,20 @@
-# 현재 인수인계 — Phase 8-3 안정화 및 Phase 9 기반
+# 현재 인수인계 — Phase 9-1 예약 자동 대기열
+
+## 2026-12-21 현재 개발 상태
+
+- 작업 경로: `G:\Bang\BlogPilot`
+- 현재 브랜치: `feature/phase-9-autonomous-pipeline`
+- 시작 기준: Phase 8-3 문서 커밋 `e8cfbb2`
+- Phase 9-1은 기존 추천 점수/중복 검사를 활용해 KST 예약 시각에 최근 72시간 소재 하나를 선택하고, 기존 Codex 승인 큐에 등록한다. 관리 화면에 예약 시각/다음 시각/실행 이력을 제공한다.
+- 기본 예약 생성과 계정 지원 확인은 모두 꺼져 있다. 켜려면 계정의 무인 사용 범위/과금 조건 확인, 별도 예약 설정, 기존 queue-worker 활성화를 모두 요구한다. 계정 잔여량을 앱에서 감지하지 않는다.
+- SQLite migration은 `0010_scheduled_generation`이다. 슬롯 idempotency, 선택 소재 이력, terminal 실패 사유를 보존하며 실패 소재는 다음 일정에서도 다시 선택하지 않는다.
+- 자동 큐는 기존 하루 2건 제한, 동시 실행 1건, auth/stale heartbeat 차단, no-retry 규칙을 재사용한다. 예약 경로는 Codex provider를 직접 호출하지 않는다.
+- Python 3.12 Docker의 전체 Pytest는 162 passed다. Ruff 전체 검사를 통과했다. Docker 테스트 context의 Windows 파일 모드 오탐은 Linux 검사 전 실행 비트를 정규화해 해소했다. 두 lock 파일 pip-audit는 모두 취약점 0건이고 배포 이미지 Trivy High/Critical도 0건이다. Gitleaks와 Actions는 push 전/후 최종 확인이 남아 있다.
+- 실제 Codex 요청은 0회이며, 테스트 Mock만 호출한다. Ubuntu/NAS 배포, Tistory 저장/공개 발행, PublicHub, Immich는 변경하지 않았다.
+
+Phase 9-1 보고서: [PHASE_9_REPORT.md](PHASE_9_REPORT.md). GitHub push는 새 브랜치의 현재 커밋이 준비된 뒤 별도 승인을 받아야 한다.
+
+---
 
 ## 최종 검증 (2026-12-21)
 

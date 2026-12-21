@@ -42,12 +42,42 @@ def test_next_collection_time_uses_kst_and_moves_to_next_day_at_slot():
     assert local_usage_date(datetime(2026, 12, 16, 15, 30, tzinfo=UTC)) == "2026-12-17"
 
 
-def test_admin_can_configure_collection_schedule_without_unlocking_ai(client):
+def test_scheduler_registers_generation_jobs_only_after_both_gates(db_session_factory):
+    async def scenario():
+        scheduler = CollectionScheduler(db_session_factory)
+        scheduler.start()
+        try:
+            assert not any(job.id.startswith("generation-") for job in scheduler.scheduler.get_jobs())
+            with db_session_factory() as db:
+                config = ensure_scheduler_config(db)
+                config.ai_generation_enabled = True
+                config.ai_generation_support_confirmed = False
+                config.ai_generation_times = ["09:15"]
+                db.commit()
+            scheduler.refresh()
+            assert not any(job.id.startswith("generation-") for job in scheduler.scheduler.get_jobs())
+
+            with db_session_factory() as db:
+                config = ensure_scheduler_config(db)
+                config.ai_generation_support_confirmed = True
+                db.commit()
+            scheduler.refresh()
+            generation_jobs = [job for job in scheduler.scheduler.get_jobs() if job.id.startswith("generation-")]
+            assert [job.id for job in generation_jobs] == ["generation-0915"]
+            assert generation_jobs[0].max_instances == 1
+        finally:
+            scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_admin_configures_collection_and_ai_schedule_with_explicit_support_confirmation(client):
     initial = client.get("/api/v1/admin/scheduler")
     assert initial.status_code == 200
     assert initial.json()["collection_times"] == ["06:00", "18:00"]
     assert initial.json()["collection_enabled"] is False
     assert initial.json()["ai_generation_enabled"] is False
+    assert initial.json()["ai_generation_support_confirmed"] is False
 
     updated = client.put(
         "/api/v1/admin/scheduler",
@@ -70,13 +100,29 @@ def test_admin_can_configure_collection_schedule_without_unlocking_ai(client):
     assert rejected.status_code == 409
     assert client.get("/api/v1/admin/scheduler").json()["ai_generation_enabled"] is False
 
+    enabled = client.put(
+        "/api/v1/admin/scheduler",
+        json={
+            "collection_enabled": True,
+            "collection_times": ["05:30", "17:45"],
+            "ai_generation_enabled": True,
+            "ai_generation_times": ["09:15"],
+            "ai_generation_support_confirmed": True,
+        },
+    )
+    assert enabled.status_code == 200
+    assert enabled.json()["ai_generation_enabled"] is True
+    assert enabled.json()["ai_generation_times"] == ["09:15"]
+    assert enabled.json()["next_generation_at"] is not None
+
 
 def test_operations_page_shows_collection_and_ai_schedules_separately(client):
     response = client.get("/operations")
     assert response.status_code == 200
     assert "수집 예약 활성화" in response.text
-    assert "자동 생성 활성화 (항상 비활성화)" in response.text
-    assert "id=\"ai-generation-enabled\" type=\"checkbox\" disabled" in response.text
+    assert "예약 생성 활성화" in response.text
+    assert "계정의 무인 사용 지원 범위와 과금 조건을 확인했다" in response.text
+    assert "id=\"ai-generation-enabled\" type=\"checkbox\"" in response.text
     assert "Codex worker 상태: 오프라인" in response.text
     assert "오늘 예약 요청: 0/2" in response.text
 
@@ -101,6 +147,20 @@ def test_collection_schedule_rejects_invalid_times(client, times):
     response = client.put(
         "/api/v1/admin/scheduler",
         json={"collection_enabled": True, "collection_times": times},
+    )
+    assert response.status_code == 422
+
+
+def test_enabled_generation_schedule_requires_at_least_one_time(client):
+    response = client.put(
+        "/api/v1/admin/scheduler",
+        json={
+            "collection_enabled": False,
+            "collection_times": ["06:00"],
+            "ai_generation_enabled": True,
+            "ai_generation_times": [],
+            "ai_generation_support_confirmed": True,
+        },
     )
     assert response.status_code == 422
 

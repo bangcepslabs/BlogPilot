@@ -29,14 +29,20 @@
       <div class="border rounded p-3 mb-3 bg-light">
         <h3 class="h6">예약 AI 생성</h3>
         <div class="form-check form-switch">
-          <input class="form-check-input" id="ai-generation-enabled" type="checkbox" disabled aria-describedby="ai-lock-reason">
-          <label class="form-check-label" for="ai-generation-enabled">자동 생성 활성화 (항상 비활성화)</label>
+          <input class="form-check-input" id="ai-generation-enabled" type="checkbox" {% if schedule.ai_generation_enabled %}checked{% endif %} aria-describedby="ai-lock-reason">
+          <label class="form-check-label" for="ai-generation-enabled">예약 생성 활성화</label>
         </div>
-        <p id="ai-lock-reason" class="form-text mb-0">{{ schedule.ai_generation_reason }}. 수동 Codex worker 실행만 사용할 수 있다.</p>
+        <div class="row g-2 mt-1 mb-2">{% for index in range(4) %}<div class="col-auto"><label class="form-label" for="ai-time-{{ index }}">생성 시간 {{ index + 1 }}</label><input class="form-control ai-schedule-time" id="ai-time-{{ index }}" type="time" value="{{ schedule.ai_generation_times[index] if index < schedule.ai_generation_times|length else '' }}"></div>{% endfor %}</div>
+        <div class="form-check">
+          <input class="form-check-input" id="ai-support-confirmed" type="checkbox" {% if schedule.ai_generation_support_confirmed %}checked{% endif %}>
+          <label class="form-check-label" for="ai-support-confirmed">계정의 무인 사용 지원 범위와 과금 조건을 확인했다</label>
+        </div>
+        <p id="ai-lock-reason" class="form-text mb-0">{{ schedule.ai_generation_reason }}. 예약 생성은 기존 승인 큐와 별도 Worker가 켜져 있어야 한다. 기본값은 비활성화다.</p>
       </div>
       <button class="btn btn-primary" type="submit">수집 예약 저장</button>
       <span class="ms-3 small text-secondary">스케줄러: {% if schedule.scheduler_running %}실행 중{% else %}중지{% endif %}</span>
-      <span class="ms-3 small text-secondary">다음 실행: {{ schedule.next_collection_at or '예약 없음' }}</span>
+      <span class="ms-3 small text-secondary">다음 수집: {{ schedule.next_collection_at or '예약 없음' }}</span>
+      <span class="ms-3 small text-secondary">다음 생성: {{ schedule.next_generation_at or '비활성화' }}</span>
     </form>
   </div></section>
   <section class="card mb-4"><div class="card-body">
@@ -50,7 +56,7 @@
   </div></section>
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">승인된 작업 자동 대기열</h2>
-    <p>자동 처리와 수동 one-shot 실행은 별개다. 자동 대기열은 전체 중지 상태가 기본이며, 각 생성 요청도 관리자가 별도 승인해야 한다. 승인된 작업은 한 번만 실행하고 실패하거나 결과가 불명확하면 재시도하지 않는다. Codex 사용량·계정 조건을 확인한 경우에만 자동 처리를 재개한다. 예약 AI 생성은 계속 비활성화한다.</p>
+    <p>수동 생성 요청은 요청별 관리자 승인이 필요하다. 예약 생성은 계정 지원 범위 확인, 예약 활성화, 승인 큐 활성화를 모두 요구하며 기본값은 비활성화다. Codex 사용량은 하루 2건, 동시 실행은 1건으로 제한한다. 실패하거나 결과가 불명확한 요청은 재시도하지 않는다.</p>
     <form id="worker-control-form" class="form-check form-switch">
       <input type="hidden" class="csrf-token" value="{{ csrf_token }}">
       <input class="form-check-input" id="queue-worker-enabled" type="checkbox" {% if schedule.queue_worker_enabled %}checked{% endif %}>
@@ -69,8 +75,8 @@
   <section class="card"><div class="card-body">
     <h2 class="h5">최근 실행 이력</h2>
     <div class="table-responsive"><table class="table table-sm align-middle">
-      <thead><tr><th>상태</th><th>예정 시간</th><th>결과</th><th>오류 분류</th></tr></thead>
-      <tbody>{% for run in schedule.recent_runs %}<tr><td>{{ run.status|status_ko }}</td><td>{{ run.scheduled_for }}</td><td>{{ run.result_summary }}</td><td>{{ run.error or '없음' }}</td></tr>{% else %}<tr><td colspan="4">실행 이력이 없다.</td></tr>{% endfor %}</tbody>
+      <thead><tr><th>작업 종류</th><th>상태</th><th>예정 시간</th><th>결과</th><th>오류 분류</th></tr></thead>
+      <tbody>{% for run in schedule.recent_runs %}<tr><td>{{ '소재 수집' if run.task_kind == 'collection' else '예약 생성' }}</td><td>{{ run.status|status_ko }}</td><td>{{ run.scheduled_for }}</td><td>{{ run.result_summary }}</td><td>{{ run.error or '없음' }}</td></tr>{% else %}<tr><td colspan="5">실행 이력이 없다.</td></tr>{% endfor %}</tbody>
     </table></div>
   </div></section>
 </main>
@@ -86,7 +92,9 @@ document.querySelector('#schedule-form').addEventListener('submit', async event 
       body: JSON.stringify({
         collection_enabled: document.querySelector('#collection-enabled').checked,
         collection_times: collectionTimes,
-        ai_generation_enabled: false
+        ai_generation_enabled: document.querySelector('#ai-generation-enabled').checked,
+        ai_generation_times: [...document.querySelectorAll('.ai-schedule-time')].map(field => field.value).filter(Boolean),
+        ai_generation_support_confirmed: document.querySelector('#ai-support-confirmed').checked
       })
     });
     if (!response.ok) throw new Error((await response.json()).detail || '예약 설정을 저장하지 못했다.');
