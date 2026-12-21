@@ -229,6 +229,7 @@ def record_publication_result(
     *,
     outcome: str,
     publication_url: str = "",
+    published_title: str = "",
     details: str = "",
 ) -> PublicationStatus:
     try:
@@ -262,12 +263,20 @@ def record_publication_result(
         if legacy_duplicate is not None:
             raise PublicationBlocked("기존 티스토리 게시글에 등록된 URL이다.")
         article.publication_url = publication_url
+        if not published_title.strip() or published_title.strip().casefold() != article.title.strip().casefold():
+            raise PublicationBlocked("공개 페이지에서 확인한 제목이 게시글 제목과 일치해야 한다.")
+        if article.publication_status == PublicationStatus.PUBLISHED.value:
+            raise PublicationBlocked("이미 완료로 기록된 게시글이다.")
+        article.published_title = published_title.strip()[:500]
+        article.publication_confirmed_at = datetime.now(UTC)
     else:
         if not details.strip():
             raise PublicationBlocked("실패 또는 결과 불명확의 이유를 기록해야 한다.")
         if len(details) > 1000:
             raise PublicationBlocked("결과 설명은 1,000자 이하여야 한다.")
         article.publication_url = None
+        article.published_title = None
+        article.publication_confirmed_at = None
     article.publication_status = result.value
     url_detail = f"공개 URL 확인: {publication_url}" if result == PublicationStatus.PUBLISHED else ""
     _append_log(db, article, result, " ".join(part for part in (details.strip(), url_detail) if part))

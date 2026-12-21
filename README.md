@@ -164,3 +164,7 @@ The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TIS
 ## Phase 9-3 — 파이프라인 및 Publisher 연계
 
 검토·승인, 관리자 원문 대조, 자동 검증 상태와 Publisher 대기 흐름을 연결한다. 자동 Publisher 대기열 스위치는 기본 비활성화이며 전역 자동화 일시 중지와 게시글 단계 조회 API를 추가한다. 실행/검증 결과는 [Phase 9-3 보고서](docs/PHASE_9_3_REPORT.md)에 기록한다.
+
+## Phase 9-4 — 공개 발행 결과 확인
+
+발행 완료 기록은 이제 HTTPS 티스토리 공개 URL을 조회하고 리다이렉트 대상, 응답 형식, 로그인/접근 제한, 삭제·비공개 표시 및 공개 페이지 제목을 확인한 뒤 저장한다. HTTP(S) 임의 도메인과 내부 주소는 허용하지 않으며, 제목이 다르거나 근거가 없으면 성공 처리하지 않는다. 게시 제목과 관리자 확인 시각은 별도 필드로 저장한다. 실제 게시 확인은 [Phase 9-4 보고서](docs/PHASE_9_4_REPORT.md)에 기록한다.

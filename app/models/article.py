@@ -40,6 +40,8 @@ class Article(Base):
     )
     publication_status: Mapped[str] = mapped_column(String(40), default="NOT_PUBLISHED")
     publication_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    published_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    publication_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fact_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

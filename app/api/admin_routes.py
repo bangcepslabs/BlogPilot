@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import or_, select, update
@@ -51,6 +52,7 @@ from app.services.publishing import (
     record_publication_result,
     safe_citations_html,
 )
+from app.services.publishing.verification import verify_publication
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
     WORKER_STATUS_MAX_AGE_SECONDS,
@@ -690,11 +692,16 @@ def save_tistory_result(
     db: Session = Depends(get_db),  # noqa: B008
 ):
     article = _get_article(db, article_id)
+    published_title = ""
     try:
+        if outcome == PublicationStatus.PUBLISHED.value:
+            verified = verify_publication(publication_url, article.title)
+            publication_url, published_title = verified.url, verified.title
         record_publication_result(
-            db, article, outcome=outcome, publication_url=publication_url, details=details
+            db, article, outcome=outcome, publication_url=publication_url,
+            published_title=published_title, details=details
         )
-    except PublicationBlocked as exc:
+    except (PublicationBlocked, ValueError, httpx.HTTPError) as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     db.execute(

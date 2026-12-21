@@ -290,3 +290,9 @@ Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature bran
 `SchedulerConfig`에 `publisher_auto_queue_enabled` 및 `automation_paused`가 추가되고 migration `0011_publisher_pipeline`으로 반영한다. 기본값은 모두 false다. `PUT /api/v1/admin/pipeline/control`은 이 두 관리자 설정을 변경하며 `GET /api/v1/admin/pipeline`은 최근 게시글 단계와 자동 연결 상태를 읽기 전용으로 반환한다. 승인/관리자 원문 대조 시 자동 연결은 스위치가 켜져 있을 때만 수행한다. 자동 검증 실패 상태, 미승인, 삭제, 기존 publication 상태는 연결하지 않는다.
 
 이번 단계에서 실제 AI, Tistory 발행 및 운영 배포는 수행하지 않는다. 테스트와 CI 결과는 [Phase 9-3 보고서](PHASE_9_3_REPORT.md)에 적는다.
+
+## Phase 9-4 인수인계
+
+마이그레이션 `0012_publication_confirmation`은 articles에 `published_title`과 `publication_confirmed_at`을 추가한다. 관리자 결과 폼의 `PUBLISHED` 입력은 `app/services/publishing/verification.py`로 URL을 제한하고 페이지를 조회한다. 3xx는 최대 4회, 매 단계 `*.tistory.com` HTTPS 범위를 확인하며, 로그인/404/비공개·삭제 표시, 비 HTML/큰 응답, 제목 불일치는 거부한다. 증거가 확인된 이후 기존 `record_publication_result()`가 URL 중복 검사와 완료 기록을 수행한다. 자동 발행은 추가하지 않았다.
+
+Mock HTTP fixture와 기존 Publisher 회귀 결과를 [Phase 9-4 보고서](PHASE_9_4_REPORT.md)에 적는다. 운영 DB에 migration을 적용하거나 실제 티스토리 공개 글을 확인하지 않는다.

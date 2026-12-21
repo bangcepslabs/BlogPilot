@@ -188,3 +188,7 @@ Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No accou
 ## Phase 9-3
 
 기존 상태 모델을 활용한 관리자 파이프라인 상태 API, 기본 비활성 Publisher 자동 연결 설정, 전체 자동화 일시 중지 설정을 추가했다. 자동 Publisher 연결은 승인과 관리자 원문 대조가 모두 기록되고 검증 실패가 없을 때만 시도한다. [Phase 9-3 보고서](PHASE_9_3_REPORT.md)를 참조한다.
+
+## Phase 9-4
+
+공개 URL을 제한적으로 조회하고 제목 일치를 확인한 경우에만 게시 완료로 기록한다. 대상은 HTTPS `*.tistory.com`이며 리다이렉트마다 도메인을 재검사한다. 미확인·로그인 페이지·제목 불일치는 성공으로 기록하지 않는다. [Phase 9-4 보고서](PHASE_9_4_REPORT.md)를 참조한다.

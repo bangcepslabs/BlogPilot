@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -12,6 +13,15 @@ from app.services.publishing import (
     PublicationStatus,
     prepare_manual_publication,
 )
+from app.services.publishing.verification import VerifiedPublication, verify_publication
+
+
+@pytest.fixture(autouse=True)
+def mock_publication_verifier(monkeypatch):
+    monkeypatch.setattr(
+        "app.api.admin_routes.verify_publication",
+        lambda url, title: VerifiedPublication(url=url, title=title),
+    )
 
 
 def _article(db, *, status=ArticleStatus.APPROVED, fact_checked=False, body=None):
@@ -190,6 +200,8 @@ def test_published_state_requires_url_and_is_persisted(client, db_session_factor
         assert article is not None
         assert article.publication_status == PublicationStatus.PUBLISHED.value
         assert article.publication_url == "https://myblog.tistory.com/123"
+        assert article.published_title == article.title
+        assert article.publication_confirmed_at is not None
         events = list(db.scalars(select(PublicationLog).where(PublicationLog.article_id == article_id)))
         assert [event.outcome for event in events] == ["PUBLISHED"]
         assert events[0].created_at is not None
@@ -299,6 +311,29 @@ def test_existing_legacy_post_url_cannot_be_recorded_as_new_publish(client, db_s
         },
     )
     assert response.status_code == 422
+
+
+def test_public_page_verification_checks_title_redirect_and_rejects_ssrf():
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, request=request, headers={"content-type": "text/html"},
+        text="<html><title>Verified article</title></html>",
+    ))
+    with httpx.Client(transport=transport) as client:
+        result = verify_publication("https://myblog.tistory.com/123", "Verified article", client=client)
+        assert result.title == "Verified article"
+        with pytest.raises(ValueError, match="티스토리"):
+            verify_publication("https://127.0.0.1/admin", "Verified article", client=client)
+
+
+def test_public_page_verification_rejects_login_and_title_mismatch():
+    with (
+        httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, request=request, headers={"content-type": "text/html"},
+            text="<html><title>Login</title></html>",
+        ))) as client,
+        pytest.raises(ValueError),
+    ):
+        verify_publication("https://myblog.tistory.com/123", "Verified article", client=client)
 
 
 def test_existing_tistory_title_is_warned_without_automatic_removal(client, db_session_factory):
