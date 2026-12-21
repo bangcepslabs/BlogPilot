@@ -16,3 +16,7 @@
 - 운영 DB migration, 실제 Playwright 브라우저 입력, 로그인 만료 및 unsaved editor 연속 작업은 이번 개발 머신에서 실행하지 않았다. 기존 Worker claim 안전장치가 단일 claim과 불확실 자동 재시도 차단을 담당한다.
 
 실제 Playwright fixture 기반 입력 테스트는 기존 Publisher 테스트를 회귀 실행했으며, 이 단계에서 추가한 신규 테스트는 Mock API 및 SQLite fixture다. 전체 단계 타이밍 이력과 외부 편집기의 로그인 상태는 기존 publication logs 및 worker heartbeat로 표시하고 상세 원문 단계 추적을 추가하지 않았다.
+
+## GitHub Actions
+
+Commit `bc7401ecebb621fbd70e817803b66d6026bb1bc0`를 feature 브랜치에 push했다. Actions run [50729433801](https://github.com/bangcepslabs/BlogPilot/actions/runs/50729433801)이 Gitleaks, 두 pip-audit, Ruff, Linux worker entrypoint, Pytest, Compose, Docker build 및 Trivy 검사를 통과했다. Checkout/setup-python의 Node.js 20 deprecation 안내만 표시됐다. main 병합과 운영 배포는 하지 않았다.
