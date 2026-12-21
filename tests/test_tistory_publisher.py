@@ -41,6 +41,10 @@ def test_mock_publisher_renders_safe_formatted_html(db_session_factory):
         assert "<h2>서식 유지</h2>" in prepared.body_html
         assert "<strong>굵게</strong>" in prepared.body_html
         assert "<table>" in prepared.body_html
+        assert "<thead>" not in prepared.body_html
+        assert "<th>" not in prepared.body_html
+        assert "<td><strong>항목</strong></td>" in prepared.body_html
+        assert "<td><strong>값</strong></td>" in prepared.body_html
         assert "<pre><code>" in prepared.body_html
         assert '<a href="https://example.com/docs"' in prepared.body_html
         assert "<script>" not in prepared.body_html
@@ -49,6 +53,28 @@ def test_mock_publisher_renders_safe_formatted_html(db_session_factory):
         assert "잘못된 링크</li>" in bad_source.body_html
         assert 'href="https://["' not in bad_source.body_html
         assert article.publication_status == PublicationStatus.PUBLISH_PENDING.value
+
+
+def test_publisher_deduplicates_official_citations_against_body_and_each_other(db_session_factory):
+    from app.services.publishing import _body_with_citations
+
+    with db_session_factory() as db:
+        article = _article(
+            db,
+            body="본문의 [공식 문서](https://example.com/docs?utm_source=article)를 확인한다.",
+        )
+        rendered = _body_with_citations(
+            article,
+            [
+                "공식 문서 | https://example.com/docs",
+                "중복 링크 | https://EXAMPLE.com/docs/?utm_campaign=source",
+                "별도 문서 | https://example.com/other",
+            ],
+        )
+
+    assert rendered.count('href="https://example.com/docs?utm_source=article"') == 1
+    assert rendered.count('href="https://example.com/other"') == 1
+    assert "<h2>공식 출처</h2>" in rendered
 
 
 def test_manual_publisher_requires_approval_and_explicit_fact_check(db_session_factory):

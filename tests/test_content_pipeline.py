@@ -110,7 +110,7 @@ def test_manual_source_rejects_non_official_host_and_duplicate(client):
         "source_name": FEEDS[0].name,
         "title": "Microsoft official security update",
         "url": "https://www.microsoft.com/en-us/security/blog/2026/12/15/example/",
-        "published_at": "2026-12-15T12:00:00Z",
+        "published_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
         "summary": "Official source summary",
         "category": "security",
     }

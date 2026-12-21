@@ -176,6 +176,27 @@ def test_article_editor_exposes_formatted_copy_and_korean_statuses(client, db_se
     assert "독립 스크롤" in page.text
 
 
+def test_article_preview_has_edit_and_publication_management_actions(client, db_session_factory):
+    from datetime import UTC, datetime
+
+    with db_session_factory() as db:
+        article = Article(
+            title="미리보기 관리 버튼 테스트",
+            body="검토할 본문",
+            status=ArticleStatus.APPROVED,
+            fact_checked_at=datetime.now(UTC),
+        )
+        db.add(article)
+        db.commit()
+        article_id = article.id
+
+    response = client.get(f"/articles/{article_id}")
+    assert response.status_code == 200
+    assert f'href="/articles/{article_id}/edit"' in response.text
+    assert f'action="/articles/{article_id}/tistory/prepare"' in response.text
+    assert "게시글 편집" in response.text and "티스토리 작성 준비" in response.text
+
+
 def test_status_labels_preserve_api_values(client, db_session_factory):
     with db_session_factory() as db:
         article = Article(title="Status label test", status=ArticleStatus.REVIEW_PENDING)

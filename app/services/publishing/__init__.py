@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import enum
+import html
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -42,7 +45,29 @@ class Publisher(Protocol):
 
 
 def _body_with_citations(article: Article, citations: list[str]) -> str:
-    body_html = markdown_to_safe_html(article.body)
+    body_html = _tistory_compatible_html(markdown_to_safe_html(article.body))
+    return body_html + safe_citations_html(citations, existing_html=body_html)
+
+
+class _HrefCollector(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.urls: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "a":
+            return
+        href = dict(attrs).get("href") or ""
+        normalized = normalize_url(html.unescape(href))
+        if normalized:
+            self.urls.add(normalized)
+
+
+def safe_citations_html(citations: list[str], *, existing_html: str = "") -> str:
+    """Render unique safe citations, omitting links already present in body HTML."""
+    links = _HrefCollector()
+    links.feed(existing_html)
+    seen_urls = set(links.urls)
     safe_citations = []
     for citation in citations:
         label, separator, url = citation.partition(" | ")
@@ -53,19 +78,40 @@ def _body_with_citations(article: Article, citations: list[str]) -> str:
         if (
             not separator
             or parsed is None
-            or parsed.scheme.lower() not in {"https", "http"}
+            or parsed.scheme.lower() != "https"
             or not parsed.hostname
             or parsed.username
             or parsed.password
         ):
-            safe_citations.append(f"<li>{_escape(label)}</li>")
+            safe_citations.append(f"<li>{_escape(label if separator else citation)}</li>")
             continue
+        normalized = normalize_url(url)
+        if normalized and normalized in seen_urls:
+            continue
+        if normalized:
+            seen_urls.add(normalized)
         safe_citations.append(
             f'<li><a href="{_escape(url)}" rel="noopener noreferrer">{_escape(label)}</a></li>'
         )
     if safe_citations:
-        body_html += "\n<h2>공식 출처</h2>\n<ul>" + "".join(safe_citations) + "</ul>"
-    return body_html
+        return "\n<h2>공식 출처</h2>\n<ul>" + "".join(safe_citations) + "</ul>"
+    return ""
+
+
+def _tistory_compatible_html(body_html: str) -> str:
+    """Use table cells supported by the observed Tistory basic-editor paste DOM."""
+    def convert_header(match: re.Match[str]) -> str:
+        header_cells = re.sub(
+            r"<th>(.*?)</th>", r"<td><strong>\1</strong></td>", match.group(1), flags=re.DOTALL
+        )
+        return f"<tbody><tr>{header_cells}</tr>"
+
+    return re.sub(
+        r"<thead><tr>(.*?)</tr></thead><tbody>",
+        convert_header,
+        body_html,
+        flags=re.DOTALL,
+    )
 
 
 def _escape(value: str) -> str:
@@ -235,3 +281,26 @@ def mark_fact_checked(db: Session, article: Article) -> None:
     if has_source is None:
         raise PublicationBlocked("공식 출처를 등록한 후 원문을 대조한다.")
     article.fact_checked_at = datetime.now(UTC)
+
+
+def queue_direct_editor_entry(db: Session, article: Article) -> None:
+    """Queue exactly one attended Playwright run for an approved, fact-checked post."""
+    if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
+        raise PublicationBlocked("관리자 승인과 원문 대조 확인이 필요하다.")
+    if article.deleted_at is not None:
+        raise PublicationBlocked("삭제된 게시글은 에디터로 보낼 수 없다.")
+    if article.publication_status != PublicationStatus.PUBLISH_PENDING.value:
+        raise PublicationBlocked("게시글 작성 준비를 하고 이전 입력 결과를 먼저 확인한다.")
+    if db.scalar(
+        select(Article.id)
+        .where(Article.publication_status == PublicationStatus.PUBLISHING.value)
+        .limit(1)
+    ) is not None:
+        raise PublicationBlocked("다른 티스토리 에디터 입력 요청이 대기 또는 실행 중이다.")
+    article.publication_status = PublicationStatus.PUBLISHING.value
+    _append_log(
+        db,
+        article,
+        PublicationStatus.PUBLISHING,
+        "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish",
+    )

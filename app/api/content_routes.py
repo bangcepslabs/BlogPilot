@@ -182,7 +182,7 @@ def source_list(
 def source_detail(item_id: int, db: Annotated[Session, Depends(get_db)]):
     item = db.get(SourceItem, item_id)
     if item is None:
-        raise HTTPException(status_code=404, detail="Source item not found")
+        raise HTTPException(status_code=404, detail="소재를 찾을 수 없다.")
     return _source_data(item, db)
 
 
@@ -195,10 +195,10 @@ def source_collect(db: Annotated[Session, Depends(get_db)]):
 def add_manual_source(data: ManualSourceCreate, db: Annotated[Session, Depends(get_db)]):
     url = str(data.url)
     if not _approved_manual_source(data.source_name, url):
-        raise HTTPException(status_code=422, detail="Source host must match a configured official source")
+        raise HTTPException(status_code=422, detail="등록된 공식 출처 도메인만 소재로 추가할 수 있다.")
     normalized_url = normalize_url(url)
     if any(normalize_url(existing) == normalized_url for existing in db.scalars(select(SourceItem.url))):
-        raise HTTPException(status_code=409, detail="This source URL has already been collected")
+        raise HTTPException(status_code=409, detail="이미 수집한 원본 URL이다.")
     item = SourceItem(
         source_name=data.source_name,
         title=data.title.strip(),
@@ -219,9 +219,9 @@ def add_legacy_post(data: LegacyPostCreate, db: Annotated[Session, Depends(get_d
     url = str(data.url)
     normalized_url = normalize_url(url)
     if not normalized_url:
-        raise HTTPException(status_code=422, detail="A valid HTTP(S) URL is required")
+        raise HTTPException(status_code=422, detail="유효한 HTTP(S) URL을 입력해야 한다.")
     if db.scalar(select(LegacyPost.id).where(LegacyPost.normalized_url == normalized_url)):
-        raise HTTPException(status_code=409, detail="This legacy post URL is already registered")
+        raise HTTPException(status_code=409, detail="기존 게시글 URL이 이미 등록되어 있다.")
     post = LegacyPost(
         title=data.title.strip(), url=url, normalized_title=normalize_title(data.title),
         normalized_url=normalized_url,
@@ -241,24 +241,24 @@ def legacy_post_csv_import(data: LegacyCsvImport, db: Annotated[Session, Depends
 def create_generation_job(data: GenerationJobCreate, db: Annotated[Session, Depends(get_db)]):
     source = db.get(SourceItem, data.source_item_id)
     if source is None:
-        raise HTTPException(status_code=404, detail="Source item not found")
+        raise HTTPException(status_code=404, detail="소재를 찾을 수 없다.")
     if source_duplicate_check(db, source)["duplicate_blocked"]:
-        raise HTTPException(status_code=409, detail="This source is already generated or matches existing content")
+        raise HTTPException(status_code=409, detail="이미 생성했거나 기존 콘텐츠와 중복되는 소재다.")
     if source_has_codex_reservation(db, source.id):
-        raise HTTPException(status_code=409, detail="This source already used its single Codex request")
+        raise HTTPException(status_code=409, detail="이 소재로 Codex 생성 요청을 이미 등록했다.")
     pending = db.scalar(select(GenerationJob.id).where(
         GenerationJob.source_item_id == data.source_item_id,
         GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
     ).limit(1))
     if pending is not None:
-        raise HTTPException(status_code=409, detail="A generation request already exists for this source")
+        raise HTTPException(status_code=409, detail="이 소재의 생성 요청이 이미 존재한다.")
     try:
         with httpx.Client(timeout=httpx.Timeout(10.0), follow_redirects=False) as client:
             job = request_generation_job(db, data.source_item_id, client=client)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail=f"Official source verification failed: {type(exc).__name__}") from exc
+        raise HTTPException(status_code=502, detail=f"공식 원문을 확인하지 못했다 ({type(exc).__name__}).") from exc
     return _job_data(job)
 
 
@@ -266,7 +266,7 @@ def create_generation_job(data: GenerationJobCreate, db: Annotated[Session, Depe
 def generation_job_detail(job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Generation job not found")
+        raise HTTPException(status_code=404, detail="생성 요청을 찾을 수 없다.")
     return _job_data(job)
 
 
@@ -285,9 +285,9 @@ def claim_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
 def fail_generation_job(job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Generation job not found")
+        raise HTTPException(status_code=404, detail="생성 요청을 찾을 수 없다.")
     if job.status != "HOST_CLI_RUNNING":
-        raise HTTPException(status_code=409, detail="Generation job is not running on the host CLI")
+        raise HTTPException(status_code=409, detail="생성 요청이 호스트 Codex CLI에서 실행 중이 아니다.")
     job.status = "FAILED_NO_RETRY"
     job.error_message = "The manual host CLI run failed. Create a new request after reviewing the failure."
     finish_codex_job(db, job, succeeded=False)
@@ -319,7 +319,7 @@ def article_list(db: Annotated[Session, Depends(get_db)]):
 @router.post("/api/v1/articles/manual", response_model=ArticleResponse, status_code=201)
 def add_manual_article(data: ManualArticleCreate, db: Annotated[Session, Depends(get_db)]):
     if any(not _approved_article_citation(url) for url in data.official_sources):
-        raise HTTPException(status_code=422, detail="Citations must use an approved official HTTPS host")
+        raise HTTPException(status_code=422, detail="등록된 공식 출처의 HTTPS 링크만 인용할 수 있다.")
     article = Article(
         title=data.title.strip(),
         body=data.body_markdown,
@@ -345,7 +345,7 @@ def add_manual_article(data: ManualArticleCreate, db: Annotated[Session, Depends
 def article_detail(article_id: int, db: Annotated[Session, Depends(get_db)]):
     article = db.get(Article, article_id)
     if article is None:
-        raise HTTPException(status_code=404, detail="Article not found")
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없다.")
     citations = list(db.scalars(select(ArticleSource.citation).where(ArticleSource.article_id == article.id)))
     validations = list(db.scalars(select(ValidationResult).where(ValidationResult.article_id == article.id)))
     return {
@@ -360,7 +360,7 @@ def article_detail(article_id: int, db: Annotated[Session, Depends(get_db)]):
 def source_page(request: Request, item_id: int, db: Annotated[Session, Depends(get_db)]):
     item = db.get(SourceItem, item_id)
     if item is None:
-        raise HTTPException(status_code=404, detail="Source item not found")
+        raise HTTPException(status_code=404, detail="소재를 찾을 수 없다.")
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="source_detail.html",
@@ -416,7 +416,7 @@ def generation_request_page(
 ):
     item = db.get(SourceItem, source_item_id)
     if item is None:
-        raise HTTPException(status_code=404, detail="Source item not found")
+        raise HTTPException(status_code=404, detail="소재를 찾을 수 없다.")
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="generation_request.html",
@@ -453,7 +453,7 @@ def create_from_dashboard(
 def generation_job_page(request: Request, job_id: int, db: Annotated[Session, Depends(get_db)]):
     job = db.get(GenerationJob, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Generation job not found")
+        raise HTTPException(status_code=404, detail="생성 요청을 찾을 수 없다.")
     source = db.get(SourceItem, job.source_item_id) if job.source_item_id else None
     return request.app.state.templates.TemplateResponse(
         request=request,
@@ -488,7 +488,7 @@ def article_preview_page(
 ):
     article = db.get(Article, article_id)
     if article is None:
-        raise HTTPException(status_code=404, detail="Article not found")
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없다.")
     citations = list(db.scalars(select(ArticleSource.citation).where(ArticleSource.article_id == article.id)))
     validations = list(db.scalars(select(ValidationResult).where(ValidationResult.article_id == article.id)))
     return request.app.state.templates.TemplateResponse(
