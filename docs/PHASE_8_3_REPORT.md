@@ -24,13 +24,13 @@
 - Ubuntu 운영 문서에 최소 ACL, `PYTHONPATH`, Xvfb/Xauthority, VNC loopback 및 SSH 터널, bounded systemd 재시작 절차를 기록했다.
 
 ## 검증
-로컬 Windows 개발 환경에서 Python 3.11 임시 가상환경으로 전체 Pytest 154개 통과, Ruff 통과, `docker compose config --quiet` 통과, `git diff --check` 통과를 확인했다. 커밋 `17b181d`의 CI에서 browser sandbox 제약을 확인해 테스트만 sandbox 없이 실행하도록 보완했다. 후속 커밋 `373e805`의 Actions는 sandbox를 쓰는 두 번째 브라우저 테스트와 72시간 소재 테스트의 고정 날짜 때문에 Pytest 2개가 실패했다. 두 브라우저 회귀 테스트 모두 fixture HTML만 검사하며 sandbox 없이 실행하고, 소재 테스트 시각을 현재 UTC로 바꾸었다. 운영 Publisher의 sandbox 활성화는 유지한다. 이 후속 수정의 전체 CI는 아직 실행 전이다.
+로컬 Windows 개발 환경의 Python 3.11 임시 가상환경에서 전체 Pytest 154개 통과, Ruff 통과, `docker compose config --quiet` 통과, `git diff --check` 통과를 확인했다. 72시간 테스트는 실행 시각에서 1시간 전 timestamp를 사용해 날짜에 의존하지 않는다. Chromium sandbox 비활성은 fixture HTML만 검사하는 두 브라우저 회귀 테스트에 한정하며 운영 Publisher의 `chromium_sandbox=True`는 유지한다. 최종 커밋 `c3e21b2`에서 push CI run `50700576348`과 PR CI run `50700582457`이 모두 통과했다. 두 실행은 Pytest 154개, Ruff, 두 lock 파일 pip-audit, Gitleaks 이력 검사, Linux 스크립트 검사, Compose, Docker 이미지 빌드, Trivy High/Critical 0건을 포함한다.
 
 
 pip-audit 2.10.1에서 `requirements.lock`, `requirements-publisher.lock` 모두 알려진 취약점 0건을 확인했다. Python 3.12 Alpine 이미지를 새로 빌드해 Trivy 이미지 아카이브 검사를 수행했고 High/Critical 0건을 확인했다. 캐시된 첫 이미지는 BusyBox High 3건을 보였으며, 캐시 없는 빌드가 고정된 Alpine 저장소에서 BusyBox 1.38.0-r13을 받아 해결했다. Gitleaks는 이 체크아웃의 `.git`이 외부 worktree 메타데이터를 가리키고 Docker Desktop이 G: bind mount 내용을 컨테이너에 전달하지 않아 실제 파일 검사가 되지 않았다(0 bytes/0 commits). 따라서 Gitleaks는 미검증이며 GitHub Actions history scan에서 확인해야 한다. Windows 호스트에서 Ubuntu systemd/Xvfb 실기동과 NAS 브라우저 세션 검증도 하지 않았다.
 
 
-검증 결과를 구현 후 기록한다. 브라우저 회귀 테스트는 격리된 HTML을 Chromium에서 파싱하며 실제 Tistory 로그인이나 저장·공개 발행을 수행하지 않는다. NAS 운영 설정은 읽거나 변경하지 않는다.
+실제 티스토리 계정 로그인, 저장 또는 공개 발행은 수행하지 않았다. NAS 운영 설정은 읽거나 변경하지 않았다. GitHub push와 PR CI 전체 결과 및 154개 Pytest 상세는 위 run에서 확인했다.
 
 ## 미검증 항목
 

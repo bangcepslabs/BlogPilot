@@ -1,5 +1,9 @@
 # 현재 인수인계 — Phase 8-3 안정화 및 Phase 9 기반
 
+## 최종 검증 (2026-12-21)
+
+최종 브랜치 head는 `c3e21b2`다. push CI [50700576348](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700576348)와 PR CI [50700582457](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700582457)가 모두 통과했다. Python 3.12 CI Pytest 154개, Ruff, 두 lock 파일 pip-audit, Gitleaks 이력 검사, Linux worker 스크립트 검사, Compose, 이미지 빌드 및 Trivy High/Critical 0건을 확인했다. 72시간 소재 테스트는 현재 UTC 기준 상대 시각을 사용한다. 테스트 브라우저의 sandbox 비활성화는 fixture HTML 회귀 테스트에만 적용하며 운영 Publisher sandbox는 활성 상태다. main 병합과 Ubuntu 운영 배포는 하지 않았다.
+
 **기준일:** 2026-12-18
 
 **작업 경로:** `G:\Bang\BlogPilot`

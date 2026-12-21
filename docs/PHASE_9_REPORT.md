@@ -24,9 +24,9 @@ Tistory 운영정책에는 공식 에디터의 브라우저 입력 자동화 허
 참고: [OpenAI Codex 사용량 및 요금 안내](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan), [OpenAI 비대화형 Codex 안내](https://developers.openai.com/codex/noninteractive/), [Tistory 운영정책](https://www.tistory.com/info/policy).
 
 ## 검증 범위 및 결과
-로컬 검증(2026-12-21): Pytest 154 passed (Python 3.11 임시 가상환경), Ruff 통과, 두 lock 파일 pip-audit 0 vulnerabilities, Compose 설정 통과, Trivy High/Critical 0건이다. GitHub Actions는 `17b181d`에서 sandbox 제약으로 브라우저 테스트가 실패했고, `373e805`에서 두 번째 브라우저 테스트가 sandbox를 켠 채 남아 있었으며 고정 날짜 72시간 테스트가 만료되어 Pytest 2개가 실패했다. 두 테스트 모두 수정했고 변경분 CI는 아직 재실행 전이다. production Publisher는 Chromium sandbox를 유지하며, Gitleaks는 Actions 이력 검사에서 통과했다.
+2026-12-21 최종 검증: 로컬 Pytest 154 passed (Python 3.11 임시 가상환경), Ruff 통과, 두 lock 파일 pip-audit 0 vulnerabilities, Compose 설정 통과, Trivy High/Critical 0건이다. 최종 `c3e21b2`의 push CI [50700576348](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700576348) 및 PR CI [50700582457](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700582457)가 Python 3.12에서 모두 통과했다. 두 run에서 Pytest 154개, Gitleaks 이력 검사, 두 pip-audit, Ruff, Linux 스크립트, Compose, Docker build, Trivy 검사를 통과했다. 72시간 테스트는 현재 UTC에서 1시간 전 시각을 사용해 날짜 경계에 영향을 받지 않는다. fixture HTML 회귀 테스트만 sandbox 없이 실행하며 production Publisher는 sandbox를 유지한다.
 
 
-코드 테스트, Chromium 브라우저 폼 회귀, Ruff, pip-audit, Gitleaks, Trivy, Compose, CI 및 본격적인 NAS 검증 결과를 개발 완료 후 여기에 기록한다. 기준 핫픽스 `a234dfa`의 CI는 인증 상태 heartbeat가 반복된 횟수와 기존 테스트 기대가 달라 Pytest 138개 통과·1개 실패로 끝났다. 신규 테스트는 이 차이를 회귀 조건으로 고정한다.
+코드 테스트와 Chromium 브라우저 폼 회귀, Ruff, pip-audit, Gitleaks, Trivy, Compose 및 GitHub Actions push/PR 결과는 위에 기록했다. Ubuntu NAS에서의 systemd/Xvfb 실기동, 재부팅 및 백업 복원은 이 작업에서 검증하지 않았다. 기존 핫픽스의 heartbeat 기대 불일치는 반복 heartbeat 회귀 테스트로 보완했다.
 
 NAS 재부팅 자동 시작, 실제 서비스 재시작, 운영 백업 복원, 계정별 Codex 허용 사용량, 실제 계정 사용량 감지, Tistory 정책상 Playwright 허용 범위, 실제 게시 저장 및 공개 발행은 이번 개발 환경에서 검증하지 않는다. 작업 중 실제 Codex 추론, Tistory 저장·게시, 운영 배포는 실행하지 않는다.
