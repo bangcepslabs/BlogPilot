@@ -15,3 +15,5 @@ Mock HTTP fixture로 공개 제목, SSRF URL, 로그인 페이지 및 기존 Pub
 ## 검사 결과 (2026-12-21)
 
 Pytest **175 passed**. Mock HTTP fixture는 공개 페이지 제목 확인, 로그인 화면 거부 및 비-Tistory URL 거부를 확인했다. Ruff 최종 실행 결과는 아래 CI와 함께 기록한다. pip-audit 두 lock 파일은 취약점 없음, Compose 설정 통과. 이번 단계에서 실제 브라우저/티스토리 URL 요청은 하지 않았다. 상태 응답의 404, 로그인 제한 및 페이지 제목 fixture는 확인했으며 삭제/비공개 문구 및 외부 redirect fixture 조합은 추가로 남아 있다.
+
+GitHub Actions push run [50741630996](https://github.com/bangcepslabs/BlogPilot/actions/runs/50741630996) passed: Gitleaks, both pip-audit lock files, Ruff, Linux entrypoint, Pytest, Compose, Docker build and Trivy. Only existing Node.js 20 deprecation annotations appeared. Final commit is `ebb9afb` on `feature/phase-9-autonomous-pipeline`; no main merge, real publication or Ubuntu deployment occurred.
