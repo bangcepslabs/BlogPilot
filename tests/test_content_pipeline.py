@@ -219,10 +219,12 @@ def test_mock_provider_pipeline_saves_review_pending_article(db_session_factory)
         assert completed.status == "REVIEW_PENDING"
         assert article is not None
         assert article.status == ArticleStatus.REVIEW_PENDING
-        assert article.validation_status == "AUTOMATED_CHECKS_PASSED"
+        assert article.validation_status == "NEEDS_REVIEW"
         assert len(article.tags) == 5
         assert db.scalar(select(ArticleSource).where(ArticleSource.article_id == article.id)) is not None
-        assert db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id)) is None
+        result = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id))
+        assert result is not None
+        assert "quality_issues" in result.details
         verification_client.close()
 
 

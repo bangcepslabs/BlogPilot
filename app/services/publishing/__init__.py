@@ -163,6 +163,8 @@ def prepare_manual_publication(
         raise PublicationBlocked("편집 승인이 완료된 게시글만 준비할 수 있다.")
     if article.fact_checked_at is None:
         raise PublicationBlocked("관리자가 원문 대조를 확인해야 한다.")
+    if article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
+        raise PublicationBlocked("자동 검증에서 확인되지 않은 항목이 있어 발행 대기열에 넣을 수 없다.")
 
     state = PublicationStatus(article.publication_status or PublicationStatus.NOT_PUBLISHED.value)
     retrying_failure = state == PublicationStatus.PUBLISH_FAILED and retry_failed
@@ -287,6 +289,8 @@ def queue_direct_editor_entry(db: Session, article: Article) -> None:
     """Queue exactly one attended Playwright run for an approved, fact-checked post."""
     if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
         raise PublicationBlocked("관리자 승인과 원문 대조 확인이 필요하다.")
+    if article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
+        raise PublicationBlocked("자동 검증에서 확인되지 않은 항목이 있어 발행 대기열에 넣을 수 없다.")
     if article.deleted_at is not None:
         raise PublicationBlocked("삭제된 게시글은 에디터로 보낼 수 없다.")
     if article.publication_status != PublicationStatus.PUBLISH_PENDING.value:

@@ -278,3 +278,9 @@ Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature bran
 - Follow-up on 2026-12-18: watch mode, admin controls, migration `0009_tistory_publisher_watch`, Xvfb/systemd example and blank-editor guard are implemented. The real isolated id 2 article passed title/body/format/category/tag verification; the browser stayed open and no second claim was made because the editor was unsaved. id 1 remains `PUBLISH_UNCERTAIN` and was not retried. On restart, the profile required manual Tistory login. Local suite 139 passed, Ruff and both pip-audit locks passed, Trivy archive scan showed 0 High/Critical. Commit `ff1525e` is on the feature branch; push and PR CI runs `50191828654` and `50191837174` passed, including Gitleaks. Ubuntu deployment/runtime validation remains pending. No article was saved or published.
 
 \r\n
+
+## Phase 9-2 인수인계 (2026-12-21)
+
+`app/services/research/generation.py`는 생성 요청 시 `verify_source()`가 수집한 공식 원문 발췌를 `GenerationJob.evidence_snapshot`에 보존한다. 생성 완료는 `app/services/research/content_checks.py`의 규칙 검사를 호출하며 RSS 제목·요약은 식별자 대조 근거에 넣지 않는다. 결과는 새 마이그레이션 없이 기존 `ValidationResult.details`에 JSON으로 저장하며 관리자 편집 화면에 출력한다. 기존 텍스트 검증 기록도 화면에서 읽을 수 있다. `Article.fact_checked_at`은 관리자가 직접 원문을 대조했다는 별도 기록이다. `NEEDS_REVIEW` 등의 명시적 실패 상태는 Publisher 준비/대기열 연결에서 차단한다. 편집한 글은 `MANUAL_REVIEW_REQUIRED`로 전환된다.
+
+운영 DB와 컨테이너는 변경하지 않았다. fixture 기반 자동 검사는 전체 문장 팩트체크가 아니므로 운영 적용 전 실제 공식 페이지 추출 품질과 관리자 확인 흐름을 검증해야 한다. 실행·보안 검사 및 미검증 항목은 [Phase 9-2 보고서](PHASE_9_2_REPORT.md)에 기록했다.

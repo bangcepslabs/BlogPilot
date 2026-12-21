@@ -180,3 +180,7 @@ See [Phase 9 report](PHASE_9_REPORT.md). No AI inference, Tistory publication, N
 - [ ] Confirm account-specific unattended Codex scope and usage/billing controls before any schedule activation
 
 Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No account setting, real AI request, PublicHub/Immich, Tistory publication, or Ubuntu server was changed.
+
+## Phase 9-2 (2026-12-21)
+
+공식 원문 발췌 기반 식별자 대조, 별도 콘텐츠 품질 검사, 근거/미확인 항목 저장 및 관리자 표시를 개발 환경에서 구현했다. 자동 식별자 일치는 의미론적 팩트체크가 아니며 원문 실패·불확실 상태는 자동 통과하지 않는다. 명시적 검증 실패는 발행 대기열에서 차단한다. 운영 적용, 실제 사이트별 원문 추출 품질, 실제 Tistory 입력은 후속 검증으로 남긴다. [검증 보고서](PHASE_9_2_REPORT.md)를 참조한다.

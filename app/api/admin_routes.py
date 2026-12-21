@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 from datetime import UTC, datetime
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -21,6 +22,7 @@ from app.models.records import (
     PublicationLog,
     ScheduledRun,
     TistoryPublisherHeartbeat,
+    ValidationResult,
     WorkerHeartbeat,
 )
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
@@ -264,9 +266,21 @@ def article_edit_page(request: Request, article_id: int, db: Session = Depends(g
         select(PublicationLog).where(PublicationLog.article_id == article.id)
         .order_by(PublicationLog.created_at.desc(), PublicationLog.id.desc()).limit(20)
     ))
+    validation_rows = list(db.scalars(
+        select(ValidationResult).where(ValidationResult.article_id == article.id)
+        .order_by(ValidationResult.id.desc()).limit(5)
+    ))
+    validation_reports = []
+    for row in validation_rows:
+        try:
+            report = json.loads(row.details)
+        except (ValueError, TypeError):
+            report = {"legacy_details": row.details}
+        validation_reports.append({"result": row.result, "report": report})
     return request.app.state.templates.TemplateResponse(
         request=request, name="article_edit.html",
         context={"article": article, "sources": sources, "history": history,
+                 "validation_reports": validation_reports,
                  "publication_history": publication_history,
                  "csrf_token": request.state.csrf_token,
                  "preview_html": _preview_html(article.body, [source.citation for source in sources])},
@@ -306,6 +320,7 @@ def article_save_form(
         article.status = ArticleStatus.REVIEW_PENDING
         article.approved_at = None
     article.fact_checked_at = None
+    article.validation_status = "MANUAL_REVIEW_REQUIRED"
     mark_publication_uncertain(
         db, article, "준비 후 원고가 수정됐다. 티스토리 편집기와 게시글 목록에서 결과를 확인한다."
     )
@@ -720,6 +735,7 @@ def update_article_api(article_id: int, data: ArticleUpdate, db: Session = Depen
     if old_status == ArticleStatus.APPROVED:
         article.status, article.approved_at = ArticleStatus.REVIEW_PENDING, None
     article.fact_checked_at = None
+    article.validation_status = "MANUAL_REVIEW_REQUIRED"
     mark_publication_uncertain(
         db, article, "준비 후 원고가 수정됐다. 티스토리 편집기와 게시글 목록에서 결과를 확인한다."
     )

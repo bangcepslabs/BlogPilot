@@ -20,6 +20,7 @@ from app.models.records import (
     ValidationResult,
 )
 from app.services.article_history import record_article_history
+from app.services.research.content_checks import check_draft
 from app.services.research.feeds import FEEDS
 
 MAX_SOURCE_BYTES = 1_500_000
@@ -232,13 +233,6 @@ def _parse_result(raw: str) -> DraftPayload:
         raise ValueError("Generated response did not match the draft schema") from exc
 
 
-def _unsupported_numeric_claims(payload: DraftPayload, evidence: str) -> list[str]:
-    content = f"{payload.title}\n{payload.body_markdown}"
-    candidates = set(re.findall(r"\bCVE-\d{4}-\d{4,7}\b|\b(?:v)?\d+(?:\.\d+){1,3}\b|\b20\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\b", content, flags=re.IGNORECASE))
-    normalized_evidence = evidence.lower()
-    return sorted(value for value in candidates if value.lower() not in normalized_evidence)
-
-
 def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[GenerationJob, Article | None]:
     job = db.get(GenerationJob, job_id)
     if job is None:
@@ -252,11 +246,11 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
         job.error_message = "The source record is missing"
         db.commit()
         return job, None
-    evidence = (
-        f"{source.title}\n{source.summary}\n{source.url}\n"
-        f"{source.published_at.isoformat() if source.published_at else ''}\n"
-        f"{job.evidence_snapshot}"
-    )
+    try:
+        snapshot = json.loads(job.evidence_snapshot)
+        page_excerpt = snapshot.get("page_excerpt", "")
+    except (ValueError, TypeError, AttributeError):
+        snapshot, page_excerpt = {}, ""
     try:
         draft = _parse_result(raw_output)
     except ValueError as exc:
@@ -271,12 +265,14 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
         errors.append("A citation URL does not match the selected official source")
     if source.url not in draft.official_sources:
         errors.append("The selected official source is missing from citations")
-    if not 1_500 <= len(draft.body_markdown) <= 3_000:
-        errors.append("Body length is outside the recommended 1,500–3,000 characters")
-    errors.extend(
-        f"Unverified version/date/CVE claim: {value}"
-        for value in _unsupported_numeric_claims(draft, evidence)
-    )
+    if len(draft.official_sources) != len(set(draft.official_sources)):
+        errors.append("The official source URL is duplicated")
+    draft.official_sources = list(dict.fromkeys(draft.official_sources))
+    check = check_draft(db, draft, source, page_excerpt)
+    errors.extend(check["fact_issues"])
+    errors.extend(check["quality_issues"])
+    if not snapshot:
+        errors.append("Official page evidence snapshot is missing")
     status = "NEEDS_REVIEW" if errors else "AUTOMATED_CHECKS_PASSED"
     article = Article(
         title=draft.title,
@@ -291,10 +287,17 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
     db.add(article)
     db.flush()
     db.add(ArticleSource(article_id=article.id, citation=f"{source.title} | {source.url}"))
-    if errors:
-        db.add(
-            ValidationResult(article_id=article.id, result="NEEDS_REVIEW", details="\n".join(errors))
-        )
+    db.add(ValidationResult(
+        article_id=article.id,
+        result=status,
+        details=json.dumps({
+            **check,
+            "source_url": source.url,
+            "source_excerpt": page_excerpt[:MAX_SOURCE_TEXT],
+            "checked_at": datetime.now(UTC).isoformat(),
+            "citation_issues": [error for error in errors if error not in check["fact_issues"] + check["quality_issues"]],
+        }, ensure_ascii=False),
+    ))
     record_article_history(db, article, "CREATED")
     job.status = "REVIEW_PENDING"
     job.error_message = "\n".join(errors)

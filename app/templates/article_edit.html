@@ -115,6 +115,20 @@
 
   <section class="card mt-4"><div class="card-body"><h2 class="h5">티스토리 발행 이력</h2><ul class="mb-0">{% for item in publication_history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.outcome|status_ko }}{% if item.details %} · {{ item.details }}{% endif %}</li>{% else %}<li>발행 이력이 없다.</li>{% endfor %}</ul></div></section>
   <section class="card mt-3"><div class="card-body"><h2 class="h5">변경 및 검토 이력</h2><ul class="mb-0">{% for item in history %}<li>{{ item.created_at|kst('%Y-%m-%d %H:%M:%S') }} · {{ item.action|status_ko }}</li>{% else %}<li>이력이 없다.</li>{% endfor %}</ul></div></section>
+  <section class="card mt-3"><div class="card-body">
+    <h2 class="h5">자동 원문 대조 및 품질 검사</h2>
+    <p class="small text-muted">자동 식별자 대조는 관리자 원문 팩트체크와 별개다.</p>
+    {% for entry in validation_reports %}
+      <p><strong>{{ entry.result|status_ko }}</strong> · {{ entry.report.fact_status or '기존 기록' }} · 품질: {{ entry.report.quality_status or '미기록' }}</p>
+      {% if entry.report.source_url %}<p>공식 원문: <a href="{{ entry.report.source_url }}" rel="noopener noreferrer" target="_blank">{{ entry.report.source_url }}</a></p>{% endif %}
+      {% if entry.report.source_excerpt %}<details><summary>자동 대조에 사용한 원문 발췌</summary><pre class="text-wrap">{{ entry.report.source_excerpt }}</pre></details>{% endif %}
+      {% if entry.report.confirmed_identifiers %}<p>원문에서 확인된 식별자: {{ entry.report.confirmed_identifiers|join(', ') }}</p>{% endif %}
+      {% for issue in entry.report.fact_issues or [] %}<p class="text-danger mb-1">사실 확인 필요: {{ issue }}</p>{% endfor %}
+      {% for issue in entry.report.quality_issues or [] %}<p class="text-warning mb-1">품질 확인 필요: {{ issue }}</p>{% endfor %}
+      {% for issue in entry.report.citation_issues or [] %}<p class="text-danger mb-1">출처 확인 필요: {{ issue }}</p>{% endfor %}
+      {% if entry.report.legacy_details %}<p>{{ entry.report.legacy_details }}</p>{% endif %}
+    {% else %}<p>자동 검사 기록이 없다.</p>{% endfor %}
+  </div></section>
 </main>
 <script>
 (() => {
