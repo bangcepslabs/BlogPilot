@@ -36,6 +36,7 @@ Ubuntu 업그레이드 체크리스트는 `UBUNTU_OPERATIONS.md`, 백업 및 복
 - Gitleaks: 이력 55개 커밋, 누출 없음.
 - Docker Compose 구성: 통과.
 - Trivy 최종 이미지 아카이브: High/Critical 취약점 0건.
-- GitHub Actions 결과는 push 후 최종 실행 결과를 추가한다.
+- GitHub Actions run `50755257454`: 전체 CI 통과(1분 53초).
+- Actions가 Node.js 20 사용 중단 경고를 표시했으나 작업은 모두 통과했다.
 
 실제 Codex 요청, 유료 API, 티스토리 발행 및 Ubuntu 배포는 0회다. PublicHub, Immich, HomePilot 및 운영 백업 자료는 변경하지 않았다.
