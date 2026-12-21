@@ -64,7 +64,7 @@ def test_approved_fact_checked_article_uses_external_prepare_form_in_browser(cli
     response = client.get(f"/articles/{article_id}/edit")
     assert response.status_code == 200
     with playwright_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
+        browser = playwright.chromium.launch(headless=True, chromium_sandbox=False)
         page = browser.new_page()
         page.set_content(response.text)
         result = page.evaluate(
