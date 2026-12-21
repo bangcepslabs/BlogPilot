@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.article import Article
-from app.models.records import GenerationJob, SourceItem
+from app.models.records import GenerationJob, OperationalEvent, SourceItem
 from app.schemas.system import SystemStatus
 from app.services.operations import operations_snapshot
 from app.services.research.feeds import FEEDS, seed_feeds
 from app.services.research.recommendations import recommendation_data
 
 router = APIRouter()
+SERVICE_STARTED_AT = datetime.now(UTC)
 
 
 def _timestamp(value: datetime) -> float:
@@ -49,6 +50,27 @@ def system_status(request: Request, db: Session = Depends(get_db)):  # noqa: B00
         external_ai_enabled=cfg.ai_external_requests_enabled,
         **operations,
     )
+
+
+@router.get("/api/v1/monitoring/status")
+def monitoring_status(request: Request, db: Session = Depends(get_db)):  # noqa: B008
+    db.execute(text("SELECT 1"))
+    scheduler = getattr(request.app.state, "collection_scheduler", None)
+    operations = operations_snapshot(db, scheduler_running=bool(scheduler and scheduler.running))
+    open_events = list(db.scalars(select(OperationalEvent).where(
+        OperationalEvent.status == "OPEN"
+    ).order_by(OperationalEvent.occurred_at.desc()).limit(50)))
+    return {
+        "service": "ok", "database": "ok", "version": "0.1.0",
+        "uptime_seconds": max(0, int((datetime.now(UTC) - SERVICE_STARTED_AT).total_seconds())),
+        "automation_paused": operations.get("automation_paused", False),
+        "operations": operations,
+        "events": [{"type": event.kind, "severity": event.severity,
+                    "status": event.status, "related_job_id": event.related_job_id,
+                    "occurred_at": event.occurred_at.isoformat(), "details": event.details}
+                   for event in open_events],
+        "admin_action_required": bool(open_events) or operations["worker_status"] != "online",
+    }
 
 
 @router.get("/", response_class=HTMLResponse)

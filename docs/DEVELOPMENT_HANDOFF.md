@@ -296,3 +296,11 @@ Commit `91e1e20ad22a2e18d3026a652cf06b60d70614ff` was pushed to the feature bran
 마이그레이션 `0012_publication_confirmation`은 articles에 `published_title`과 `publication_confirmed_at`을 추가한다. 관리자 결과 폼의 `PUBLISHED` 입력은 `app/services/publishing/verification.py`로 URL을 제한하고 페이지를 조회한다. 3xx는 최대 4회, 매 단계 `*.tistory.com` HTTPS 범위를 확인하며, 로그인/404/비공개·삭제 표시, 비 HTML/큰 응답, 제목 불일치는 거부한다. 증거가 확인된 이후 기존 `record_publication_result()`가 URL 중복 검사와 완료 기록을 수행한다. 자동 발행은 추가하지 않았다.
 
 Mock HTTP fixture와 기존 Publisher 회귀 결과를 [Phase 9-4 보고서](PHASE_9_4_REPORT.md)에 적는다. 운영 DB에 migration을 적용하거나 실제 티스토리 공개 글을 확인하지 않는다.
+
+## Phase 9-5 인수인계
+
+Migration `0013_operational_events`가 중복 방지 키, 유형, 심각도, 관련 작업 ID, 해결 상태 및 발생/해결 시각을 저장한다. `record_event()`는 같은 `event_key`를 단일 row로 제한한다. AlertSink는 향후 알림 연동 경계이며 현재 외부 요청을 보내지 않는다. 관리자 API는 `/api/v1/admin/operational-events` 및 `POST /api/v1/admin/operational-events/{id}/resolve`다.
+
+HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/status`와 별도로 제공한다. 응답에는 서비스/DB 상태, 버전, 프로세스 uptime 초, operations heartbeat/예약/작업 수, 그리고 최대 50개 미해결 이벤트의 유형·심각도·관련 작업 ID·발생 시각·설명이 포함된다. 본문, 토큰, 암호, 쿠키, 프로필 경로는 포함하지 않는다. 실제 HomePilot 소비는 수행하지 않았다.
+
+이번 단계의 Mock/SQLite 테스트 및 남은 감지 범위는 [Phase 9-5 보고서](PHASE_9_5_REPORT.md)에 기록한다. 영구 장애 자동 중지 정책 및 운영 DB 배포는 실제 운영 적용 전 별도 확인이 필요하다.

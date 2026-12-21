@@ -164,6 +164,19 @@ class PublicationLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class OperationalEvent(Base):
+    __tablename__ = "operational_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_key: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(60), index=True)
+    severity: Mapped[str] = mapped_column(String(20), default="WARNING")
+    related_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)
+    details: Mapped[str] = mapped_column(String(1000), default="")
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class TistoryPublisherHeartbeat(Base):
     __tablename__ = "tistory_publisher_heartbeat"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

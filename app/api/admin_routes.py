@@ -20,6 +20,7 @@ from app.models.records import (
     ArticleSource,
     DailyAIUsage,
     GenerationJob,
+    OperationalEvent,
     PublicationLog,
     ScheduledRun,
     TistoryPublisherHeartbeat,
@@ -1004,6 +1005,27 @@ def codex_status(db: Session = Depends(get_db)):  # noqa: B008
             "worker_state": heartbeat.state if current and heartbeat else "OFFLINE",
             "status_checked_at": heartbeat.checked_at.isoformat() if heartbeat and heartbeat.checked_at else None,
             "pending_jobs": waiting is not None, "external_ai_api_fallback": False}
+
+
+@router.get("/api/v1/admin/operational-events")
+def operational_events(db: Session = Depends(get_db)):  # noqa: B008
+    return [{"id": event.id, "kind": event.kind, "severity": event.severity,
+             "related_job_id": event.related_job_id, "status": event.status,
+             "occurred_at": event.occurred_at.isoformat(), "details": event.details}
+            for event in db.scalars(select(OperationalEvent).order_by(
+                OperationalEvent.occurred_at.desc()).limit(200))]
+
+
+@router.post("/api/v1/admin/operational-events/{event_id}/resolve")
+def resolve_operational_event(event_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    event = db.get(OperationalEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="장애 이벤트를 찾을 수 없다.")
+    if event.status != "RESOLVED":
+        event.status = "RESOLVED"
+        event.resolved_at = datetime.now(UTC)
+        db.commit()
+    return {"id": event.id, "status": event.status, "resolved_at": event.resolved_at.isoformat()}
 
 
 @router.post("/api/v1/worker/status")

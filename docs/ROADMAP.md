@@ -192,3 +192,7 @@ Full local results are recorded in [Phase 9 report](PHASE_9_REPORT.md). No accou
 ## Phase 9-4
 
 공개 URL을 제한적으로 조회하고 제목 일치를 확인한 경우에만 게시 완료로 기록한다. 대상은 HTTPS `*.tistory.com`이며 리다이렉트마다 도메인을 재검사한다. 미확인·로그인 페이지·제목 불일치는 성공으로 기록하지 않는다. [Phase 9-4 보고서](PHASE_9_4_REPORT.md)를 참조한다.
+
+## Phase 9-5
+
+운영 장애 이벤트를 SQLite에 저장하고 중복 이벤트를 제한한다. 읽기 전용 `/api/v1/monitoring/status`로 안전한 서비스 운영 요약과 미해결 이벤트를 제공한다. 외부 알림은 발송하지 않는다. [Phase 9-5 보고서](PHASE_9_5_REPORT.md)를 참조한다.

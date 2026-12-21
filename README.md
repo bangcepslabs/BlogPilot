@@ -168,3 +168,7 @@ The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TIS
 ## Phase 9-4 — 공개 발행 결과 확인
 
 발행 완료 기록은 이제 HTTPS 티스토리 공개 URL을 조회하고 리다이렉트 대상, 응답 형식, 로그인/접근 제한, 삭제·비공개 표시 및 공개 페이지 제목을 확인한 뒤 저장한다. HTTP(S) 임의 도메인과 내부 주소는 허용하지 않으며, 제목이 다르거나 근거가 없으면 성공 처리하지 않는다. 게시 제목과 관리자 확인 시각은 별도 필드로 저장한다. 실제 게시 확인은 [Phase 9-4 보고서](docs/PHASE_9_4_REPORT.md)에 기록한다.
+
+## Phase 9-5 — 장애 이벤트와 관제
+
+이벤트 중복 제한을 갖춘 운영 이벤트 저장소 및 INFO/WARNING/ERROR/CRITICAL 심각도를 정의했다. HomePilot 연동용 읽기 전용 `/api/v1/monitoring/status`는 서비스·DB·uptime·기존 operations 요약과 미해결 장애 이벤트만 반환한다. 관리자 이벤트 목록과 해결 확인 API, 외부 발송을 하지 않는 AlertSink 경계를 제공한다. 명세는 [Phase 9-5 보고서](docs/PHASE_9_5_REPORT.md)에 적는다.

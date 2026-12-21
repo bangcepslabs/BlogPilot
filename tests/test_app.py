@@ -222,7 +222,7 @@ def test_phase_4_rows_survive_phase_5_2_migration(tmp_path):
         assert connection.execute(text("SELECT title FROM source_items WHERE id=1")).scalar_one() == "Preserved source"
         assert connection.execute(text("SELECT status FROM generation_jobs WHERE id=1")).scalar_one() == "REVIEW_PENDING"
         assert connection.execute(text("SELECT title FROM articles WHERE id=1")).scalar_one() == "Preserved article"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0012_publication_confirmation"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0013_operational_events"
         assert "tistory_publisher_heartbeat" in inspect(engine).get_table_names()
         schedule = connection.execute(
             text("SELECT collection_enabled, collection_times, ai_generation_enabled, queue_worker_enabled FROM scheduler_config WHERE id=1")
