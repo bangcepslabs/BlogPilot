@@ -2,7 +2,7 @@
 
 ## Phase 9-1 development status (2026-12-21)
 
-Development is underway on `feature/phase-9-autonomous-pipeline` from `e8cfbb2`. Phase 9-1 adds a KST generation schedule, one-source recommendation/duplicate filtering, durable slot history, and safe connection to the existing approved Codex queue. Scheduled AI remains disabled by default and requires a separate account-support confirmation, the schedule switch, and the existing queue-worker switch. The selector excludes previously attempted sources after a terminal failure, and daily (2) and concurrency (1) guards remain in force. Mock integration tests do not call Codex. Full validation results and boundaries are in [Phase 9 report](docs/PHASE_9_REPORT.md); current GitHub Actions are pending push approval.
+Development is underway on `feature/phase-9-autonomous-pipeline` from `e8cfbb2`. Phase 9-1 adds a KST generation schedule, one-source recommendation/duplicate filtering, durable slot history, and safe connection to the existing approved Codex queue. Scheduled AI remains disabled by default and requires a separate account-support confirmation, the schedule switch, and the existing queue-worker switch. The selector excludes previously attempted sources after a terminal failure, and daily (2) and concurrency (1) guards remain in force. Mock integration tests do not call Codex. Python 3.12 CI passed 162 tests in [run 50708052653](https://github.com/bangcepslabs/BlogPilot/actions/runs/50708052653), including Gitleaks, both pip-audit checks, Ruff, Docker build, Compose, and Trivy High/Critical 0. Full validation results and boundaries are in [Phase 9 report](docs/PHASE_9_REPORT.md).
 
 ## Phase 8-3 / Phase 9 baseline status (2026-12-21)
 

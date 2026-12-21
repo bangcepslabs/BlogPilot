@@ -45,6 +45,8 @@ NAS 재부팅 자동 시작, 실제 서비스 재시작, 운영 백업 복원, �
 
 Phase 9-1 개발 검증: Python 3.12 Docker 기반 전체 Pytest **162 passed**, 브라우저 편집 화면 회귀 포함. Ruff 전체 검사 통과. Windows에서 만든 Docker 테스트 컨텍스트가 Linux 검사 시 파일 모드를 실행 가능으로 복사해 `EXE002` 오탐을 냈으므로 테스트 컨테이너 안에서 Python 소스의 실행 비트를 정상화한 뒤 전체 Ruff 검사를 실행했다. 두 lock 파일 pip-audit는 모두 취약점 0건, 배포 Docker 이미지의 Trivy High/Critical 취약점은 **0건**, Gitleaks는 44개 커밋 이력에서 누출 0건이다. GitHub Actions는 새 브랜치 push 승인 후 확인한다.
 
+최초 Phase 9-1 push 커밋 `7f16d347e4d34101eec2aeb106d4d2505ae882ab`의 GitHub Actions [run 50708052653](https://github.com/bangcepslabs/BlogPilot/actions/runs/50708052653)이 성공했다. CI에서 Pytest 162개, Ruff, 양쪽 pip-audit, Gitleaks history scan, Linux worker syntax, Compose 설정, Docker build, Trivy High/Critical 0건을 확인했다. GitHub pinned checkout/setup-python actions가 Node.js 20 deprecation 안내를 남겼지만 run은 성공했다.
+
 운영 NAS/DB 배포, 실제 Codex 추론, 사용량·과금 설정 조회, Tistory 입력/저장/공개 게시, PublicHub 및 Immich 변경은 수행하지 않았다. 계정 지원 범위가 확인될 때까지 예약 AI 스케줄은 비활성으로 유지한다.
 
 \r\n

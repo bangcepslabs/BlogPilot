@@ -9,7 +9,7 @@
 - 기본 예약 생성과 계정 지원 확인은 모두 꺼져 있다. 켜려면 계정의 무인 사용 범위/과금 조건 확인, 별도 예약 설정, 기존 queue-worker 활성화를 모두 요구한다. 계정 잔여량을 앱에서 감지하지 않는다.
 - SQLite migration은 `0010_scheduled_generation`이다. 슬롯 idempotency, 선택 소재 이력, terminal 실패 사유를 보존하며 실패 소재는 다음 일정에서도 다시 선택하지 않는다.
 - 자동 큐는 기존 하루 2건 제한, 동시 실행 1건, auth/stale heartbeat 차단, no-retry 규칙을 재사용한다. 예약 경로는 Codex provider를 직접 호출하지 않는다.
-- Python 3.12 Docker의 전체 Pytest는 162 passed다. Ruff 전체 검사를 통과했다. Docker 테스트 context의 Windows 파일 모드 오탐은 Linux 검사 전 실행 비트를 정규화해 해소했다. 두 lock 파일 pip-audit는 모두 취약점 0건이고 배포 이미지 Trivy High/Critical도 0건이다. Gitleaks는 44개 커밋 이력에서 누출 0건이다. GitHub Actions는 push 승인 후 확인한다.
+- Python 3.12 Docker의 전체 Pytest는 162 passed다. Ruff 전체 검사를 통과했다. Docker 테스트 context의 Windows 파일 모드 오탐은 Linux 검사 전 실행 비트를 정규화해 해소했다. 두 lock 파일 pip-audit는 모두 취약점 0건이고 배포 이미지 Trivy High/Critical도 0건이다. Gitleaks는 44개 커밋 이력에서 누출 0건이다. push CI [50708052653](https://github.com/bangcepslabs/BlogPilot/actions/runs/50708052653)은 162 tests, Ruff, 양쪽 pip-audit, Gitleaks, Compose, Docker build 및 Trivy를 통과했다.
 - 실제 Codex 요청은 0회이며, 테스트 Mock만 호출한다. Ubuntu/NAS 배포, Tistory 저장/공개 발행, PublicHub, Immich는 변경하지 않았다.
 
 Phase 9-1 보고서: [PHASE_9_REPORT.md](PHASE_9_REPORT.md). GitHub push는 새 브랜치의 현재 커밋이 준비된 뒤 별도 승인을 받아야 한다.
