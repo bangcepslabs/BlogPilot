@@ -17,4 +17,8 @@
 - 실제 공식 사이트의 모든 페이지 구조, 의미론적 문장 팩트체크, 최신 출처의 누락 없는 수집, 실제 계정/티스토리 에디터, 운영 DB 마이그레이션은 이번 fixture 기반 검사에서 검증하지 않았다. 식별자 일치는 문장 전체의 사실 확인이 아니다. 사람의 원문 확인과 게시 승인 보호가 계속 필요하다.
 - 실제 AI 추론 0회, Tistory 저장·공개 발행 0회, Ubuntu 배포 0회. PublicHub 및 Immich는 변경하지 않았다.
 
-Git commit, push, GitHub Actions 결과는 최종 검증 후 덧붙인다.
+## Git 및 CI
+
+- Commit `7588e5e10e870135330cc572501b9d04fe5a84c4`를 `feature/phase-9-autonomous-pipeline`에 push했다. main 병합 및 Ubuntu 배포는 하지 않았다.
+- GitHub Actions push run [50725703198](https://github.com/bangcepslabs/BlogPilot/actions/runs/50725703198)이 통과했다. Gitleaks, 두 pip-audit, Ruff, Linux entrypoint, Pytest, Compose, Docker build, Trivy 검사가 모두 성공했다.
+- Actions에서 pinned checkout/setup-python에 Node.js 20 deprecation 안내가 표시됐으나 검증 job은 성공했다.
