@@ -19,3 +19,5 @@
 격리 SQLite/WAL fixture 백업·복원 및 손상 checksum/누락 marker 차단을 포함해 Pytest **180 passed**. Ruff, Compose 설정 검증 통과. `pip-audit` 두 lock 파일 취약점 없음. 실제 운영 DB·WAL 백업이나 앱 기동, GPG 암호화 실행, 디스크 부족, systemd timer는 수행하지 않았다. 실행 중 앱의 완전한 시스템 기동 복원과 예약 백업 next time은 아직 검증/연동 대상이다.
 
 Security checks: Gitleaks scanned 53 commits with no leaks. Trivy scanned the final production image archive with 0 High/Critical findings. Checks cover local source/image and isolated SQLite fixture only.
+
+GitHub Actions run [50749497244](https://github.com/bangcepslabs/BlogPilot/actions/runs/50749497244) passed the complete push workflow: Gitleaks, both pip-audit lock files, Ruff, Linux worker entrypoint, Pytest, Compose, Docker build and Trivy. Existing pinned-action Node.js deprecation annotation only. Feature commit `28d50fe879ecaebb8481e77eaf8205c2b55dfcd5` is pushed; no deployment or main merge.
