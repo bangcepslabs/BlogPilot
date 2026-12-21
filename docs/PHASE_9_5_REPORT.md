@@ -39,3 +39,5 @@ Pytest, 보안 검사 및 CI 결과를 아래에 채운다. DB 복원 기반 프
 - `pip-audit` 두 lock 파일: 알려진 취약점 없음. Gitleaks: 51개 커밋 검사에서 유출 없음. 최종 이미지 Trivy: High/Critical 0건.
 - 테스트는 SQLite fixture와 Mock 상태를 사용했다. 운영 DB 복원, 실제 Worker/Publisher 중단, 예약 누락 시나리오, 반복 장애 자동 일시 중지 및 실제 HomePilot 연결은 검증하지 않았다. 현재 구현은 이벤트 저장/중복 키 제한/관리자 해결 기록과 상태 관제 API이며 모든 장애 유형의 자동 감지기가 아니다.
 - 실제 AI 요청, Tistory 발행, Ubuntu 배포 및 다른 프로젝트 변경은 없다.
+
+GitHub Actions push run [50747404239](https://github.com/bangcepslabs/BlogPilot/actions/runs/50747404239) completed successfully. It passed history Gitleaks, both pip-audit checks, Ruff, Linux entrypoint, Pytest, Compose, Docker build, and Trivy. Only the existing pinned actions Node.js deprecation notice appeared. Commit `954c0e34a357a6f2a1382cfd3f04650104324ba6` is on the feature branch.
