@@ -25,8 +25,11 @@ Systemd 예시의 `PLAYWRIGHT_BROWSERS_PATH`를 `/opt/blogpilot-runtime/pw-brows
 - Ruff: 통과.
 - 두 requirements lockfile pip-audit: 알려진 취약점 없음.
 - Docker Compose 구성: 통과.
+- Gitleaks: 이력 58개 commit scan, 누출 없음.
+- 최종 앱 이미지 Trivy 검사: High/Critical 0건.
+- GitHub Actions run `50943379309`: 전체 CI 통과(2분 3초).
+- CI는 Node.js 20 지원 중단 경고를 출력했지만 모든 작업은 통과했다.
 - NAS `systemd-analyze verify`, 실제 mount/ACL, 최초 운영 백업 및 격리 복원, timer 실행, Chromium/AppArmor 적용, sandbox renderer 상태는 이 Windows checkout에서 실행하지 않았다.
-- Gitleaks, Trivy, GitHub Actions 결과는 push 뒤 아래에 기록한다.
 
 NAS 적용 순서와 안전한 복원 명령은 [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md), 운영 업그레이드·Publisher/AppArmor 절차는 [UBUNTU_OPERATIONS.md](UBUNTU_OPERATIONS.md)다. 이는 적용 준비 문서이며 NAS 배포 완료를 뜻하지 않는다.
 
