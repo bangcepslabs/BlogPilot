@@ -101,4 +101,6 @@ def test_isolated_feed_to_verified_publisher_and_backup_pipeline(db_session_fact
     marker.write_text(json.dumps({"backup_file": backup.name, "sha256": hashlib.sha256(backup.read_bytes()).hexdigest(),
                                   "record_counts": metadata["record_counts"],
                                   "migration_version": metadata["migration_version"]}), encoding="utf-8")
-    assert verify(backup, marker, tmp_path / "restore")["record_counts_match"]
+    restore_dir = tmp_path / "restore"
+    restore_dir.mkdir(mode=0o700)
+    assert verify(backup, marker, restore_dir)["record_counts_match"]

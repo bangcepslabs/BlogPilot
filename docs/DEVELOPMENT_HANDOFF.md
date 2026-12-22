@@ -318,3 +318,13 @@ HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/s
 격리 E2E는 feed Mock, recommendation duplicate gate, official page Mock, `complete_generation_job`, 관리자 승인/원문 확인, ManualPublisher payload, 큐 상태, 공개 페이지 Mock, 발행 로그와 별도 SQLite 백업/restore primitive까지 한 테스트 안에서 확인한다. 실제 AI와 인터넷 발행은 없다.
 
 기존 heartbeat TTL은 Worker 300초, Publisher 180초다. Backup API timer 상태는 systemd를 직접 조회하지 않는다. 운영자가 timer 검증 후 `BLOGPILOT_BACKUP_TIMER_ENABLED=1`을 구성해야 계산된 다음 슬롯을 반환한다. 구체적인 미완료 감지/운영 검증은 Phase 9-7 보고서를 읽는다.
+
+## Phase 10 운영 인수인계
+
+기준 revision은 운영자가 보고한 `0013_operational_events`, 앱 포트는 `127.0.0.1:8091`, DB는 named volume `blogpilot_data`의 `/var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db`다. 이 내용은 NAS에 접속해 독립 확인하지 않았다.
+
+Backup unit은 `blogpilot-backup` 계정으로 실행하고 Docker group에 넣지 않는다. 스크립트가 DB와 backup events의 `DATABASE_URL` 경로 일치를 확인하며, source DB와 event DB가 다르거나 `/mnt/backup` mount가 없으면 `.complete.json`을 만들지 않는다. Git SHA는 저장소 ACL을 열지 않고 root가 수행한 `git rev-parse --verify HEAD` 결과를 root 관리 `backup.env`에서 주입한다. DB backup은 평문이며 hash는 암호화 대체가 아니다. Docker volume에는 recursive chmod/chown을 하지 않고 정확한 `_data` 경로에 ACL을 검토 적용한다.
+
+Publisher service의 브라우저 cache는 `/opt/blogpilot-runtime/pw-browsers`로 설정한다. 이 경로와 AppArmor 예외에 해당하는 Chromium executable은 root 관리여야 하며 Publisher 계정은 실행만 가능해야 한다. 기존 로그인 프로필 `/var/lib/blogpilot-publisher/chromium`은 유지한다. `kernel.apparmor_restrict_unprivileged_userns=1`, Chromium sandbox, renderer `NoNewPrivs=1`, `Seccomp=2`를 유지·확인한다. 실제 NAS ACL 구성, 백업과 복원, timer, AppArmor profile update, Chromium 재시작 및 재부팅은 후속 실증 항목이다.
+
+NAS 명령 순서와 중단 조건은 [Ubuntu operations](UBUNTU_OPERATIONS.md), backup/restore 커맨드는 [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md), 개발 결과와 테스트 범위는 [Phase 10 report](PHASE_10_REPORT.md)에 기록한다.

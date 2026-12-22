@@ -1,5 +1,9 @@
 # BlogPilot
 
+## Phase 10 운영 배포 준비
+
+Phase 10은 신규 기능과 운영 배포 없이 Docker named volume의 백업 절차 및 Publisher Chromium 보안 준비를 문서화한다. 백업은 `/mnt/backup`이 실제 mount일 때만 실행하고, `blogpilot-backup` 계정은 Docker group에 포함되지 않는다. SQLite 파일은 암호화되지 않는다. Publisher Chromium은 root 관리 읽기 전용 경로를 사용하도록 systemd 예제를 갱신하며 기존 인증 프로필 경로는 유지한다. 상세 적용·복원·AppArmor 검증 순서는 [Ubuntu operations](docs/UBUNTU_OPERATIONS.md)와 [backup and recovery](docs/BACKUP_RECOVERY.md)에 있다. 실제 NAS 설치 및 검증 결과는 [Phase 10 report](docs/PHASE_10_REPORT.md)에 구분해 기록한다.
+
 ## Phase 9-1 development status (2026-12-21)
 
 Development is underway on `feature/phase-9-autonomous-pipeline` from `e8cfbb2`. Phase 9-1 adds a KST generation schedule, one-source recommendation/duplicate filtering, durable slot history, and safe connection to the existing approved Codex queue. Scheduled AI remains disabled by default and requires a separate account-support confirmation, the schedule switch, and the existing queue-worker switch. The selector excludes previously attempted sources after a terminal failure, and daily (2) and concurrency (1) guards remain in force. Mock integration tests do not call Codex. Python 3.12 CI passed 162 tests in [run 50708052653](https://github.com/bangcepslabs/BlogPilot/actions/runs/50708052653), including Gitleaks, both pip-audit checks, Ruff, Docker build, Compose, and Trivy High/Critical 0. Full validation results and boundaries are in [Phase 9 report](docs/PHASE_9_REPORT.md).

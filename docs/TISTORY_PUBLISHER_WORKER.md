@@ -90,6 +90,14 @@ sudo systemd-analyze verify /etc/systemd/system/blogpilot-tistory-publisher.serv
 
 For first login or reauthentication, run `sudo -u blogpilot-publisher env DISPLAY=:99 XAUTHORITY=/var/lib/blogpilot-publisher/Xauthority x11vnc -display :99 -localhost -rfbport 5900 -forever` while the service is running. Connect from the operator workstation with `ssh -N -L 5900:127.0.0.1:5900 operator@server` and use a local VNC client against `127.0.0.1:5900`. The unit shares the local `/tmp/.X11-unix` socket for this purpose; Xvfb itself listens only on its Unix socket. Never bind VNC to a public interface or add an inbound firewall rule. Stop the temporary VNC process after manual authentication. The X server and browser profile persist only while the service process is running; verify session retention on the target host before relying on unattended watch polling. This configuration was not deployed or tested on Ubuntu in this phase.
 
+## Ubuntu Chromium root-managed runtime
+
+On the reported NAS, Chromium revision `1259` was installed beneath `/var/lib/blogpilot-publisher/browsers`, which is writable by the Publisher account. That ownership is not suitable for the executable named by a privileged AppArmor user-namespace exception: the service account must not be able to replace the browser or an ancestor of it.
+
+The systemd example sets `PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-runtime/pw-browsers`. Install Playwright's pinned Chromium revision into that root-owned, service-read-only path and update the dedicated AppArmor profile to the exact executable path. Keep `kernel.apparmor_restrict_unprivileged_userns=1` and launch with Chromium sandboxing enabled. Never add `--no-sandbox` or a global AppArmor exception. Inspect ownership of the Python interpreter and lock files before a root-run installer; do not run code writable by the service account as root. A root-managed installer environment is required if the existing venv is writable by Publisher.
+
+The persistent authenticated profile remains `/var/lib/blogpilot-publisher/chromium`. Browser binaries and authentication profile are separate; updating the executable must not copy, delete, or replace the profile. After each Chromium revision update, install into a new versioned root-managed directory, update and reload only the dedicated AppArmor profile, verify the publisher cannot write the executable path, and check a renderer process for `NoNewPrivs: 1` and `Seccomp: 2`. Do not switch versions until the service starts with the sandbox and the audit log contains no relevant denial. The NAS procedure is documented in [Ubuntu operations](UBUNTU_OPERATIONS.md); this checkout did not perform the update.
+
 ## States and recovery
 
 - `PUBLISH_PENDING`: the article is prepared for entry or is ready for final human review.

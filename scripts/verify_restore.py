@@ -10,18 +10,29 @@ import sqlite3
 from pathlib import Path
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def verify(backup: Path, marker: Path, restore_dir: Path) -> dict:
     if not marker.is_file():
         raise ValueError("backup completion marker is missing")
     metadata = json.loads(marker.read_text(encoding="utf-8"))
     if metadata.get("backup_file") != backup.name or not backup.is_file():
         raise ValueError("backup completion marker is missing or mismatched")
-    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    digest = sha256_file(backup)
     if digest != metadata.get("sha256"):
         raise ValueError("backup checksum mismatch")
     restore_dir.mkdir(parents=True, exist_ok=True)
+    if restore_dir.stat().st_mode & 0o077:
+        raise PermissionError("restore directory must not grant group or other access")
     target = restore_dir / (backup.stem + ".restored.sqlite3")
     shutil.copyfile(backup, target)
+    target.chmod(0o600)
     with sqlite3.connect(target) as db:
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             target.unlink(missing_ok=True)

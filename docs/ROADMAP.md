@@ -1,5 +1,14 @@
 # Roadmap
 
+## Phase 10 운영 준비
+
+- [x] named-volume SQLite 백업의 mount 강제, 민감정보 제외, 완료 마커 및 same-DB 이벤트 기록 요건 보완
+- [x] Publisher 브라우저 실행 경로를 root 관리 read-only 위치로 준비하고 전용 AppArmor 갱신 절차 문서화
+- [x] NAS 백업·격리 복원·timer·sandbox 설치 명령 정리
+- [ ] NAS에서 서비스 계정 ACL, timer, 첫 백업 및 복원 실제 검증
+- [ ] Chromium AppArmor 프로파일 갱신 및 Renderer sandbox 실제 검증
+- [ ] 전체 서버 재부팅 복구, 실제 공개 발행, HomePilot 연동
+
 ## Phase 0 — research and scope
 
 Environment checks and official authentication/platform research were recorded without inference or publishing. The old `AI_AUTH_RESEARCH.md` had irreversible literal question-mark replacement; it was backed up outside Git and reconstructed from verified official sources on 2026-12-15. See [Phase 2-1 report](PHASE_2_1_REPORT.md).

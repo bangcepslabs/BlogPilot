@@ -1,10 +1,21 @@
 import hashlib
 import json
+import os
 import sqlite3
 
 import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
 
-from scripts.backup_sqlite import backup_database
+import app.models  # noqa: F401
+from app.db.session import Base
+from app.models.records import OperationalEvent
+from scripts.backup_sqlite import (
+    backup_database,
+    git_commit_value,
+    record_backup_event,
+    validate_destination,
+)
 from scripts.verify_restore import verify
 
 
@@ -26,7 +37,9 @@ def test_online_backup_integrity_counts_and_isolated_restore(tmp_path):
         "sha256": hashlib.sha256(backup.read_bytes()).hexdigest(),
         "record_counts": metadata["record_counts"],
         "migration_version": metadata["migration_version"]}), encoding="utf-8")
-    result = verify(backup, marker, tmp_path / "restore")
+    restore_dir = tmp_path / "restore"
+    restore_dir.mkdir(mode=0o700)
+    result = verify(backup, marker, restore_dir)
     assert result["integrity"] == "ok" and result["record_counts_match"]
 
 
@@ -41,3 +54,48 @@ def test_restore_rejects_missing_marker_and_corrupt_checksum(tmp_path):
         verify(backup, marker, tmp_path / "restore")
     with pytest.raises(ValueError, match="marker"):
         verify(backup, tmp_path / "missing.json", tmp_path / "restore")
+
+
+def test_backup_requires_mounted_destination_and_scopes_output(tmp_path, monkeypatch):
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    monkeypatch.setattr(os.path, "ismount", lambda path: False)
+    with pytest.raises(OSError, match="not mounted"):
+        validate_destination(mount / "blogpilot", mount)
+
+    monkeypatch.setattr(os.path, "ismount", lambda path: True)
+    with pytest.raises(ValueError, match="inside the required mount"):
+        validate_destination(tmp_path / "outside", mount)
+
+
+def test_git_commit_metadata_uses_validated_full_hash_without_git_access():
+    commit = "A" * 40
+    assert git_commit_value(commit) == "a" * 40
+    assert git_commit_value(None) == "unknown"
+    with pytest.raises(ValueError, match="full 40- or 64-character"):
+        git_commit_value("not-a-commit")
+
+
+def test_backup_event_is_written_to_the_same_configured_database(tmp_path, monkeypatch):
+    database = tmp_path / "live.sqlite3"
+    url = f"sqlite:///{database.as_posix()}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr("app.db.session.SessionLocal", sessionmaker(bind=engine))
+    try:
+        record_backup_event(url, event_key="backup-success:test", kind="BACKUP_SUCCEEDED",
+                            severity="INFO", details="size_bytes=1")
+        with sessionmaker(bind=engine)() as db:
+            event = db.scalar(select(OperationalEvent).where(
+                OperationalEvent.event_key == "backup-success:test"
+            ))
+        assert event is not None and event.kind == "BACKUP_SUCCEEDED"
+    finally:
+        engine.dispose()
+
+    other = tmp_path / "different.sqlite3"
+    other.touch()
+    with pytest.raises(ValueError, match="must match"):
+        record_backup_event(f"sqlite:///{other.as_posix()}", event_key="wrong-db",
+                            kind="BACKUP_SUCCEEDED", severity="INFO", details="size_bytes=1")
