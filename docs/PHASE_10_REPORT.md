@@ -29,7 +29,7 @@ Publisher 운영자는 Playwright `1.66.0`, Chromium `160.0.8195.19`, root 관�
 - Xvfb wrapper `bash -n` 및 앱/스크립트/테스트/migration `compileall`: 통과.
 - `git diff --check`: 통과.
 
-systemd unit 검증과 실제 NAS 적용, Chromium renderer 속성은 Windows 개발 checkout에서 다시 실행하지 않았다. GitHub Actions 최종 결과와 링크는 push 후 보충한다.
+GitHub Actions CI [run 50957015508](https://github.com/bangcepslabs/BlogPilot/actions/runs/50957015508)이 `a4b8eae20e5bf56596153c43994eaa67320051fd`에서 2분 34초 만에 전체 통과했다. 이 run은 전체 Git 이력 Gitleaks, 두 pip-audit, Ruff, Pytest, Compose, Docker build와 Trivy를 포함한다. checkout/setup-python action의 Node.js 20 지원 종료 annotation이 있었지만 모든 step은 성공했다. systemd unit의 NAS 적용과 Chromium renderer 속성은 Windows 개발 checkout에서 다시 실행하지 않았다.
 
 ## 미검증 및 제한
 
