@@ -213,3 +213,7 @@ SQLite 온라인 백업/복구 검증, SHA-256 완료 마커, 선택적 GPG 운�
 ## Phase 9-7
 
 재시작 시 애매한 실행 작업을 재시도 없이 종료/uncertain 처리하고, 반복 오류 시 기본 자동화 일시 중지를 추가했다. 피드부터 백업 복원까지 격리 통합 테스트를 추가했다. 운영 배포는 하지 않았으며 업그레이드 체크리스트와 미검증 항목은 [Phase 9-7 보고서](PHASE_9_7_REPORT.md)에 기록한다.
+
+## Phase 10 최종 운영 준비
+
+운영자 제공 결과로 NAS migration, online backup 및 격리 restore, backup timer, root 관리 Chromium sandbox 검증이 완료됐다. 소스 systemd backup 작업 디렉터리와 Publisher browser path를 배포 환경에 맞췄으며 wrapper 정상 SIGTERM 회귀 테스트를 추가했다. NAS에는 이번 checkout에서 접근하지 않았다. 첫 예약 backup, NAS 재부팅, GPG backup, Tistory 로그인 지속/실제 발행, 예약 AI 및 HomePilot은 미검증이며 예약 AI와 자동 공개 발행은 비활성화 상태를 유지한다. 최종 범위는 [Phase 10 report](PHASE_10_REPORT.md)에 있다.

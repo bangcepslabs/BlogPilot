@@ -321,10 +321,10 @@ HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/s
 
 ## Phase 10 운영 인수인계
 
-기준 revision은 운영자가 보고한 `0013_operational_events`, 앱 포트는 `127.0.0.1:8091`, DB는 named volume `blogpilot_data`의 `/var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db`다. 이 내용은 NAS에 접속해 독립 확인하지 않았다.
+운영자가 보고한 배포는 app `0.1.0`, migration `0013_operational_events`, 포트 `127.0.0.1:8091`이다. DB는 named volume `blogpilot_data`의 `/var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db`다. 이 내용은 운영자 제공 정보이며 이번 checkout에서 NAS를 독립 확인하지 않았다.
 
-Backup unit은 `blogpilot-backup` 계정으로 실행하고 Docker group에 넣지 않는다. 스크립트가 DB와 backup events의 `DATABASE_URL` 경로 일치를 확인하며, source DB와 event DB가 다르거나 `/mnt/backup` mount가 없으면 `.complete.json`을 만들지 않는다. Git SHA는 저장소 ACL을 열지 않고 root가 수행한 `git rev-parse --verify HEAD` 결과를 root 관리 `backup.env`에서 주입한다. DB backup은 평문이며 hash는 암호화 대체가 아니다. Docker volume에는 recursive chmod/chown을 하지 않고 정확한 `_data` 경로에 ACL을 검토 적용한다.
+운영자는 SQLite online backup, SHA-256 및 완료 marker, 격리 디렉터리 복원, 04:30 KST timer 활성화를 보고했다. Backup unit은 `blogpilot-backup` 계정과 `WorkingDirectory=/var/lib/blogpilot-backup/work`를 사용하고 `PYTHONPATH=/opt/blogpilot`, `PYTHONDONTWRITEBYTECODE=1`, `ProtectSystem=strict`, `ProtectHome=true`를 유지한다. Pydantic이 보호된 repo `.env`를 자동 읽지 않게 분리한 작업 경로다. 계정에 `.env`, Docker group/socket 접근을 주지 않으며 named volume 전체 `chmod`/`chown`도 하지 않는다. DB 백업은 평문이고 SHA-256은 암호화가 아니다. `verify_restore.py`에는 backup 파일과 완료 marker를 각각 전달한다.
 
-Publisher service의 브라우저 cache는 `/opt/blogpilot-runtime/pw-browsers`로 설정한다. 이 경로와 AppArmor 예외에 해당하는 Chromium executable은 root 관리여야 하며 Publisher 계정은 실행만 가능해야 한다. 기존 로그인 프로필 `/var/lib/blogpilot-publisher/chromium`은 유지한다. `kernel.apparmor_restrict_unprivileged_userns=1`, Chromium sandbox, renderer `NoNewPrivs=1`, `Seccomp=2`를 유지·확인한다. 실제 NAS ACL 구성, 백업과 복원, timer, AppArmor profile update, Chromium 재시작 및 재부팅은 후속 실증 항목이다.
+운영 Publisher는 Playwright `1.66.0`, Chromium `160.0.8195.19`, root 관리 브라우저 `/opt/blogpilot-browser`, 기존 profile `/var/lib/blogpilot-publisher/chromium`을 사용한다고 보고됐다. 브라우저 경로는 service에서 read-only다. `kernel.apparmor_restrict_unprivileged_userns=1`, Chromium sandbox, `NoNewPrivileges=true`, renderer `NoNewPrivs=1`, `Seccomp=2`를 유지한다. AppArmor `flags=(unconfined)` 항목은 enforcing profile이 아닌 user namespace 예외다. Chromium과 Headless Shell의 root 관리 경로만 대상으로 하며 전역 완화, `--no-sandbox`, GPU 권한 확대는 금지한다.
 
-NAS 명령 순서와 중단 조건은 [Ubuntu operations](UBUNTU_OPERATIONS.md), backup/restore 커맨드는 [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md), 개발 결과와 테스트 범위는 [Phase 10 report](PHASE_10_REPORT.md)에 기록한다.
+이번 수정은 backup/Publisher systemd template과 문서 정합성, wrapper의 정상 SIGTERM 종료 및 worker 실패 코드 보존, 해당 회귀 테스트다. 운영자가 보고한 NAS 결과와 로컬 검증은 [Phase 10 report](PHASE_10_REPORT.md)에 기록한다. 첫 예약 백업 실행, 전체 NAS 재부팅 복구, GPG 백업, Tistory 로그인 유지/공개 발행, 무인 AI와 HomePilot은 미검증이다.

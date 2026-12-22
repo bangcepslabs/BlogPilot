@@ -1,4 +1,7 @@
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 from scripts import run_tistory_publisher as worker
@@ -108,6 +111,74 @@ def test_publisher_launch_keeps_chromium_sandbox_enabled(monkeypatch, tmp_path):
     assert manager is not None and context is not None
     assert captured["chromium_sandbox"] is True
     assert captured["headless"] is False
+
+
+def test_publisher_unit_uses_operator_verified_read_only_browser_path():
+    unit = Path("deploy/systemd/blogpilot-tistory-publisher.service").read_text(encoding="utf-8")
+    assert "Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-browser" in unit
+    assert "ReadOnlyPaths=/opt/blogpilot-browser" in unit
+    assert "ReadWritePaths=/var/lib/blogpilot-publisher /tmp" in unit
+    assert "NoNewPrivileges=true" in unit
+    assert "ProtectSystem=strict" in unit
+    assert "ProtectHome=true" in unit
+    assert "--no-sandbox" not in unit
+
+
+def test_publisher_wrapper_term_stop_succeeds_but_real_worker_failure_is_not_hidden(tmp_path):
+    source = Path("scripts/run_tistory_publisher_xvfb.sh").read_text(encoding="utf-8")
+    xvfb = tmp_path / "xvfb"
+    xvfb.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+    xvfb.chmod(0o700)
+    worker_stub = tmp_path / "worker"
+    worker_stub.write_text(
+        "#!/bin/sh\n"
+        "touch \"$WORKER_READY\"\n"
+        "if [ \"$WORKER_MODE\" = fail ]; then exit 23; fi\n"
+        "if [ \"$WORKER_MODE\" = term ]; then kill -TERM \"$$\"; fi\n"
+        "exec sleep 60\n",
+        encoding="utf-8",
+    )
+    worker_stub.chmod(0o700)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for command, body in {
+        "mcookie": "printf 'test-cookie\\n'\n",
+        "xauth": "cat >/dev/null\n",
+        "xdpyinfo": "exit 0\n",
+    }.items():
+        path = bindir / command
+        path.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        path.chmod(0o700)
+    source = source.replace(
+        "authority_file=/var/lib/blogpilot-publisher/Xauthority",
+        f"authority_file={tmp_path / 'Xauthority'}",
+    ).replace("/usr/bin/Xvfb", str(xvfb)).replace(
+        "/opt/blogpilot-publisher/venv/bin/python /opt/blogpilot/scripts/run_tistory_publisher.py --watch &",
+        f"{worker_stub} &",
+    )
+    wrapper = tmp_path / "publisher-wrapper.sh"
+    wrapper.write_text(source, encoding="utf-8")
+    env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+           "WORKER_READY": str(tmp_path / "worker-ready"), "WORKER_MODE": "wait"}
+
+    supervisor = subprocess.Popen(["bash", str(wrapper)], env=env)
+    deadline = time.monotonic() + 5
+    ready = Path(env["WORKER_READY"])
+    while not ready.exists() and supervisor.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ready.exists()
+    supervisor.terminate()
+    assert supervisor.wait(timeout=5) == 0
+
+    env["WORKER_READY"] = str(tmp_path / "worker-failed-ready")
+    env["WORKER_MODE"] = "fail"
+    failed = subprocess.run(["bash", str(wrapper)], env=env, check=False, timeout=5)
+    assert failed.returncode == 23
+
+    env["WORKER_READY"] = str(tmp_path / "worker-terminated-ready")
+    env["WORKER_MODE"] = "term"
+    terminated_worker = subprocess.run(["bash", str(wrapper)], env=env, check=False, timeout=5)
+    assert terminated_worker.returncode == 143
 
 
 def test_publisher_unit_uses_bounded_failure_restart_and_private_x11_auth():

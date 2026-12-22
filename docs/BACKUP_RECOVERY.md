@@ -1,50 +1,72 @@
 # BlogPilot 운영 백업 및 복구
 
-이 절차는 Docker named volume의 SQLite 파일을 호스트에서 온라인 백업한다. `blogpilot-backup`은 Docker group에 넣지 않으며 Docker socket과 Chromium/Codex 자격 증명에 접근하지 않는다. 백업 스크립트는 root로 실행하지 않는다.
+이 절차는 Docker named volume의 SQLite 파일을 호스트에서 online backup한다. `blogpilot-backup`은 Docker group에 넣지 않으며 Docker socket과 Chromium/Codex 자격 증명에 접근하지 않는다. 백업 코드는 root로 실행하지 않는다.
 
-## 백업 동작과 보호 범위
+## 검증 및 보호 범위
 
-`scripts/backup_sqlite.py`는 SQLite Backup API를 사용한다. WAL 상태의 DB를 읽고 백업본의 `integrity_check`, 테이블별 행 수, Alembic revision, SHA-256, 크기, 시각, 앱 버전, 배포 시 주입한 전체 Git commit을 검증·기록한다. 마지막에 `.complete.json`을 원자적으로 생성하며, `.partial`은 완료 백업으로 인정하지 않는다. 백업 성공·실패 이벤트는 `DATABASE_URL`로 설정된 같은 운영 DB에 기록한다. 이벤트 DB와 원본 DB 경로가 다르면 완료 마커 없이 실패한다.
+운영자가 보고한 설치 상태는 `/mnt/backup/blogpilot/automated`, 계정 `blogpilot-backup`, 매일 04:30 KST systemd timer다. 운영 DB는 `/var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db`이며 Alembic revision은 `0013_operational_events`라고 보고됐다. 운영자는 백업, SHA-256/완료 마커 생성, 별도 디렉터리 복원 검증 및 timer 활성화를 완료했다고 보고했다. NAS에서 독립 확인하거나 다시 실행하지 않았다.
 
-대상 `/mnt/backup`이 실제 마운트가 아니면 중단한다. 백업 계정은 `/mnt/backup/blogpilot/automated`에만 쓰며 디렉터리와 파일은 `0700`/`0600`에 해당하는 접근으로 제한한다. 자동 보존 삭제는 하지 않는다. 운영 SQLite 파일은 **암호화되지 않는다**. 완료 마커의 SHA-256은 무결성 확인이지 암호화가 아니다. 민감 설정 아카이브는 GPG 수신자가 명시된 경우에만 암호화해 만든다. `.env`, OAuth, Codex 및 Chromium 프로필은 대상에서 제외한다.
+`scripts/backup_sqlite.py`는 SQLite Backup API를 사용해 WAL 상태의 DB를 백업한다. 백업본의 `integrity_check`, 테이블별 행 수, Alembic revision, SHA-256, 크기, UTC 시각, 앱 버전 및 전체 Git commit을 검증·기록한다. `.complete.json`은 검증과 운영 DB event 기록 뒤 원자적으로 생성한다. `.partial`은 완료 백업이 아니다. Git SHA는 root가 읽기 전용 Git 명령으로 얻은 전체 SHA를 `/etc/blogpilot/backup.env`의 `BLOGPILOT_GIT_COMMIT`에 넣는다. 백업 계정은 `.git`에 접근하지 않는다.
 
-## NAS 최초 설치
+백업 event는 원본과 같은 `DATABASE_URL`로 설정된 운영 SQLite에 기록한다. DB 경로가 다르거나 event 기록이 실패하면 완료 마커를 만들지 않는다. 성공/실패 event 기록에 필요한 권한 때문에 백업 계정은 DB 전용 `_data` 디렉터리의 좁은 ACL을 사용한다. 전체 named volume에 `chmod`/`chown`을 적용하지 않는다.
 
-아래 명령은 운영자가 NAS에서 검토 후 순서대로 실행한다. 이 작업은 이번 개발 단계에서 실제 NAS에 실행하지 않았다.
+`/mnt/backup`이 실제 mount가 아니면 중단하고, 출력 디렉터리가 해당 mount 하위가 아니거나 group/other 접근이 있으면 중단한다. 백업 DB·marker·선택적 GPG config archive는 `0600`, 대상 디렉터리는 `0700`으로 제한한다. 자동 보존 삭제는 없다. **SQLite 백업 DB는 암호화되지 않는다. SHA-256은 암호화를 대체하지 않는다.** `.env`, OAuth, Codex 및 Chromium 프로필은 백업 대상에서 제외한다. GPG config archive는 설치된 공개 recipient를 명시한 경우에만 생성되며 NAS에서 암호화 동작을 시험하지 않았다.
+
+## 운영 설정 값
+
+`blogpilot-backup.service`는 다음 제한을 둔다.
+
+- `User=blogpilot-backup`, Docker group 비가입
+- `WorkingDirectory=/var/lib/blogpilot-backup/work`
+- `EnvironmentFile=/etc/blogpilot/backup.env`
+- `PYTHONPATH=/opt/blogpilot`, `PYTHONDONTWRITEBYTECODE=1`
+- root 관리 `/opt/blogpilot-runtime/venv` read-only
+- `ProtectSystem=strict`, `ProtectHome=true`, `NoNewPrivileges=true`, `UMask=0077`
+- 쓰기 허용 경로: backup destination, DB 전용 `_data`, work directory, 선택적 GPG home
+- `/mnt/backup`과 DB 볼륨 경로가 없으면 systemd가 시작을 막고 script도 mount를 다시 검사
+
+Work directory는 백업 계정이 접근할 수 있게 미리 만든다. 운영 `.env`를 읽게 하지 않는다. `/opt/blogpilot` 대신 `/var/lib/blogpilot-backup/work`를 working directory로 사용해 Pydantic이 repo의 `.env`를 자동 읽어 permission error를 내던 문제를 피한다.
+
+## 최초 설치 또는 재확인 명령
+
+운영자가 제공한 내용상 NAS에는 이미 계정, backup.env 및 timer가 설치됐다. 아래는 신규 설치/구성 재확인 순서이며, 이미 적용된 호스트에서 무심코 재실행하지 않는다.
 
 ```sh
 sudo test "$(findmnt -n -o TARGET --target /mnt/backup)" = /mnt/backup
-sudo install -d -o root -g root -m 0755 /etc/blogpilot
-sudo getent passwd blogpilot-backup >/dev/null || \
-  sudo useradd --system --home-dir /var/lib/blogpilot-backup --create-home \
-    --shell /usr/sbin/nologin blogpilot-backup
-sudo install -d -o blogpilot-backup -g blogpilot-backup -m 0700 \
-  /mnt/backup/blogpilot/automated /var/lib/blogpilot-backup/restore
-sudo -u blogpilot-backup test -x /mnt/backup
+sudo getent passwd blogpilot-backup
 id blogpilot-backup
+sudo install -d -o blogpilot-backup -g blogpilot-backup -m 0700 \
+  /mnt/backup/blogpilot/automated \
+  /var/lib/blogpilot-backup/work \
+  /var/lib/blogpilot-backup/restore \
+  /var/lib/blogpilot-backup/gnupg
+sudo -u blogpilot-backup test -x /mnt/backup
 ```
 
-`id` 결과에 `docker` group이 없어야 한다. Git SHA는 서비스 계정 권한을 넓히지 않고 root가 읽기 전용 Git 명령으로 확인한다. 이 명령은 저장소 코드를 실행하지 않는다.
-
-`test -x /mnt/backup`이 실패하면 mountpoint 자체에 해당 계정의 traverse ACL만 추가하고 확인한다. mount 아래 전체 소유권 변경은 하지 않는다.
+`id blogpilot-backup`에 `docker` group이 없어야 한다. `/mnt/backup` traverse가 막힌 경우 해당 mountpoint에만 `u:blogpilot-backup:--x` ACL을 부여한다. 전체 mount 권한이나 소유권을 바꾸지 않는다.
 
 ```sh
 sudo setfacl -m u:blogpilot-backup:--x /mnt/backup
 sudo -u blogpilot-backup test -x /mnt/backup
 ```
 
+Git SHA 조회는 저장소 코드를 실행하지 않는 read-only 명령이다. 이를 root로 수행하고 전체 SHA를 root 관리 backup.env에 기록한다.
+
 ```sh
 sudo git -C /opt/blogpilot rev-parse --verify HEAD
-```
-
-출력한 전체 SHA를 root 전용 운영 설정에 `BLOGPILOT_GIT_COMMIT`으로 넣는다. `DATABASE_URL`은 아래 운영 파일 경로와 정확히 일치시킨다. GPG recipient는 설치·검증된 공개키가 있을 때만 설정한다.
-
-```sh
 sudo install -o root -g blogpilot-backup -m 0640 /dev/null /etc/blogpilot/backup.env
 sudoedit /etc/blogpilot/backup.env
 ```
 
-The backup account also needs read/execute access to the fixed root-managed script, imported `app` modules, Compose file and `deploy` unit templates. Grant only those source paths; do not grant `.env` or `.git` access. These files must not be writable by the backup account.
+`backup.env` 예시는 다음과 같다. 실제 commit ID와 필요 시 GPG fingerprint를 관리자가 채운다.
+
+```dotenv
+DATABASE_URL=sqlite:////var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db
+BLOGPILOT_GIT_COMMIT=<full-40-or-64-character-commit-sha>
+BLOGPILOT_BACKUP_GPG_RECIPIENT=<optional-installed-public-key-fingerprint>
+```
+
+백업 계정에는 fixed root-managed script, import하는 `app` 코드, Compose 및 deploy templates를 읽을 권한만 부여한다. `.env`와 `.git` 권한은 주지 않는다.
 
 ```sh
 sudo setfacl -m u:blogpilot-backup:--x /opt
@@ -53,19 +75,19 @@ sudo setfacl -R -m u:blogpilot-backup:r-X \
   /opt/blogpilot/app /opt/blogpilot/scripts /opt/blogpilot/deploy
 sudo setfacl -m u:blogpilot-backup:r-- /opt/blogpilot/docker-compose.yml
 sudo -u blogpilot-backup test -r /opt/blogpilot/scripts/backup_sqlite.py
-sudo -u blogpilot-backup test -r /opt/blogpilot/deploy/systemd/blogpilot-backup.service
 sudo -u blogpilot-backup test ! -w /opt/blogpilot/scripts/backup_sqlite.py
 ```
 
-파일 형식 예시(실제 commit 값과 recipient는 관리자가 채운다):
+root 관리 venv는 읽기/실행만 허용한다. venv나 interpreter를 `blogpilot-backup`이 수정할 수 있게 하지 않는다.
 
-```dotenv
-DATABASE_URL=sqlite:////var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db
-BLOGPILOT_GIT_COMMIT=<full-40-or-64-character-commit-sha>
-BLOGPILOT_BACKUP_GPG_RECIPIENT=<optional-installed-public-key-fingerprint>
+```sh
+sudo setfacl -m u:blogpilot-backup:--x /opt/blogpilot-runtime
+sudo setfacl -R -m u:blogpilot-backup:r-X /opt/blogpilot-runtime/venv
+sudo -u blogpilot-backup test -x /opt/blogpilot-runtime/venv/bin/python
+sudo -u blogpilot-backup test ! -w /opt/blogpilot-runtime/venv/bin/python
 ```
 
-백업 계정은 DB 백업 외 운영 이벤트를 같은 DB에 기록해야 하므로 SQLite 파일과 해당 DB 전용 디렉터리에만 ACL을 부여한다. Docker 볼륨 전체에 `chmod`/`chown`을 적용하지 않는다. `_data`에 다른 파일이 존재하면 중단하고 권한 범위를 다시 설계한다.
+SQLite backup과 event write에 필요한 ACL은 DB 전용 디렉터리에만 적용한다. `_data`에 예상하지 않은 파일이 있으면 중단하고 다시 검토한다. SQLite sidecar의 default ACL도 같은 scoped directory 안에서만 설정한다.
 
 ```sh
 dbdir=/var/lib/docker/volumes/blogpilot_data/_data
@@ -89,7 +111,9 @@ sudo -u blogpilot-backup test -w "$db"
 sudo -u blogpilot-backup test -w "$dbdir"
 ```
 
-이 ACL은 named volume 디렉터리에 한정되지만 DB와 SQLite sidecar를 수정할 권한을 부여한다. 계정에 Docker 제어 권한을 주는 것보다 범위가 좁다. Docker가 볼륨 권한을 다시 만들거나 DB를 교체하면 백업을 실행하기 전에 ACL을 재확인한다. 백업이 끝나면 운영 담당자는 `getfacl` 출력과 사용자 그룹을 점검한다.
+GPG 사용 시 공개 recipient만 `/var/lib/blogpilot-backup/gnupg`에 `blogpilot-backup`으로 가져와 fingerprint를 확인한다. private key는 이 서버에 두지 않는다. GPG 백업/복원은 미검증이다.
+
+## Unit 설치·수동 백업·timer
 
 ```sh
 sudo install -o root -g root -m 0644 deploy/systemd/blogpilot-backup.service \
@@ -99,23 +123,22 @@ sudo install -o root -g root -m 0644 deploy/systemd/blogpilot-backup.timer \
 sudo systemctl daemon-reload
 sudo systemd-analyze verify /etc/systemd/system/blogpilot-backup.service \
   /etc/systemd/system/blogpilot-backup.timer
-sudo systemctl enable --now blogpilot-backup.timer
-systemctl list-timers blogpilot-backup.timer
-```
-
-Service는 `User=blogpilot-backup`, `UMask=0077`, `NoNewPrivileges=true`, 읽기 전용 `/opt/blogpilot`, 쓰기 가능한 백업 디렉터리와 해당 DB 디렉터리로 제한한다. `RequiresMountsFor`가 backup mount와 Docker volume 경로를 요구한다. 04:30 Asia/Seoul timer가 실제 등록된 것으로 관제 API가 증명하지는 않는다.
-
-## 최초 수동 실행 및 확인
-
-```sh
 sudo systemctl start blogpilot-backup.service
 sudo systemctl status --no-pager blogpilot-backup.service
 sudo journalctl -u blogpilot-backup.service -n 50 --no-pager
-sudo find /mnt/backup/blogpilot/automated -maxdepth 1 -type f \
-  \( -name 'blogpilot-*.sqlite3' -o -name 'blogpilot-*.complete.json' \) -printf '%M %u:%g %f\n'
 ```
 
-가장 최근 DB 백업과 같은 timestamp의 완료 마커를 선택해 별도 복원 디렉터리에서 검증한다. 복원본은 실제 서비스에 연결하지 않는다.
+운영자는 timer 활성화를 완료했다고 보고했다. 첫 예약 04:30 실행은 미검증이다. 아래 명령으로 활성 및 다음 예정 시각을 호스트에서 확인한다.
+
+```sh
+sudo systemctl enable --now blogpilot-backup.timer
+systemctl list-timers --all blogpilot-backup.timer
+systemctl show blogpilot-backup.timer -p ActiveState -p NextElapseUSecRealtime
+```
+
+## 별도 디렉터리 복원 확인
+
+백업과 marker는 **둘 다** 위치 인자로 넘긴다. 복원 디렉터리는 0700이어야 하고, restore DB는 0600으로 만들어진다. 운영 DB에 복원하거나 파일을 덮어쓰지 않는다.
 
 ```sh
 backup=$(find /mnt/backup/blogpilot/automated -maxdepth 1 -type f \
@@ -128,23 +151,23 @@ sudo -u blogpilot-backup /opt/blogpilot-runtime/venv/bin/python \
   --restore-dir /var/lib/blogpilot-backup/restore
 ```
 
-출력의 `integrity`, `checksum_match`, `record_counts_match`, `migration_version`을 기록하고 예상 migration `0013_operational_events` 및 운영 count와 비교한다. 이 테스트가 통과하기 전에는 운영 백업을 검증 완료로 표시하지 않는다. 자동 삭제나 운영 DB 덮어쓰기는 하지 않는다.
+운영자가 별도 디렉터리 복원 검증을 완료했다고 보고했다. 다음 실행 때 checksum, `integrity`, `record_counts_match`, `migration_version=0013_operational_events` 결과를 보관하되 DB 내용은 출력/업로드하지 않는다. 자동 삭제는 없다.
 
-## 수동 로컬 fixture 검증
+## 로컬 fixture
 
-개발 테스트용 명령은 host mount 검사에 `/`를 지정한다. 운영 service는 항상 `/mnt/backup` 검사를 유지한다.
+개발용 임시 mount 검사를 위해 `/`를 명시한다. 운영 unit에서는 반드시 `/mnt/backup`을 확인한다. Fixture DB는 Alembic migration 및 operational event table을 갖춰야 성공 마커까지 확인할 수 있다.
 
 ```sh
 DATABASE_URL=sqlite:////tmp/blogpilot-fixture.db \
 BLOGPILOT_GIT_COMMIT="$(git rev-parse --verify HEAD)" \
 python scripts/backup_sqlite.py --output /tmp/blogpilot-backups --require-mounted-at /
-backup=$(find /tmp/blogpilot-backups -maxdepth 1 -type f -name 'blogpilot-*.sqlite3' -printf '%f\n' | sort | tail -n 1)
+backup=$(find /tmp/blogpilot-backups -maxdepth 1 -type f \
+  -name 'blogpilot-*.sqlite3' -printf '%f\n' | sort | tail -n 1)
 python scripts/verify_restore.py "/tmp/blogpilot-backups/$backup" \
-  "/tmp/blogpilot-backups/${backup%.sqlite3}.complete.json" --restore-dir /tmp/blogpilot-restore
+  "/tmp/blogpilot-backups/${backup%.sqlite3}.complete.json" \
+  --restore-dir /tmp/blogpilot-restore
 ```
-
-로컬 fixture에서도 백업 DB가 migration된 BlogPilot DB여야 success event 기록을 시험할 수 있다. 빈 임의 SQLite 파일로 실행하면 백업 event schema가 없어 완료 마커가 생기지 않는 것이 정상이다.
 
 ## 상태 API
 
-`/api/v1/monitoring/status`의 `backup` 객체는 운영 DB에 기록된 마지막 성공·실패 event, 시각, 파일 크기 및 integrity를 읽는다. 다음 04:30 KST 시간은 `BLOGPILOT_BACKUP_TIMER_ENABLED=1` 설정일 때 계산값으로 제공될 수 있지만 systemd를 직접 조회하지 않는다. 파일 경로, 체크섬, 키, 인증자료는 API에 반환하지 않는다.
+`/api/v1/monitoring/status`의 `backup`은 운영 DB에 기록된 마지막 성공·실패 event, 시각, 파일 크기 및 integrity를 보여준다. systemd timer를 직접 조회하지 않으므로 다음 04:30 KST는 설정 기반 계산값이며 실제 timer 동작 증거가 아니다. 파일 경로, checksum, 키 및 인증자료는 반환하지 않는다.

@@ -25,7 +25,9 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT
-trap 'exit 143' TERM
+# A systemd stop is an expected termination of the supervisor. If only the
+# child exits 143, `wait` still propagates that non-zero status as a failure.
+trap 'exit 0' TERM
 
 for attempt in {1..50}; do
   if ! kill -0 "$xvfb_pid" 2>/dev/null; then

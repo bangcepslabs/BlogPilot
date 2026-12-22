@@ -125,13 +125,15 @@ On app restart, the scheduler restores feed collection times from SQLite. APSche
 
 Before any future Ubuntu deployment, separately review the current Docker configuration, host firewall, backup restore, filesystem ownership, service unit, account usage settings, and security scan results. No deployment is authorized or performed by this guide.
 
-## Phase 10 NAS deployment checklist (operator-run, not executed here)
+## Phase 10 NAS deployment and verification record
 
-The reported host currently has `blogpilot_app`, named volume `blogpilot_data`, DB revision `0013_operational_events`, and host DB `/var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db`. First take a separate online backup and confirm its restore before changing services. Keep the existing image ID, `.env`, worker environment, Codex state, Publisher environment, and `/var/lib/blogpilot-publisher/chromium` profile unchanged. Do not use `docker compose down -v`, change the named volume, or run recursive permission changes on Docker data.
+The operator reports that the NAS was upgraded to the Phase 10 source, migration `0013_operational_events` is active, an online SQLite backup with SHA-256 and completion marker was created and restored to an isolated directory, the 04:30 KST backup timer was enabled, and the Publisher Chromium binary was moved to a root-managed path and launched with Chromium Sandbox. Codex Worker and Publisher restarted, while BlogPilot, PublicHub, and Immich were reported healthy. These are operator-provided results; this checkout did not connect to or independently inspect the NAS.
+
+The DB is `/var/lib/docker/volumes/blogpilot_data/_data/blogpilot.db` in named volume `blogpilot_data`; the app remains loopback-bound at port `8091`. Do not use `docker compose down -v`, alter the named volume, or apply recursive permission changes to Docker data. Preserve `.env`, worker environment, Codex state, Publisher environment, and `/var/lib/blogpilot-publisher/chromium`.
 
 ### Install backup service
 
-Follow [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md) for the `blogpilot-backup` system account, mount and ACL setup. It is not a member of `docker`. The service accesses only the DB's containing `_data` directory via a narrow ACL because it must both make a read-only online snapshot and write backup events into the same operational SQLite DB. Do not give the account access to `/opt/blogpilot/.env`, Codex OAuth data, Publisher state, or the Docker socket.
+The deployed backup service uses `blogpilot-backup`, `/mnt/backup/blogpilot/automated`, `/etc/blogpilot/backup.env`, and `WorkingDirectory=/var/lib/blogpilot-backup/work`. It sets `PYTHONPATH=/opt/blogpilot`, `PYTHONDONTWRITEBYTECODE=1`, and keeps `ProtectSystem=strict` and `ProtectHome=true`. The account is not in Docker group. Its ACL is limited to the fixed script/app source, runtime venv read/execute, the required SQLite `_data` directory for backup plus same-DB events, backup output, work directory, and optional GPG home. It must not read the repository `.env`, Codex OAuth, or Publisher state and must not access the Docker socket.
 
 Before installing the unit, verify that the repository script, imported `app` modules, runtime Python, and lock/config files are root-owned or otherwise not writable by the service account. The unit runs the script as `blogpilot-backup`, never as root. It requires the `/mnt/backup` mount and checks it at runtime; no timer run should fall through to the root filesystem.
 
@@ -139,6 +141,7 @@ Before installing the unit, verify that the repository script, imported `app` mo
 sudo namei -l /opt/blogpilot/scripts/backup_sqlite.py
 sudo namei -l /opt/blogpilot-runtime/venv/bin/python
 sudo -u blogpilot-backup test -r /opt/blogpilot/scripts/backup_sqlite.py
+sudo -u blogpilot-backup test -x /opt/blogpilot-runtime/venv/bin/python
 sudo -u blogpilot-backup test ! -w /opt/blogpilot/scripts/backup_sqlite.py
 sudo -u blogpilot-backup test ! -w /opt/blogpilot/app
 sudo test "$(findmnt -n -o TARGET --target /mnt/backup)" = /mnt/backup
@@ -149,7 +152,7 @@ sudo systemctl start blogpilot-backup.service
 sudo systemctl status --no-pager blogpilot-backup.service
 ```
 
-Only after one manual run creates a matching complete marker and a separate isolated restore succeeds, enable the timer and verify the actual next trigger:
+The operator reports the timer is enabled. The first scheduled 04:30 run remains unverified; after installation or systemd changes, manually verify the next trigger and service result:
 
 ```sh
 sudo systemctl enable --now blogpilot-backup.timer
@@ -159,23 +162,27 @@ systemctl show blogpilot-backup.timer -p ActiveState -p NextElapseUSecRealtime
 
 ### Chromium sandbox and AppArmor
 
-Keep `kernel.apparmor_restrict_unprivileged_userns=1`, Chromium sandboxing enabled, and the existing authenticated profile at `/var/lib/blogpilot-publisher/chromium`. The service now points Playwright's browser cache at `/opt/blogpilot-runtime/pw-browsers`, a root-managed read-only path, rather than a browser executable replaceable by `blogpilot-publisher`. Do not use `--no-sandbox` or relax the kernel setting.
+The operator reports Playwright `1.66.0`, Chromium `160.0.8195.19`, and a root-managed browser path `/opt/blogpilot-browser`. The unit uses `PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-browser` and makes that path read-only. It permits writes only to `/var/lib/blogpilot-publisher` and `/tmp`. Preserve the existing authenticated profile at `/var/lib/blogpilot-publisher/chromium`. Keep `kernel.apparmor_restrict_unprivileged_userns=1`, `chromium_sandbox=True`, and `NoNewPrivileges=true`; do not use `--no-sandbox` or relax the kernel setting.
 
-Before running a browser installer as root, inspect every parent of the installer Python and lock file. If any are writable by `blogpilot-publisher` or another service account, stop; do not execute that interpreter as root. Use a root-owned installer environment with the reviewed, pinned Playwright version if the current Publisher venv is not root-managed. Install the current revision (reported as Chromium revision `1259`) to the new path; never delete or overwrite the persistent login profile.
+Before running a browser installer as root, inspect every parent of the installer Python and lock file. If any are writable by `blogpilot-publisher` or another service account, stop; do not execute that interpreter as root. Use a root-owned installer environment with the reviewed, pinned Playwright version if the current Publisher venv is not root-managed. Install the pinned Playwright `1.66.0` Chromium `160.0.8195.19` build to the root-managed path `/opt/blogpilot-browser`; never delete or overwrite the persistent login profile.
 
 ```sh
 sudo systemctl stop blogpilot-tistory-publisher.service
 sudo namei -l /opt/blogpilot-publisher/venv/bin/python
 sudo namei -l /opt/blogpilot/requirements-publisher.lock
-sudo install -d -o root -g root -m 0755 /opt/blogpilot-runtime/pw-browsers
+sudo install -d -o root -g root -m 0755 /opt/blogpilot-browser
 # Continue only when the interpreter and reviewed lock are not service-writable.
-sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-runtime/pw-browsers \
+sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-browser \
   /opt/blogpilot-publisher/venv/bin/python -m playwright install chromium
-sudo find /opt/blogpilot-runtime/pw-browsers -xdev \
+sudo find /opt/blogpilot-browser -xdev \
   \( ! -user root -o -perm /022 \) -print
 ```
 
-Update the existing dedicated AppArmor profile so its exception names the exact root-managed Chromium executable path under `/opt/blogpilot-runtime/pw-browsers`. Back up the profile first, review the diff, reload only that profile with `apparmor_parser -r`, and confirm it is enforcing with `aa-status`. Do not add a global AppArmor relaxation. Confirm that the Publisher account cannot write the executable or any ancestor with `namei -l`. Then start only the Publisher service, confirm it reports sandbox startup rather than a sandbox error, and inspect renderer process security fields:
+The operator reports that the AppArmor user-namespace exceptions name only the root-managed Chromium and Headless Shell executables below `/opt/blogpilot-browser`. Where those exception entries use `flags=(unconfined)`, they are user-namespace permission exceptions, **not enforcing confinement profiles**. Do not describe them as such. Preserve the separate Chromium sandbox and seccomp layers. Do not add a global AppArmor relaxation. On browser upgrades, review/update only these exact executable paths, reload the dedicated rules, and confirm Publisher cannot write the binaries or ancestors. The operator reports successful sandbox startup and renderer `NoNewPrivs=1`, `Seccomp=2`; this is not independently re-observed here.
+
+The wrapper previously returned 143 on a supervisor `SIGTERM`, causing systemd to record the expected service stop as a failure. It now exits successfully when the wrapper itself receives `SIGTERM`; a worker child that independently exits non-zero still propagates its status. A subprocess regression test checks both paths. The renderer’s MESA-EGL GPU warning did not block browser operation, so no GPU permissions were added.
+
+For a host-side recheck, inspect the Renderer process fields:
 
 ```sh
 sudo systemctl start blogpilot-tistory-publisher.service
@@ -187,9 +194,9 @@ test -n "$renderer_pid"
 sudo grep -E '^(NoNewPrivs|Seccomp):' "/proc/$renderer_pid/status"
 ```
 
-Expected values are `kernel.apparmor_restrict_unprivileged_userns = 1`, `NoNewPrivs: 1`, and `Seccomp: 2`. Check the service log and AppArmor audit log for denials. On each Playwright/Chromium revision update, install into a new root-managed revision directory, update the exact AppArmor path, reload and review the profile, verify process confinement, and only then switch the service. Keep the old browser directory and profile until the new version is confirmed; never copy or reset the login profile during this change.
+Expected values are `kernel.apparmor_restrict_unprivileged_userns = 1`, `NoNewPrivs: 1`, and `Seccomp: 2`. Check the service log and AppArmor audit log for denials. On each Playwright/Chromium revision update, install into a new root-managed revision directory, update only the exact AppArmor user-namespace exception paths, reload and review those exceptions, verify Chromium sandbox and renderer seccomp properties, and only then switch the service. Keep the old browser directory and profile until the new version is confirmed; never copy or reset the login profile during this change.
 
-This is a command-level preparation only. The NAS account permissions, first backup/restore, AppArmor profile update, Chromium restart, actual public publication, reboot recovery, and HomePilot integration remain unverified until performed on the host.
+Still unverified: actual Tistory publication, current Tistory login and session persistence after restart, unattended scheduled AI, full NAS reboot recovery, the first scheduled backup run, GPG-encrypted backup, and HomePilot integration. The operator reports manual backup and isolated restore success; this checkout did not repeat them.
 
 ## Phase 9-7 업그레이드 체크리스트
 
@@ -205,4 +212,4 @@ This is a command-level preparation only. The NAS account permissions, first bac
 8. 실패하면 BlogPilot만 정지하고 보존 이미지와 원본 DB 백업으로 되돌린다. Phase 9 DB를 기존 앱이 직접 열기 전 schema downgrade 호환을 확인한다. PublicHub/Immich/HomePilot은 조작하지 않는다.
 9. 백업 timer는 service user와 GPG 키 권한을 별도로 확인한 뒤 등록한다. Timer 상태, 수동 1회 백업, 격리 복원, 재부팅 후 자동 시작 확인을 완료해야 운영 검증으로 기록한다.
 
-현재는 위 절차를 문서화했을 뿐, 실제 NAS 배포/복원/재부팅은 수행하지 않았다.
+이 체크리스트의 각 단계가 이후 운영자 보고로 확인된 범위와 아직 미검증인 항목은 위 Phase 10 절 및 [Phase 10 report](PHASE_10_REPORT.md)에 구분해 기록한다. 이번 checkout에서는 NAS에 접속하지 않았다.

@@ -1,8 +1,8 @@
 # BlogPilot
 
-## Phase 10 운영 배포 준비
+## Phase 10 운영 검증 및 릴리스 준비
 
-Phase 10은 신규 기능과 운영 배포 없이 Docker named volume의 백업 절차 및 Publisher Chromium 보안 준비를 문서화한다. 백업은 `/mnt/backup`이 실제 mount일 때만 실행하고, `blogpilot-backup` 계정은 Docker group에 포함되지 않는다. SQLite 파일은 암호화되지 않는다. Publisher Chromium은 root 관리 읽기 전용 경로를 사용하도록 systemd 예제를 갱신하며 기존 인증 프로필 경로는 유지한다. 상세 적용·복원·AppArmor 검증 순서는 [Ubuntu operations](docs/UBUNTU_OPERATIONS.md)와 [backup and recovery](docs/BACKUP_RECOVERY.md)에 있다. 실제 NAS 설치 및 검증 결과는 [Phase 10 report](docs/PHASE_10_REPORT.md)에 구분해 기록한다.
+운영자가 보고한 NAS 배포에서 migration `0013_operational_events`, SQLite 온라인 백업 및 격리 복원, 04:30 KST timer, root 관리 Chromium과 sandbox 실행이 확인됐다. 운영 backup unit은 `/var/lib/blogpilot-backup/work`에서 실행하여 보호된 repo `.env`를 읽지 않으며, Publisher는 `/opt/blogpilot-browser`를 read-only로 사용하고 기존 로그인 프로필을 보존한다. 이 결과는 운영자 제공 정보이며 이번 개발 checkout은 NAS에 접속하지 않았다. 자동 공개 발행과 예약 AI는 비활성화 상태다. 상세 범위와 남은 검증은 [Phase 10 report](docs/PHASE_10_REPORT.md), [Ubuntu operations](docs/UBUNTU_OPERATIONS.md), [backup and recovery](docs/BACKUP_RECOVERY.md)에 기록한다.
 
 ## Phase 9-1 development status (2026-12-21)
 

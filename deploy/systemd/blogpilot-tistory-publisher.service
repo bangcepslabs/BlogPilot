@@ -19,7 +19,7 @@ Environment=PYTHONPATH=/opt/blogpilot
 Environment=PATH=/opt/blogpilot-publisher/venv/bin:/usr/local/bin:/usr/bin
 Environment=BLOGPILOT_URL=http://127.0.0.1:8091
 Environment=BLOGPILOT_TISTORY_PROFILE=/var/lib/blogpilot-publisher/chromium
-Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-runtime/pw-browsers
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/blogpilot-browser
 EnvironmentFile=/etc/blogpilot/publisher.env
 ExecStart=/opt/blogpilot/scripts/run_tistory_publisher_xvfb.sh
 TimeoutStartSec=45s
@@ -32,8 +32,8 @@ NoNewPrivileges=true
 PrivateTmp=false
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/blogpilot-publisher
-ReadOnlyPaths=/opt/blogpilot-runtime/pw-browsers
+ReadWritePaths=/var/lib/blogpilot-publisher /tmp
+ReadOnlyPaths=/opt/blogpilot-browser
 StandardOutput=journal
 StandardError=journal
 

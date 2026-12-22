@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -99,3 +100,16 @@ def test_backup_event_is_written_to_the_same_configured_database(tmp_path, monke
     with pytest.raises(ValueError, match="must match"):
         record_backup_event(f"sqlite:///{other.as_posix()}", event_key="wrong-db",
                             kind="BACKUP_SUCCEEDED", severity="INFO", details="size_bytes=1")
+
+
+def test_backup_unit_uses_dedicated_workdir_and_narrow_permissions():
+    unit = Path("deploy/systemd/blogpilot-backup.service").read_text(encoding="utf-8")
+    assert "User=blogpilot-backup" in unit
+    assert "WorkingDirectory=/var/lib/blogpilot-backup/work" in unit
+    assert "EnvironmentFile=/etc/blogpilot/backup.env" in unit
+    assert "Environment=PYTHONPATH=/opt/blogpilot" in unit
+    assert "Environment=PYTHONDONTWRITEBYTECODE=1" in unit
+    assert "ProtectSystem=strict" in unit
+    assert "ProtectHome=true" in unit
+    assert "docker" not in next(line for line in unit.splitlines() if line.startswith("Group=")).lower()
+    assert "ReadWritePaths=" in unit and "/var/lib/docker/volumes/blogpilot_data/_data" in unit

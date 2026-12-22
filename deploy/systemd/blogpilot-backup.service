@@ -7,16 +7,20 @@ RequiresMountsFor=/mnt/backup /var/lib/docker/volumes/blogpilot_data/_data
 Type=oneshot
 User=blogpilot-backup
 Group=blogpilot-backup
-WorkingDirectory=/opt/blogpilot
+StateDirectory=blogpilot-backup
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/blogpilot-backup/work
 EnvironmentFile=/etc/blogpilot/backup.env
 Environment=PYTHONPATH=/opt/blogpilot
 Environment=PYTHONUTF8=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=GNUPGHOME=/var/lib/blogpilot-backup/gnupg
 ExecStart=/opt/blogpilot-runtime/venv/bin/python /opt/blogpilot/scripts/backup_sqlite.py --output /mnt/backup/blogpilot/automated
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/mnt/backup/blogpilot/automated /var/lib/docker/volumes/blogpilot_data/_data
-ReadOnlyPaths=/opt/blogpilot
+ReadWritePaths=/mnt/backup/blogpilot/automated /var/lib/docker/volumes/blogpilot_data/_data /var/lib/blogpilot-backup/work /var/lib/blogpilot-backup/gnupg
+ReadOnlyPaths=/opt/blogpilot /opt/blogpilot-runtime/venv
 TimeoutStartSec=10min
