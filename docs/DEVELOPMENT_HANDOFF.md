@@ -328,3 +328,9 @@ HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/s
 운영 Publisher는 Playwright `1.66.0`, Chromium `160.0.8195.19`, root 관리 브라우저 `/opt/blogpilot-browser`, 기존 profile `/var/lib/blogpilot-publisher/chromium`을 사용한다고 보고됐다. 브라우저 경로는 service에서 read-only다. `kernel.apparmor_restrict_unprivileged_userns=1`, Chromium sandbox, `NoNewPrivileges=true`, renderer `NoNewPrivs=1`, `Seccomp=2`를 유지한다. AppArmor `flags=(unconfined)` 항목은 enforcing profile이 아닌 user namespace 예외다. Chromium과 Headless Shell의 root 관리 경로만 대상으로 하며 전역 완화, `--no-sandbox`, GPU 권한 확대는 금지한다.
 
 이번 수정은 backup/Publisher systemd template과 문서 정합성, wrapper의 정상 SIGTERM 종료 및 worker 실패 코드 보존, 해당 회귀 테스트다. 운영자가 보고한 NAS 결과와 로컬 검증은 [Phase 10 report](PHASE_10_REPORT.md)에 기록한다. 첫 예약 백업 실행, 전체 NAS 재부팅 복구, GPG 백업, Tistory 로그인 유지/공개 발행, 무인 AI와 HomePilot은 미검증이다.
+
+### v0.1.0 릴리스 기준 운영자 검증
+
+운영자가 2026-12-22 13:11 KST 기준 NAS HEAD `db31061`, clean working tree 및 원격 feature 일치를 보고했다. Publisher 정상 stop은 `inactive/success/0`, 재시작 후 active; Codex Worker active; Worker/Publisher/Backup Timer enabled다. Health는 `{"status":"ok"}`이고 RSS 콘텐츠 130건, AI 생성 성공 2건/실패 0건, AI 대기·실행 0건, Publisher 대기·uncertain 0건이다. 다음 백업은 2026-12-23 04:30 KST로 예약됐다. PublicHub/Immich 정상도 운영자 제공 결과다.
+
+Publisher `AUTH_REQUIRED`, AI 큐 `paused`, 외부 AI API·예약 AI·자동 공개 발행은 비활성화 상태다. 이 운영 결과는 NAS에서 독립 조회하지 않았다. 첫 예약 backup 실행, 재부팅 복구, GPG backup, 티스토리 로그인 유지/공개 발행, HomePilot 및 인증 monitoring API는 미검증으로 남긴다. 사용자 운영 시 로그인 필요 상태가 해소될 때까지 Publisher 입력 작업을 등록하지 말고, AI 큐는 승인·계정 정책 확인 전 재개하지 않는다. 초기 릴리스에는 자동 공개 발행과 무인 생성이 포함되지 않는다.

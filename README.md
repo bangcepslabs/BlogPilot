@@ -4,6 +4,8 @@
 
 운영자가 보고한 NAS 배포에서 migration `0013_operational_events`, SQLite 온라인 백업 및 격리 복원, 04:30 KST timer, root 관리 Chromium과 sandbox 실행이 확인됐다. 운영 backup unit은 `/var/lib/blogpilot-backup/work`에서 실행하여 보호된 repo `.env`를 읽지 않으며, Publisher는 `/opt/blogpilot-browser`를 read-only로 사용하고 기존 로그인 프로필을 보존한다. 이 결과는 운영자 제공 정보이며 이번 개발 checkout은 NAS에 접속하지 않았다. 자동 공개 발행과 예약 AI는 비활성화 상태다. 상세 범위와 남은 검증은 [Phase 10 report](docs/PHASE_10_REPORT.md), [Ubuntu operations](docs/UBUNTU_OPERATIONS.md), [backup and recovery](docs/BACKUP_RECOVERY.md)에 기록한다.
 
+The v0.1.0 release notes are in [docs/RELEASE_NOTES_v0.1.0.md](docs/RELEASE_NOTES_v0.1.0.md). The 2026-12-22 13:11 KST NAS health and queue state in the Phase 10 report are operator-reported. Publisher is `AUTH_REQUIRED`; generation queue is paused; automatic AI generation and public publication remain disabled.
+
 ## Phase 9-1 development status (2026-12-21)
 
 Development is underway on `feature/phase-9-autonomous-pipeline` from `e8cfbb2`. Phase 9-1 adds a KST generation schedule, one-source recommendation/duplicate filtering, durable slot history, and safe connection to the existing approved Codex queue. Scheduled AI remains disabled by default and requires a separate account-support confirmation, the schedule switch, and the existing queue-worker switch. The selector excludes previously attempted sources after a terminal failure, and daily (2) and concurrency (1) guards remain in force. Mock integration tests do not call Codex. Python 3.12 CI passed 162 tests in [run 50708052653](https://github.com/bangcepslabs/BlogPilot/actions/runs/50708052653), including Gitleaks, both pip-audit checks, Ruff, Docker build, Compose, and Trivy High/Critical 0. Full validation results and boundaries are in [Phase 9 report](docs/PHASE_9_REPORT.md).
