@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>운영 및 예약 작업 · BlogPilot</title>
+  <link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet">
+  <link href="/static/app.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<main class="container py-4">
+  <header class="d-flex justify-content-between align-items-center mb-4">
+    <div><h1 class="h2">운영 및 예약 작업</h1><p class="text-secondary mb-0">모든 시간은 Asia/Seoul 기준으로 표시한다.</p></div>
+    <a class="btn btn-outline-primary" href="/">대시보드</a>
+  </header>
+  <div id="notice" class="alert alert-info" role="status">수집 예약 상태를 확인한다.</div>
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">자동 소재 수집</h2>
+    <p>활성화하면 공식 피드를 수집하고 신규 소재의 추천 점수를 계산한다. 중복 소재는 기존 URL 검사에서 제외한다.</p>
+    <form id="schedule-form">
+      <input type="hidden" id="csrf-token" value="{{ csrf_token }}">
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" id="collection-enabled" type="checkbox" {% if schedule.collection_enabled %}checked{% endif %}>
+        <label class="form-check-label" for="collection-enabled">수집 예약 활성화</label>
+      </div>
+      <fieldset class="mb-3"><legend class="fs-6">수집 시간 (최대 4회)</legend><div class="row g-2">
+        {% for index in range(4) %}<div class="col-auto"><label class="form-label" for="time-{{ index }}">시간 {{ index + 1 }}</label><input class="form-control schedule-time" id="time-{{ index }}" type="time" value="{{ schedule.collection_times[index] if index < schedule.collection_times|length else '' }}"></div>{% endfor %}
+      </div></fieldset>
+      <div class="border rounded p-3 mb-3 bg-light">
+        <h3 class="h6">예약 AI 생성</h3>
+        <div class="form-check form-switch">
+          <input class="form-check-input" id="ai-generation-enabled" type="checkbox" {% if schedule.ai_generation_enabled %}checked{% endif %} aria-describedby="ai-lock-reason">
+          <label class="form-check-label" for="ai-generation-enabled">예약 생성 활성화</label>
+        </div>
+        <div class="row g-2 mt-1 mb-2">{% for index in range(4) %}<div class="col-auto"><label class="form-label" for="ai-time-{{ index }}">생성 시간 {{ index + 1 }}</label><input class="form-control ai-schedule-time" id="ai-time-{{ index }}" type="time" value="{{ schedule.ai_generation_times[index] if index < schedule.ai_generation_times|length else '' }}"></div>{% endfor %}</div>
+        <div class="form-check">
+          <input class="form-check-input" id="ai-support-confirmed" type="checkbox" {% if schedule.ai_generation_support_confirmed %}checked{% endif %}>
+          <label class="form-check-label" for="ai-support-confirmed">계정의 무인 사용 지원 범위와 과금 조건을 확인했다</label>
+        </div>
+        <p id="ai-lock-reason" class="form-text mb-0">{{ schedule.ai_generation_reason }}. 예약 생성은 기존 승인 큐와 별도 Worker가 켜져 있어야 한다. 기본값은 비활성화다.</p>
+      </div>
+      <button class="btn btn-primary" type="submit">수집 예약 저장</button>
+      <span class="ms-3 small text-secondary">스케줄러: {% if schedule.scheduler_running %}실행 중{% else %}중지{% endif %}</span>
+      <span class="ms-3 small text-secondary">다음 수집: {{ schedule.next_collection_at or '예약 없음' }}</span>
+      <span class="ms-3 small text-secondary">다음 생성: {{ schedule.next_generation_at or '비활성화' }}</span>
+    </form>
+  </div></section>
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">현재 Codex 작업</h2>
+    <p>Codex worker 상태: {{ schedule.worker_status|status_ko }} · 마지막 확인: {{ schedule.worker_last_seen_at or '기록 없음' }}</p>
+    <p>오늘 예약 요청: {{ schedule.today_generation_count }}/{{ schedule.daily_generation_limit }} · 대기열 {{ schedule.queued_generation_jobs|selectattr('status', 'equalto', 'AWAITING_HOST_CLI')|list|length }}건</p>
+    {% if schedule.current_job %}
+      <p>작업 #{{ schedule.current_job.id }} 상태: {{ schedule.current_job.status|status_ko }}. 프로세스 중단 후 결과가 불명확하면 자동 재요청하지 않는다.</p>
+      <button id="resolve-uncertain" class="btn btn-outline-danger" type="button" data-job-id="{{ schedule.current_job.id }}">불명확한 작업을 실패 처리</button>
+    {% else %}<p class="mb-0">실행 중인 작업이 없다.</p>{% endif %}
+  </div></section>
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">승인된 작업 자동 대기열</h2>
+    <p>수동 생성 요청은 요청별 관리자 승인이 필요하다. 예약 생성은 계정 지원 범위 확인, 예약 활성화, 승인 큐 활성화를 모두 요구하며 기본값은 비활성화다. Codex 사용량은 하루 2건, 동시 실행은 1건으로 제한한다. 실패하거나 결과가 불명확한 요청은 재시도하지 않는다.</p>
+    <form id="worker-control-form" class="form-check form-switch">
+      <input type="hidden" class="csrf-token" value="{{ csrf_token }}">
+      <input class="form-check-input" id="queue-worker-enabled" type="checkbox" {% if schedule.queue_worker_enabled %}checked{% endif %}>
+      <label class="form-check-label" for="queue-worker-enabled">승인된 생성 작업 자동 처리</label>
+      <button class="btn btn-outline-primary btn-sm ms-2" type="submit">Worker 재개 / 중지</button>
+    </form>
+    <div class="table-responsive mt-3"><table class="table table-sm align-middle">
+      <thead><tr><th>최근 생성 이력</th><th>상태</th><th>등록 시간 (KST)</th><th>자동 처리 승인</th><th>관리</th></tr></thead>
+      <tbody>{% for job in schedule.queued_generation_jobs %}<tr>
+        <td>#{{ job.id }}</td><td>{{ job.status|status_ko }}</td><td>{{ job.created_at }}</td>
+        <td>{{ '승인됨' if job.approved_for_queue else '승인 전' }}</td>
+        <td>{% if job.status == 'AWAITING_HOST_CLI' %}<button type="button" class="btn btn-sm {% if job.approved_for_queue %}btn-outline-danger{% else %}btn-outline-success{% endif %} queue-approval" data-job-id="{{ job.id }}" data-approved="{{ 'true' if job.approved_for_queue else 'false' }}">{{ '승인 취소' if job.approved_for_queue else '한 번 실행 승인' }}</button>{% else %}변경 불가{% endif %}</td>
+      </tr>{% else %}<tr><td colspan="5">대기 중인 생성 요청이 없다.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div></section>
+  <section class="card"><div class="card-body">
+    <h2 class="h5">최근 실행 이력</h2>
+    <div class="table-responsive"><table class="table table-sm align-middle">
+      <thead><tr><th>작업 종류</th><th>상태</th><th>예정 시간</th><th>결과</th><th>오류 분류</th></tr></thead>
+      <tbody>{% for run in schedule.recent_runs %}<tr><td>{{ '소재 수집' if run.task_kind == 'collection' else '예약 생성' }}</td><td>{{ run.status|status_ko }}</td><td>{{ run.scheduled_for }}</td><td>{{ run.result_summary }}</td><td>{{ run.error or '없음' }}</td></tr>{% else %}<tr><td colspan="5">실행 이력이 없다.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div></section>
+</main>
+<script>
+document.querySelector('#schedule-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const notice = document.querySelector('#notice');
+  const collectionTimes = [...document.querySelectorAll('.schedule-time')].map(field => field.value).filter(Boolean);
+  try {
+    const response = await fetch('/api/v1/admin/scheduler', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('#csrf-token').value},
+      body: JSON.stringify({
+        collection_enabled: document.querySelector('#collection-enabled').checked,
+        collection_times: collectionTimes,
+        ai_generation_enabled: document.querySelector('#ai-generation-enabled').checked,
+        ai_generation_times: [...document.querySelectorAll('.ai-schedule-time')].map(field => field.value).filter(Boolean),
+        ai_generation_support_confirmed: document.querySelector('#ai-support-confirmed').checked
+      })
+    });
+    if (!response.ok) throw new Error((await response.json()).detail || '예약 설정을 저장하지 못했다.');
+    notice.className = 'alert alert-success';
+    notice.textContent = '예약 설정을 저장했다.';
+    window.location.reload();
+  } catch (error) {
+    notice.className = 'alert alert-danger';
+    notice.textContent = error.message;
+  }
+});
+</script>
+<script>
+const csrfToken = document.querySelector('.csrf-token')?.value || document.querySelector('#csrf-token')?.value || '';
+document.querySelector('#worker-control-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const enabled = document.querySelector('#queue-worker-enabled').checked;
+  if (enabled && !window.confirm('승인된 요청마다 Codex 실제 실행이 발생할 수 있다. 계정 사용량과 과금 조건을 확인했는가?')) return;
+  const response = await fetch('/api/v1/admin/worker-control', {
+    method: 'PUT', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+    body: JSON.stringify({queue_worker_enabled: enabled})
+  });
+  if (!response.ok) { document.querySelector('#notice').className = 'alert alert-danger'; document.querySelector('#notice').textContent = 'Worker 상태를 변경하지 못했다.'; return; }
+  location.reload();
+});
+document.querySelectorAll('.queue-approval').forEach(button => button.addEventListener('click', async event => {
+  const target = event.currentTarget;
+  const approved = target.dataset.approved === 'true';
+  const jobId = target.dataset.jobId;
+  if (!approved && !window.confirm(`요청 #${jobId}의 Codex 자동 실행을 한 번 승인한다. 계정 사용량과 과금 조건을 확인했는가? 실패 시 재시도하지 않는다.`)) return;
+  const action = approved ? 'revoke-queue-approval' : 'approve-for-queue';
+  const response = await fetch(`/api/v1/admin/generation-jobs/${jobId}/${action}`, {
+    method: 'POST', headers: {'X-CSRF-Token': csrfToken}
+  });
+  if (!response.ok) { document.querySelector('#notice').className = 'alert alert-danger'; document.querySelector('#notice').textContent = '작업 승인을 변경하지 못했다.'; return; }
+  location.reload();
+}));
+</script>
+<script>
+document.querySelector('#resolve-uncertain')?.addEventListener('click', async event => {
+  const jobId = event.currentTarget.dataset.jobId;
+  if (!window.confirm(`작업 #${jobId}의 결과가 불명확한 것으로 기록한다. 다시 실행하지 않는다. 계속할까?`)) return;
+  const notice = document.querySelector('#notice');
+  try {
+    const response = await fetch(`/api/v1/admin/generation-jobs/${jobId}/resolve-uncertain`, {
+      method: 'POST',
+      headers: {'X-CSRF-Token': document.querySelector('#csrf-token').value}
+    });
+    if (!response.ok) throw new Error('불명확한 작업 상태를 저장하지 못했다.');
+    location.reload();
+  } catch (error) {
+    notice.className = 'alert alert-danger';
+    notice.textContent = error.message;
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=84.1,<85"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "blogpilot"
+version = "0.1.0"
+description = "Local-first blog draft management foundation"
+requires-python = ">=3.12,<3.13"
+dependencies = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.34,<1", "jinja2>=3.1,<4", "python-multipart>=0.0.20,<1", "sqlalchemy>=2.0,<3", "alembic>=1.14,<2", "apscheduler>=3.11,<4", "httpx>=0.28,<1", "pydantic-settings>=2.7,<3"]
+[project.optional-dependencies]
+dev = ["pytest>=8.3,<9", "pytest-cov>=6,<7", "ruff>=0.9,<1", "httpx>=0.28,<1", "httpx2>=2,<3"]
+publisher = ["playwright==1.66.0"]
+[tool.setuptools.packages.find]
+include = ["app*"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+[tool.ruff]
+target-version = "py312"
+line-length = 100

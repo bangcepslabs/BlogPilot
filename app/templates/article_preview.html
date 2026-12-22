@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ article.title }} · BlogPilot</title><link href="/static/vendor/bootstrap-5.3.9.min.css" rel="stylesheet"><link href="/static/app.css" rel="stylesheet"></head>
+<body class="bg-light"><main class="container py-4"><p><a href="/articles">← 게시글 목록</a></p>
+<article class="card"><div class="card-body"><span class="badge text-bg-warning">{{ article.status.value|status_ko }}</span> <span class="badge text-bg-secondary">{{ article.validation_status|status_ko }}</span>
+<div class="d-flex flex-wrap gap-2 my-3" aria-label="게시글 관리">
+  <a class="btn btn-outline-primary" href="/articles/{{ article.id }}/edit">게시글 편집</a>
+  {% if article.status.value == 'APPROVED' and article.fact_checked_at and article.publication_status == 'NOT_PUBLISHED' %}
+  <form method="post" action="/articles/{{ article.id }}/tistory/prepare"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary" type="submit">티스토리 작성 준비</button></form>
+  {% elif article.publication_status in ['PUBLISH_PENDING', 'PUBLISHING', 'PUBLISH_UNCERTAIN', 'PUBLISH_FAILED'] %}
+  <a class="btn btn-primary" href="/articles/{{ article.id }}/tistory">티스토리 발행 관리</a>
+  {% else %}
+  <span class="align-self-center small text-secondary">편집 승인 및 공식 원문 대조 후 티스토리 작성 준비를 할 수 있다.</span>
+  {% endif %}
+</div>
+<h1 class="h2 mt-3">{{ article.title }}</h1><p>{{ article.meta_description }}</p><p>카테고리: {{ article.category }} · 태그: {{ article.tags|join(', ') }}</p>
+<h2 class="h5">Markdown 본문</h2><pre class="border rounded bg-white p-3 text-wrap">{{ article.body }}</pre>
+<h2 class="h5">공식 출처</h2><ul>{% for citation in citations %}<li>{{ citation }}</li>{% else %}<li>연결된 출처 없음</li>{% endfor %}</ul>
+{% if validations %}<h2 class="h5 text-danger">검증 확인 필요</h2><ul>{% for result in validations %}<li>{{ result.details }}</li>{% endfor %}</ul>{% endif %}
+</div></article></main></body></html>

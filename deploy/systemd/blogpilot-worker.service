@@ -1,0 +1,38 @@
+[Unit]
+Description=BlogPilot approved Codex queue worker
+After=docker.service network-online.target
+Requires=docker.service
+StartLimitIntervalSec=5min
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=blogpilot
+Group=blogpilot
+WorkingDirectory=/opt/blogpilot
+StateDirectory=blogpilot-worker
+StateDirectoryMode=0700
+Environment=TZ=Asia/Seoul
+Environment=PYTHONUTF8=1
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/opt/blogpilot-runtime/venv/bin:/usr/local/bin:/usr/bin
+Environment=CODEX_HOME=/var/lib/blogpilot-worker/codex
+Environment=BLOGPILOT_BASE_URL=http://127.0.0.1:8091
+Environment=BLOGPILOT_CODEX_CLI=/usr/local/bin/codex
+Environment=BLOGPILOT_WORKER_POLL_SECONDS=10
+EnvironmentFile=/etc/blogpilot/worker.env
+ExecStart=/opt/blogpilot-runtime/venv/bin/python /opt/blogpilot/scripts/run_codex_job.py --watch
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+Restart=no
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/blogpilot-worker
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
