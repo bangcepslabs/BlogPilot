@@ -1,4 +1,19 @@
-﻿# 현재 인수인계 — Phase 9-1 예약 자동 대기열
+# Current handoff ? Phase 12 autonomous operations review
+
+Verified: 2026-12-23 KST
+
+- Worktree: `G:\Bang\BlogPilot-phase12`
+- Branch: `feature/phase-12-autonomous-operations`, based on v0.2.0 main `d15a28ee8c63a7d26fc9a78a0d89b3f4d30aaa86`.
+- Changes: shared application version 0.2.0, scheduled source recommendation floor 65, scheduler/schedule state in admin UI and read-only API, and isolated Mock pipeline coverage.
+- Scheduled AI generation and live Tistory auto-publication remain disabled. Automatic checks do not replace administrator fact-checking.
+- Python 3.12 Pytest: 199 passed. Ruff including EXE002 passed on Linux-mode archive; both lockfile audits found 0 vulnerabilities; Compose validation and image build passed; Trivy HIGH/CRITICAL findings 0; Gitleaks source scan found 0 leaks.
+- GitHub Actions has not run because this branch has not been pushed. Full Git-history Gitleaks scan remains for CI.
+- No real AI request, Tistory save/publication, NAS deployment, or operating DB change was performed.
+- Report: [PHASE_12_REPORT.md](PHASE_12_REPORT.md)
+
+---
+
+# 현재 인수인계 — Phase 9-1 예약 자동 대기열
 
 ## 2026-12-21 현재 개발 상태
 

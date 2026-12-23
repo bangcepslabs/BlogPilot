@@ -120,10 +120,18 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "collection_times": list(config.collection_times),
         "timezone": "Asia/Seoul",
         "scheduler_running": scheduler_running,
+        "scheduler_state": "RUNNING" if scheduler_running else "STOPPED",
+        "collection_schedule_state": (
+            "SCHEDULED" if scheduler_running and config.collection_enabled
+            else "CONFIGURED_SCHEDULER_STOPPED" if config.collection_enabled
+            else "DISABLED"
+        ),
         "last_collection_at": _kst_iso(latest_collection),
         "next_collection_at": _kst_iso(
             next_collection_time(
-                list(config.collection_times), now=current, enabled=config.collection_enabled
+                list(config.collection_times),
+                now=current,
+                enabled=scheduler_running and config.collection_enabled,
             )
         ),
         "pending_jobs": counts["queued"],
@@ -136,11 +144,26 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": 2,
         "ai_generation_schedule_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
+        "generation_schedule_state": (
+            "SCHEDULED" if (
+                scheduler_running
+                and config.ai_generation_enabled
+                and config.ai_generation_support_confirmed
+            )
+            else "CONFIGURED_SCHEDULER_STOPPED" if (
+                config.ai_generation_enabled and config.ai_generation_support_confirmed
+            )
+            else "DISABLED"
+        ),
         "ai_generation_times": list(config.ai_generation_times),
         "next_generation_at": _kst_iso(next_collection_time(
             list(config.ai_generation_times),
             now=current,
-            enabled=config.ai_generation_enabled and config.ai_generation_support_confirmed,
+            enabled=(
+                scheduler_running
+                and config.ai_generation_enabled
+                and config.ai_generation_support_confirmed
+            ),
         )),
         "worker_status": worker_status,
         "worker_last_seen_at": worker_last_seen,

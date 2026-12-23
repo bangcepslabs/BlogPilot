@@ -134,12 +134,19 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             .limit(15)
         )
     )
+    scheduler_running = bool(scheduler and scheduler.running)
     next_run = next_collection_time(
-        list(config.collection_times), now=now, enabled=config.collection_enabled
+        list(config.collection_times),
+        now=now,
+        enabled=scheduler_running and config.collection_enabled,
     )
     next_generation_run = next_collection_time(
         list(config.ai_generation_times), now=now,
-        enabled=config.ai_generation_enabled and config.ai_generation_support_confirmed,
+        enabled=(
+            scheduler_running
+            and config.ai_generation_enabled
+            and config.ai_generation_support_confirmed
+        ),
     )
     def kst_iso(value: datetime | None) -> str | None:
         if value is None:
@@ -151,12 +158,29 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "collection_enabled": config.collection_enabled,
         "collection_times": list(config.collection_times),
         "timezone": "Asia/Seoul",
-        "scheduler_running": bool(scheduler and scheduler.running),
+        "scheduler_running": scheduler_running,
+        "scheduler_state": "RUNNING" if scheduler_running else "STOPPED",
         "next_collection_at": next_run.isoformat() if next_run else None,
+        "collection_schedule_state": (
+            "SCHEDULED" if scheduler_running and config.collection_enabled
+            else "CONFIGURED_SCHEDULER_STOPPED" if config.collection_enabled
+            else "DISABLED"
+        ),
         "ai_generation_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
         "ai_generation_times": list(config.ai_generation_times),
         "ai_generation_support_confirmed": config.ai_generation_support_confirmed,
         "next_generation_at": next_generation_run.isoformat() if next_generation_run else None,
+        "generation_schedule_state": (
+            "SCHEDULED" if (
+                scheduler_running
+                and config.ai_generation_enabled
+                and config.ai_generation_support_confirmed
+            )
+            else "CONFIGURED_SCHEDULER_STOPPED" if (
+                config.ai_generation_enabled and config.ai_generation_support_confirmed
+            )
+            else "DISABLED"
+        ),
         "ai_generation_reason": (
             "예약 생성은 명시 설정과 별도 대기열 활성화가 모두 필요하다"
             if config.ai_generation_support_confirmed

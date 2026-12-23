@@ -79,6 +79,28 @@ def test_recommendation_selection_skips_duplicates_and_sources_older_than_72_hou
         assert db.get(SourceItem, duplicate.id) is not None
 
 
+def test_recommendation_selection_requires_the_default_65_point_floor(db_session_factory):
+    now = datetime(2026, 12, 21, 1, 0, tzinfo=UTC)
+    with db_session_factory() as db:
+        item = SourceItem(
+            source_name="Unlisted Source",
+            title="General service notice",
+            url="https://example.org/service/notice",
+            summary="A general notice with no software or operations details.",
+            category="general",
+            published_at=now,
+        )
+        db.add(item)
+        db.commit()
+
+        selected, details = select_recommended_source(db, now=now)
+        assert selected is None and details is None
+
+        selected, details = select_recommended_source(db, now=now, minimum_score=55)
+        assert selected is item
+        assert details["recommendation_score"] == 55
+
+
 def test_generation_is_disabled_by_default_and_does_not_record_or_enqueue(db_session_factory):
     now = datetime(2026, 12, 21, 1, 0, tzinfo=UTC)
     called = []

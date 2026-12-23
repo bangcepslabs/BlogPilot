@@ -28,13 +28,19 @@ from app.services.worker_safety import (
     worker_is_ready,
 )
 
+MINIMUM_RECOMMENDATION_SCORE = 65
+
 
 def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def select_recommended_source(
-    db: Session, *, now: datetime | None = None, max_age: timedelta = timedelta(hours=72)
+    db: Session,
+    *,
+    now: datetime | None = None,
+    max_age: timedelta = timedelta(hours=72),
+    minimum_score: int = MINIMUM_RECOMMENDATION_SCORE,
 ) -> tuple[SourceItem | None, dict | None]:
     """Return the highest scored recent source that has no known duplicate or prior job."""
     current = _utc(now or datetime.now(UTC))
@@ -58,7 +64,11 @@ def select_recommended_source(
         ):
             continue
         details = recommendation_data(db, item, now=current)
-        if details.get("duplicate_blocked") or details.get("potential_duplicate"):
+        if (
+            details.get("duplicate_blocked")
+            or details.get("potential_duplicate")
+            or details["recommendation_score"] < minimum_score
+        ):
             continue
         ranked.append((details["recommendation_score"], published, item.id, item, details))
     if not ranked:

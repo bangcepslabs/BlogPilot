@@ -18,6 +18,8 @@ from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.version import APP_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = (ROOT / "docker-compose.yml", ROOT / "deploy")
 EXCLUDED_NAMES = {".env", "codex", "chromium", "browser-profile", "oauth", "credentials"}
@@ -165,7 +167,7 @@ def main() -> int:
             **validation, "backup_file": backup.name, "sha256": digest,
             "size_bytes": backup.stat().st_size, "created_at": datetime.now(UTC).isoformat(),
             "git_commit": git_commit,
-            "application_version": "0.1.0", "config_archive": config_archive.name if args.gpg_recipient else None,
+            "application_version": APP_VERSION, "config_archive": config_archive.name if args.gpg_recipient else None,
         }
         record_backup_event(args.database_url, event_key=f"backup-success:{stamp}", kind="BACKUP_SUCCEEDED",
                             severity="INFO", details=f"size_bytes={metadata['size_bytes']}")

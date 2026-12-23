@@ -16,6 +16,7 @@ from app.db.session import SessionLocal, engine
 from app.security import AdminSecurityMiddleware
 from app.services.recovery import mark_interrupted_work
 from app.services.scheduler import CollectionScheduler
+from app.version import APP_VERSION
 
 
 @asynccontextmanager
@@ -39,7 +40,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title="BlogPilot",
-        version="0.1.0",
+        version=APP_VERSION,
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

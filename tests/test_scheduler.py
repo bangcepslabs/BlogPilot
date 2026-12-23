@@ -113,7 +113,8 @@ def test_admin_configures_collection_and_ai_schedule_with_explicit_support_confi
     assert enabled.status_code == 200
     assert enabled.json()["ai_generation_enabled"] is True
     assert enabled.json()["ai_generation_times"] == ["09:15"]
-    assert enabled.json()["next_generation_at"] is not None
+    assert enabled.json()["generation_schedule_state"] == "CONFIGURED_SCHEDULER_STOPPED"
+    assert enabled.json()["next_generation_at"] is None
 
 
 def test_operations_page_shows_collection_and_ai_schedules_separately(client):
