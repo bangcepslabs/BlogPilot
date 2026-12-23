@@ -22,7 +22,7 @@ IDENTIFIERS = re.compile(
 HYPE = re.compile(r"완벽(?:하|히)?|무조건|100%|세계 최초|혁명적|절대적으로")
 
 
-def check_draft(db: Session, draft, source, evidence: str) -> dict:
+def check_draft(db: Session, draft, source, evidence: str, *, exclude_article_id: int | None = None) -> dict:
     """Return evidence matches and actionable review findings without asserting full fact-check."""
     body = draft.body_markdown
     prose = re.sub(r"```[\s\S]*?```", "", body)
@@ -37,8 +37,9 @@ def check_draft(db: Session, draft, source, evidence: str) -> dict:
         fact_issues.append("과장되거나 근거가 불명확한 표현을 수동 확인해야 함")
 
     quality: list[str] = []
+    warnings: list[str] = []
     if not 1_500 <= len(body) <= 3_000:
-        quality.append("본문 길이가 권장 범위(1,500~3,000자)를 벗어남")
+        warnings.append("본문 길이가 권장 범위(1,500~3,000자)를 벗어남")
     if len(draft.title.strip()) < 12 or len(draft.seo_description.strip()) < 50:
         quality.append("제목 또는 SEO 설명이 검색 의도를 설명하기에 짧음")
     if not re.search(r"(?m)^#{2,3} \S", body):
@@ -66,7 +67,10 @@ def check_draft(db: Session, draft, source, evidence: str) -> dict:
         quality.append("공식 출처 URL이 중복됨")
 
     normalized = normalize_title(draft.title)
-    titles = list(db.scalars(select(Article.title).limit(2000)))
+    title_query = select(Article.title)
+    if exclude_article_id is not None:
+        title_query = title_query.where(Article.id != exclude_article_id)
+    titles = list(db.scalars(title_query.limit(2000)))
     titles += list(db.scalars(select(LegacyPost.title).limit(2000)))
     if normalized and any(
         SequenceMatcher(None, normalized, normalize_title(title)).ratio() >= 0.88
@@ -74,7 +78,10 @@ def check_draft(db: Session, draft, source, evidence: str) -> dict:
     ):
         quality.append("기존 게시글과 제목 또는 주제가 유사함")
     source_key = normalize_url(source.url)
-    existing_citations = db.scalars(select(ArticleSource.citation).limit(2000))
+    citation_query = select(ArticleSource.citation)
+    if exclude_article_id is not None:
+        citation_query = citation_query.where(ArticleSource.article_id != exclude_article_id)
+    existing_citations = db.scalars(citation_query.limit(2000))
     if source_key and any(
         normalize_url(url) == source_key
         for citation in existing_citations
@@ -90,5 +97,6 @@ def check_draft(db: Session, draft, source, evidence: str) -> dict:
         "unconfirmed_identifiers": unconfirmed,
         "fact_issues": fact_issues,
         "quality_issues": quality,
+        "quality_warnings": warnings,
         "note": "식별자 일치는 전체 문장 팩트체크가 아니며 관리자 원문 대조가 별도로 필요함",
     }
