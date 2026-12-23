@@ -54,6 +54,7 @@ from app.services.publishing import (
     safe_citations_html,
 )
 from app.services.publishing.verification import verify_publication
+from app.services.research.revalidation import manuscript_hash, revalidate_edited_article
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
     WORKER_STATUS_MAX_AGE_SECONDS,
@@ -293,7 +294,11 @@ def article_edit_page(request: Request, article_id: int, db: Session = Depends(g
             report = json.loads(row.details)
         except (ValueError, TypeError):
             report = {"legacy_details": row.details}
-        validation_reports.append({"result": row.result, "report": report})
+        if not isinstance(report, dict):
+            report = {"legacy_details": row.details}
+        validation_reports.append({"result": row.result, "report": report,
+                                   "matches_current": report.get("manuscript_sha256") ==
+                                   manuscript_hash(article, [source.citation for source in sources])})
     return request.app.state.templates.TemplateResponse(
         request=request, name="article_edit.html",
         context={"article": article, "sources": sources, "history": history,
@@ -337,7 +342,8 @@ def article_save_form(
         article.status = ArticleStatus.REVIEW_PENDING
         article.approved_at = None
     article.fact_checked_at = None
-    article.validation_status = "MANUAL_REVIEW_REQUIRED"
+    db.flush()
+    revalidate_edited_article(db, article)
     mark_publication_uncertain(
         db, article, "준비 후 원고가 수정됐다. 티스토리 편집기와 게시글 목록에서 결과를 확인한다."
     )
@@ -759,7 +765,8 @@ def update_article_api(article_id: int, data: ArticleUpdate, db: Session = Depen
     if old_status == ArticleStatus.APPROVED:
         article.status, article.approved_at = ArticleStatus.REVIEW_PENDING, None
     article.fact_checked_at = None
-    article.validation_status = "MANUAL_REVIEW_REQUIRED"
+    db.flush()
+    revalidate_edited_article(db, article)
     mark_publication_uncertain(
         db, article, "준비 후 원고가 수정됐다. 티스토리 편집기와 게시글 목록에서 결과를 확인한다."
     )
