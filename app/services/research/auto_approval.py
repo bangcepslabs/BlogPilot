@@ -13,10 +13,221 @@ from app.core.config import get_settings
 from app.models.article import Article, ArticleStatus
 from app.models.records import ArticleRevision, ValidationResult
 from app.services.article_history import record_article_history
+from app.services.research.identifiers import extract_identifiers
+
+_EN_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "for",
+    "from", "in", "into", "is", "it", "of", "on", "or", "that", "the", "their",
+    "this", "to", "was", "were", "which", "with",
+}
+_KOREAN_CONCEPTS = (
+    (re.compile(r"서명\s*알고리즘"), (("signing", "algorithm"), ("signature", "algorithm"))),
+    (re.compile(r"폐기|퇴역|중단"), (("retire",), ("retired",), ("deprecate",), ("discontinue",), ("remove",))),
+    (re.compile(r"지원"), (("support",), ("supported",), ("enable",))),
+    (re.compile(r"취약점"), (("vulnerability",), ("vulnerabilities",))),
+    (re.compile(r"인증"), (("authentication",), ("auth",), ("identity",))),
+    (re.compile(r"암호화"), (("encryption",), ("encrypt",), ("encrypted",))),
+    (re.compile(r"패치|수정|해결"), (("patch",), ("patched",), ("fix",), ("fixed",), ("resolve",))),
+    (re.compile(r"포함"), (("include",), ("includes",), ("contain",), ("contains",))),
+    (re.compile(r"발견|식별"), (("discover",), ("identify",), ("identified",), ("found",))),
+    (re.compile(r"제한"), (("limit",), ("limited",), ("restrict",), ("restricted",))),
+    (re.compile(r"증가"), (("increase",), ("increased",), ("rise",), ("rises",))),
+    (re.compile(r"감소"), (("decrease",), ("decreased",), ("reduce",), ("reduced",))),
+    (re.compile(r"모든|전부|모두|전체"), (("all",), ("every",), ("entire",), ("whole",))),
+    (re.compile(r"항상"), (("always",),)),
+    (re.compile(r"반드시|필수"), (("must",), ("required",), ("require",))),
+    (re.compile(r"일부"), (("some",), ("certain",), ("part",))),
+    (re.compile(r"최대"), (("maximum",), ("max",), ("up", "to"))),
+    (re.compile(r"최소"), (("minimum",), ("min",), ("at", "least"))),
+    (re.compile(r"공식"), (("official",),)),
+    (re.compile(r"권장"), (("recommend",), ("recommended",))),
+    (re.compile(r"일반적으로"), (("generally",), ("usually",))),
+    (re.compile(r"가능|할 수 있"), (("possible",), ("can",), ("may",), ("able",))),
+    (re.compile(r"불가능|할 수 없|수 없다"), (("impossible",), ("cannot",), ("unable",))),
+)
+
+
+def _normalized_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value or "").strip().casefold()
+
+
+def _english_tokens(value: str) -> set[str]:
+    tokens = set(re.findall(r"[a-z]+(?:'[a-z]+)?|\d+(?:\.\d+)*", (value or "").casefold()))
+    return tokens - _EN_STOP_WORDS
+
+
+def _claim_identifiers(value: str) -> set[tuple[str, str]]:
+    return {
+        (str(item["kind"]), str(item["value"]))
+        for item in extract_identifiers(value)
+        if item.get("valid")
+    }
+
+
+def _invalid_identifier_present(value: str) -> bool:
+    return any(not item.get("valid") for item in extract_identifiers(value))
+
+
+def _negation_flags(value: str, *, korean: bool) -> set[str]:
+    if korean:
+        return {"negated"} if re.search(r"않|없|아니|못|불가|금지|미지원", value) else set()
+    normalized = re.sub(r"\bnot\s+only\b", "", value.casefold())
+    return {"negated"} if re.search(
+        r"\b(?:not|never|no|without|cannot|can't|doesn't|don't|isn't|aren't|wasn't|weren't|won't|unsupported|excluded)\b",
+        normalized,
+    ) else set()
+
+
+def _condition_flags(value: str, *, korean: bool) -> set[str]:
+    if korean:
+        patterns = {
+            "conditional": r"경우|때|하면|라면|다면|않으면",
+            "after": r"이후|후에",
+            "before": r"이전|전에",
+            "until": r"까지",
+            "only": r"에만|만(?:\s|$)",
+            "at_least": r"이상",
+            "at_most": r"이하",
+            "below": r"미만",
+            "above": r"초과",
+        }
+    else:
+        patterns = {
+            "conditional": r"\bif\b|\bwhen\b|\bunless\b",
+            "after": r"\bafter\b|\bfollowing\b",
+            "before": r"\bbefore\b|\bprior to\b",
+            "until": r"\buntil\b|\bthrough\b",
+            "only": r"\bonly\b|\bsolely\b",
+            "at_least": r"\bat least\b|\bminimum of\b",
+            "at_most": r"\bat most\b|\bno more than\b|\bmaximum of\b",
+            "below": r"\bless than\b|\bunder\b|\bbelow\b",
+            "above": r"\bmore than\b|\bover\b|\babove\b",
+        }
+    return {flag for flag, pattern in patterns.items() if re.search(pattern, value, re.IGNORECASE)}
+
+
+def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool]:
+    """Evaluate exact quote provenance and conservative bilingual lexical alignment.
+
+    This deliberately does not claim semantic entailment. Claims outside the small,
+    explicit bilingual vocabulary remain blocked for manual review.
+    """
+    if not isinstance(claims, list) or not claims:
+        return [], False
+    excerpt_normalized = _normalized_text(excerpt)
+    results: list[dict] = []
+    for value in claims:
+        claim = str(value.get("claim", "")).strip() if isinstance(value, dict) else ""
+        quote = str(value.get("source_quote", "")).strip() if isinstance(value, dict) else ""
+        sentence = str(value.get("source_sentence", "")).strip() if isinstance(value, dict) else ""
+        translation = str(value.get("claim_translation", "")).strip() if isinstance(value, dict) else ""
+        quote_normalized = _normalized_text(quote)
+        sentence_normalized = _normalized_text(sentence)
+        quote_present = bool(quote_normalized and quote_normalized in excerpt_normalized)
+        sentence_present = bool(sentence_normalized and sentence_normalized in excerpt_normalized)
+        quote_in_sentence = bool(quote_normalized and quote_normalized in sentence_normalized)
+        cross_language = bool(re.search(r"[\uac00-\ud7a3]", claim)) and not re.search(
+            r"[\uac00-\ud7a3]", quote
+        )
+        failure_codes: list[str] = []
+        if not claim:
+            failure_codes.append("claim_missing")
+        if not quote or not quote_present:
+            failure_codes.append("quote_not_found_in_official_excerpt")
+        if cross_language:
+            if not sentence_present or not quote_in_sentence:
+                failure_codes.append("source_sentence_or_quote_relationship_invalid")
+            if not translation:
+                failure_codes.append("source_language_translation_missing")
+            else:
+                source_tokens = _english_tokens(sentence)
+                translated_tokens = _english_tokens(translation)
+                if not translated_tokens or not translated_tokens <= source_tokens:
+                    failure_codes.append("translation_contains_terms_absent_from_source_sentence")
+
+            korean = claim
+            english_texts = (translation.casefold(), sentence.casefold())
+            for pattern, alternatives in _KOREAN_CONCEPTS:
+                if pattern.search(korean) and not all(
+                    any(all(token in _english_tokens(text) for token in phrase) for phrase in alternatives)
+                    for text in english_texts
+                ):
+                    failure_codes.append("bilingual_concept_alignment_failed")
+                    break
+            if not any(pattern.search(korean) for pattern, _ in _KOREAN_CONCEPTS):
+                failure_codes.append("no_supported_bilingual_concept_anchor")
+
+            claim_identifiers = _claim_identifiers(claim)
+            translation_identifiers = _claim_identifiers(translation)
+            source_identifiers = _claim_identifiers(sentence)
+            if (
+                _invalid_identifier_present(claim)
+                or _invalid_identifier_present(translation)
+                or not claim_identifiers <= source_identifiers
+                or claim_identifiers != translation_identifiers
+            ):
+                failure_codes.append("identifier_mismatch")
+
+            if _negation_flags(claim, korean=True) != _negation_flags(translation, korean=False) or (
+                _negation_flags(translation, korean=False) != _negation_flags(sentence, korean=False)
+            ):
+                failure_codes.append("polarity_mismatch")
+            if _condition_flags(claim, korean=True) != _condition_flags(translation, korean=False) or (
+                _condition_flags(translation, korean=False) != _condition_flags(sentence, korean=False)
+            ):
+                failure_codes.append("condition_mismatch")
+
+            # Preserve product and named-entity anchors that are not a version/CVE.
+            latin_anchors = {
+                token.casefold()
+                for token in re.findall(r"\b[A-Z][A-Z0-9_-]{1,}\b", claim)
+            }
+            if not latin_anchors <= _english_tokens(translation) or not latin_anchors <= _english_tokens(sentence):
+                failure_codes.append("subject_anchor_mismatch")
+            aligned = not any(code.startswith("translation_contains") for code in failure_codes)
+        else:
+            direct_match = bool(claim and _normalized_text(claim) in quote_normalized)
+            aligned = direct_match
+            if not direct_match:
+                failure_codes.append("claim_not_present_in_exact_source_quote")
+            if _invalid_identifier_present(claim) or not _claim_identifiers(claim) <= _claim_identifiers(quote):
+                failure_codes.append("identifier_mismatch")
+            same_language_korean = bool(re.search(r"[\uac00-\ud7a3]", claim))
+            if _negation_flags(claim, korean=same_language_korean) != _negation_flags(
+                quote, korean=same_language_korean
+            ):
+                failure_codes.append("polarity_mismatch")
+            if _condition_flags(claim, korean=same_language_korean) != _condition_flags(
+                quote, korean=same_language_korean
+            ):
+                failure_codes.append("condition_mismatch")
+
+        if cross_language:
+            aligned = not any(code in failure_codes for code in (
+                "source_sentence_or_quote_relationship_invalid",
+                "source_language_translation_missing",
+                "translation_contains_terms_absent_from_source_sentence",
+                "bilingual_concept_alignment_failed",
+                "no_supported_bilingual_concept_anchor",
+                "identifier_mismatch",
+                "polarity_mismatch",
+                "condition_mismatch",
+                "subject_anchor_mismatch",
+            ))
+        supported = not failure_codes and quote_present and aligned
+        results.append({
+            "claim_present": bool(claim),
+            "source_quote_present": quote_present,
+            "source_sentence_present": sentence_present if cross_language else None,
+            "translation_aligned": aligned if cross_language else None,
+            "supported": supported,
+            "failure_codes": sorted(set(failure_codes)),
+        })
+    return results, bool(results) and all(item["supported"] for item in results)
 
 
 def automatic_approval_checks(article: Article, details: dict) -> dict:
-    """Check an explicit machine evidence envelope; exact source quotes are required."""
+    """Check machine evidence conservatively; never claim full semantic fact-check."""
     excerpt = details.get("source_excerpt")
     source_url = details.get("source_url")
     citations = details.get("citation_issues", [])
@@ -25,13 +236,7 @@ def automatic_approval_checks(article: Article, details: dict) -> dict:
     title_body_match = bool(article.title.strip()) and re.sub(
         r"\s+", " ", article.title.casefold()
     ) in re.sub(r"\s+", " ", article.body.casefold())
-    claim_results = []
-    if isinstance(claims, list):
-        for claim in claims:
-            text = str(claim.get("claim", "")).strip() if isinstance(claim, dict) else ""
-            quote = str(claim.get("source_quote", "")).strip() if isinstance(claim, dict) else ""
-            supported = bool(text and quote and quote in (excerpt or "") and text in quote)
-            claim_results.append({"claim_present": bool(text), "source_quote_present": bool(quote), "supported": supported})
+    claim_results, claims_supported = evaluate_fact_claims(claims, excerpt or "")
 
     checks = {
         "official_source_accessed": bool(source_url and excerpt and len(excerpt.strip()) >= 80),
@@ -41,17 +246,16 @@ def automatic_approval_checks(article: Article, details: dict) -> dict:
         "content_validation_passed": base_check.get("quality_status") == "PASSED"
         and not base_check.get("fact_issues"),
         "fact_claims_present": bool(claim_results),
-        "all_fact_claims_supported_by_exact_source_quote": bool(claim_results)
-        and all(result["supported"] for result in claim_results),
+        "all_fact_claims_supported_by_structured_source_evidence": claims_supported,
     }
     return {
-        "method": "exact_official_source_quote_v1",
+        "method": "structured_bilingual_source_evidence_v2",
         "status": "PASSED" if all(checks.values()) else "BLOCKED",
         "checks": checks,
         "claim_results": claim_results,
         "checked_at": datetime.now(UTC).isoformat(),
         "human_fact_check_recorded": False,
-        "limitations": "Automated evidence matching is not a human fact-check and cannot prove claim-list completeness.",
+        "limitations": "Deterministic lexical and identifier checks are not semantic entailment or a human fact-check; unsupported translations remain for review and claim-list completeness is not guaranteed.",
     }
 
 

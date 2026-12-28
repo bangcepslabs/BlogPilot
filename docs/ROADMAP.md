@@ -1,5 +1,13 @@
 # Roadmap
 
+## v0.4.2 local validation patch candidate
+
+- [x] Normalize English/Korean/ISO-style dates and keep Markdown link URL paths out of prose identifier checks while retaining link labels.
+- [x] Separate source quote presence from conservative cross-language evidence checks; fail closed on unmatched identifiers, polarity, conditions, scope, or concepts.
+- [x] Revalidate an unchanged generated manuscript from stored output/evidence without an AI call; changed manuscripts require review and do not reuse stale claim lists.
+- [x] Add an authenticated, CSRF-protected admin revalidation action with idempotent validation and attended Publisher queue handling.
+- [ ] Review local verification results before any push or release decision. No database migration was added.
+
 ## Phase 13 — autonomous operations integration (v0.4.1 patch candidate)
 
 - [x] Reuse scheduled source selection and prevent repeat generation requests, including terminal failures.

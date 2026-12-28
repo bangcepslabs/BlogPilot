@@ -364,13 +364,17 @@ Publisher `AUTH_REQUIRED`, AI 큐 `paused`, 외부 AI API·예약 AI·자동 공
 
 KST 날짜 기준 예약 생성 1건은 `ScheduledRun`의 소재 claim으로 제한한다. 전체 Codex claim 2건과 동시 claim 1건은 `DailyAIUsage`/SQLite 잠금에서 적용한다. 끊긴 실행을 `FAILED_NO_RETRY`로 복구할 때 provider가 이미 요청을 받았을 수 있으므로 Worker 큐도 `PAUSED`로 유지한다.
 
-`AUTO_APPROVAL_ENABLED=false`가 기본값이다. opt-in 시 공식 원문 발췌, 원문 URL, 제목/본문 문구 일치, 중복·품질 검사, 제출된 모든 `fact_claims`의 exact source quote를 검사한다. 자동 승인은 `AUTO_APPROVED_AUTOMATED` revision과 별도 검증 JSON으로 남기고 `fact_checked_at`은 기록하지 않는다. 주장 목록의 완전성은 자동으로 증명할 수 없으므로 이 상태는 관리자 팩트체크를 대체하지 않는다. Publisher queue flag가 켜진 경우 자동 승인 글을 attended editor 입력 대기열에 연결하되 공개 버튼은 누르지 않는다.
+`AUTO_APPROVAL_ENABLED=false`가 기본값이다. v0.4.2에서는 날짜 표현을 ISO 날짜로 정규화하고 Markdown 링크 대상 URL을 본문 사실 주장 검사에서 분리한다. 다국어 사실 근거는 주장 번역, 원문 문장, 그 문장 안에 실제 포함된 인용문을 각각 검사한다. 식별자, 주체, 부정·조건·범위 표지 및 제한된 영문 개념 대응도 확인하며, 대응이 불명확하면 `NEEDS_REVIEW`로 남긴다. 이는 의미적 함의 증명이나 관리자 팩트체크가 아니며, 제출되지 않은 주장 누락도 보장하지 않는다. 자동 결정은 별도 검증 JSON과 revision으로 기록하고 `fact_checked_at`은 설정하지 않는다. 저장 원고가 생성 결과와 달라지면 기존 주장 목록을 재사용하지 않는다. 저장 근거 재검증은 추가 AI 호출 없이 실행한다. Publisher queue flag가 켜져도 기존 attended editor 입력 대기열 정책만 적용하며 공개 버튼은 누르지 않는다.
 
 격리 모의 공개 결과에 KST 하루 1건 한도와 중복 URL 차단을 적용했다. `SIMULATED_PUBLIC_PUBLISHED`는 실제 `PUBLISHED`와 별개다. 실제 Codex/Tistory/NAS 호출은 없었다. Windows 전체 pytest에서는 POSIX 권한 검사 2건과 shell wrapper 1건이 OS 차이로 실패했으므로 전체 회귀 결과는 Linux 환경에서 별도 확인한다.
 
 ## Phase 13 자동화 통합 메모
 
 작업 브랜치 `feature/phase-13-autonomous-operations`는 main v0.3.0 기준이다. Phase 11 worktree 및 미커밋 `0014_phase11_publication_settings`는 읽기만 했고 수정·병합·커밋하지 않았다. 이번 브랜치는 migration을 추가하지 않았다.
+
+## v0.4.2 검증 수정 handoff
+
+작업 브랜치 `feature/v0.4.2-validation-fix`는 v0.4.1 main `d4e053ce0aeea573a9d4a64488b3cd3c79c86ca0` 기준이다. 날짜 식별자 정규화, 다국어 저장 근거 재검증, 관리자 재검증 경로 및 회귀 테스트가 추가됐다. 자동 승인 기본값과 실제 공개 발행 비활성 상태는 유지한다. 저장된 근거만 평가하며 AI를 호출하지 않는다. 상세한 제한과 검증 내역은 [v0.4.2 보고서](PHASE_0_4_2_REPORT.md)를 참조한다. 이 worktree는 Phase 11 및 이전 worktree와 별도다.
 
 호스트 Worker watch 시작 heartbeat가 기존 `LIMIT_REACHED` 또는 `PAUSED`를 덮지 않도록 queue state를 생략해 보고한다. worker queue status API는 현재 queue state를 반환하고, watch는 stop state에서 claim 없이 종료한다. Codex usage limit은 영속 `LIMIT_REACHED`, 인증은 `AUTH_REQUIRED`, 네트워크/미확정 오류는 `PAUSED`로 남기며 실패 작업은 재시도하지 않는다.
 
