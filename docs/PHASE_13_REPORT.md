@@ -1,5 +1,24 @@
 # Phase 13 — 자동화 통합 개선 보고서
 
+## v0.4.0 릴리스 후보 갱신
+
+- 앱/API/UI와 Python project version을 `0.4.0`으로 맞췄다. PR/CI 검증 전 상태이므로 릴리스 완료를 뜻하지 않는다.
+- 기존 동작을 재사용한 실제 코드: 예약 소재 선택과 중복 방지, 승인 큐/Worker 연결, 지속 stop state, 운영 상태 표시 및 Publisher queue/global pause 설정.
+- Mock으로 검증한 흐름: 예약 작업 → 생성 요청 → Mock Worker → 원고 저장 → 자동 검증 → 자동 승인 → 관리자 확인용 Publisher queue.
+- 운영 미검증: 실제 Codex 실행, 무인 구독 사용 적합성, 실제 Tistory 입력/공개 발행, NAS 적용. 라이브 공개 발행은 비활성이다.
+- 자동 승인 toggle의 DB 영속화는 아직 구현하지 않았다. `AUTO_APPROVAL_ENABLED` 환경변수 값만 UI에서 읽기 전용으로 표시하며, 기존 Phase 11의 미커밋 0014를 건드리지 않았다.
+
+## v0.4.0 로컬 검증
+
+- Python 3.12 Linux 컨테이너에서 전체 Pytest: **223 passed** (Playwright Chromium 포함).
+- Ruff 전체 규칙 검사 통과 (Linux 복사본에서 Git 파일 모드에 맞춰 실행).
+- `alembic heads`: `0013_operational_events (head)`. 신규 migration 없음.
+- `pip-audit`: `requirements.lock`, `requirements-publisher.lock` 모두 취약점 없음.
+- Gitleaks 현재 소스 검사: 발견 없음.
+- `docker compose config --quiet` 통과 (`.env.example`을 임시 `.env`로 사용 후 제거).
+- Docker 이미지 `blogpilot:phase13-v040-validation` 빌드 통과; Trivy HIGH/CRITICAL 발견 0건.
+- 실제 Codex 호출, Tistory 입력/게시, NAS 반영은 수행하지 않았다. 이 브랜치는 PR/CI 전 릴리스 후보 상태다.
+
 ## 구현
 
 - 기존 예약 소재 선택, 생성 요청 등록, 승인 큐 및 host `--watch` Worker를 재사용했다.

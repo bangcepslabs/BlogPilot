@@ -1,5 +1,13 @@
 # Current handoff - Phase 12 autonomous operations review
 
+## Phase 13 / v0.4.0 release candidate
+
+- Worktree: `G:\Bang\BlogPilot-phase12`; branch `feature/phase-13-autonomous-operations`.
+- Phase 13 implementation commit: `cb5de839996ff4b409f8533e5628456e8e11a4f3`; base main: `fa14e91662c1ca36055f3bbef9f9506d5158349d` (v0.3.0).
+- Version files and API/UI version tests are updated to `0.4.0`. Current work adds only version/docs; no migration is created.
+- Mock pipeline and automated checks do not prove live Codex, unattended billing eligibility, Tistory publication, or NAS operation. Public publication remains disabled. Persistent automatic-approval editing remains deferred.
+- Phase 11 worktree at `G:\Bang\BlogPilot-phase11` and its uncommitted `0014_phase11_publication_settings` remain untouched.
+
 Verified: 2026-12-28 KST
 
 - Worktree: `G:\Bang\BlogPilot-phase12`

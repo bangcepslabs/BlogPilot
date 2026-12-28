@@ -1,5 +1,9 @@
 # BlogPilot
 
+## v0.4.0 release candidate
+
+The Phase 13 branch connects the existing scheduled source selector, generation queue, host Worker, automated validation, opt-in automated approval, and attended Publisher queue. The local Mock pipeline test covers that handoff. Automated approval remains environment-backed and read-only in the UI until a separate migration-backed setting is designed. Live Tistory publication, unattended Codex usage, and NAS operation have not been validated or enabled. See [Phase 13 report](docs/PHASE_13_REPORT.md).
+
 ## Phase 12: autonomous operations review (2026-12-28)
 
 Scheduled AI generation, automated approval, and live Tistory publication remain disabled by default. Server-side safeguards cap scheduled generation at one per KST day, all Codex claims at two per KST day and one concurrent request, and fixture-only simulated public results at one per KST day. Recognized usage-limit errors persist `LIMIT_REACHED`; network or unknown provider errors persist `PAUSED` until an administrator acknowledges the stop. Opt-in automatic approval requires official-source evidence, exact source quotes for submitted factual claims, title/body match, duplicate checks, and clean validation; it records a machine decision separately from administrator fact-checking. It does not enable live publication. Mock publication is always distinct from a real published post. See the [Phase 12 report](docs/PHASE_12_REPORT.md) for limits, policy findings, checks, and unverified items.
