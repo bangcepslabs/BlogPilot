@@ -68,3 +68,12 @@
 - Mock queue integration: selected source -> scheduled generation request -> approved queue -> worker claim succeeded; provider calls 0.
 - No database migration: Alembic head remains 0013_operational_events.
 - Operational schedule, NAS DB, PublicHub, Immich and Phase 11 worktree were not changed. No push, deployment, Codex request or Tistory input/publication was performed.
+
+### Security and packaging checks
+
+- Ruff full ruleset, including EXE002: passed in a Linux container after extracting the committed Git archive; source mode was 664 and no executable-mode exclusion was used.
+- pip-audit: both requirements.lock and requirements-publisher.lock reported no known vulnerabilities.
+- Gitleaks: current working-tree files and all 71 commits reported no leaks.
+- Docker Compose config validation: passed with a temporary copy of .env.example; the temporary .env was removed.
+- Docker image build: passed. Trivy image scan: 0 HIGH/CRITICAL vulnerabilities and no secrets found.
+- Alembic head: 0013_operational_events. No migration file changed or added.

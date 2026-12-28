@@ -204,3 +204,5 @@ v0.4.1 follow-up analysis is documented in docs/PHASE_13_1_REPORT.md. The 65-poi
 
 
 Latest follow-up verification: 238 Pytest passed with Playwright 1.66.0 Chromium installed; the previously skipped browser cases passed. A live isolated selector chose the CNCF signing-algorithm item at 74/100 and verified its official page, then a Mock request reached an approved queue and Worker claim with zero provider calls. No production schedule or database was changed.
+
+Security checks for this follow-up passed: Linux-native Ruff including EXE002, both lockfile audits, Gitleaks over current files and 71 commits, Compose config, Docker build, and Trivy with 0 HIGH/CRITICAL findings.

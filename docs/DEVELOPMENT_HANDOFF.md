@@ -401,3 +401,5 @@ The 27-feed cycle was exercised at four slots equivalent to 06:00, 12:00, 18:00 
 
 
 Final v0.4.1 follow-up verification: 238 Pytest passed in the official Playwright Python 1.66.0 Chromium image, including all 3 browser checks. The new 4-slot daily rotation test covered all 27 sources. Actual isolated selection chose CNCF's signing-algorithm item (74/100; 68 hours old); its official page was fetched and title checked. Mock request registration, approval, and Worker claim succeeded with zero provider calls. No migrations, NAS data/config changes, external publication, or push.
+
+Security/package final checks: Linux archive Ruff including EXE002 passed; both lockfiles have no pip-audit findings; Gitleaks reported no leaks in the current files or 71 history commits; Compose config and Docker image build passed; Trivy reported 0 HIGH/CRITICAL vulnerabilities. Alembic remains at 0013_operational_events.
