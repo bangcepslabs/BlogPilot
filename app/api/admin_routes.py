@@ -19,6 +19,7 @@ from app.models.records import (
     ArticleRevision,
     ArticleSource,
     DailyAIUsage,
+    FeedSource,
     GenerationJob,
     OperationalEvent,
     PublicationLog,
@@ -109,6 +110,33 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             .limit(10)
         )
     )
+    collection_history = list(
+        db.scalars(
+            select(ScheduledRun)
+            .where(ScheduledRun.task_kind == "collection")
+            .order_by(ScheduledRun.started_at.desc())
+            .limit(100)
+        )
+    )
+    latest_feed_results: dict[str, dict] = {}
+    for collection_run in collection_history:
+        try:
+            summary = json.loads(collection_run.result_summary or "{}")
+        except (TypeError, ValueError):
+            summary = {}
+        rows = summary.get("source_results", []) if isinstance(summary, dict) else []
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("name", ""))
+            if name and name not in latest_feed_results:
+                latest_feed_results[name] = {
+                    **row,
+                    "run_status": collection_run.status,
+                    "finished_at": collection_run.finished_at,
+                }
     current_job = db.scalar(
         select(GenerationJob)
         .where(GenerationJob.status == "HOST_CLI_RUNNING")
@@ -156,6 +184,42 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             return None
         moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value
         return moment.astimezone(ZoneInfo("Asia/Seoul")).isoformat()
+
+    recent_runs = []
+    for run in runs:
+        try:
+            summary = json.loads(run.result_summary or "{}")
+        except (TypeError, ValueError):
+            summary = {}
+        if not isinstance(summary, dict):
+            summary = {}
+        recent_runs.append({
+            "status": run.status,
+            "task_kind": run.task_kind,
+            "scheduled_for": kst_iso(run.scheduled_for),
+            "finished_at": kst_iso(run.finished_at),
+            "result_summary": run.result_summary,
+            "source_results": summary.get("source_results", []),
+            "selection_diagnostics": summary.get("selection_diagnostics"),
+            "error": run.error_message,
+        })
+    feed_collection_status = []
+    for feed in db.scalars(select(FeedSource).order_by(FeedSource.name)):
+        latest = latest_feed_results.get(feed.name, {})
+        feed_collection_status.append({
+            "name": feed.name,
+            "url": feed.url,
+            "category": feed.category,
+            "enabled": feed.enabled,
+            "last_checked_at": kst_iso(feed.last_checked_at),
+            "last_error": feed.last_error,
+            "latest_status": latest.get("status", "NO_HISTORY"),
+            "latest_added": int(latest.get("added", 0)),
+            "latest_duplicates": int(latest.get("duplicates", 0)),
+            "latest_invalid_entries": int(latest.get("invalid_entries", 0)),
+            "latest_error": latest.get("error", ""),
+            "latest_run_finished_at": kst_iso(latest.get("finished_at")),
+        })
 
     return {
         "collection_enabled": config.collection_enabled,
@@ -210,17 +274,8 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             }
             for job in recent_generation_jobs
         ],
-        "recent_runs": [
-            {
-                "status": run.status,
-                "task_kind": run.task_kind,
-                "scheduled_for": kst_iso(run.scheduled_for),
-                "finished_at": kst_iso(run.finished_at),
-                "result_summary": run.result_summary,
-                "error": run.error_message,
-            }
-            for run in runs
-        ],
+        "recent_runs": recent_runs,
+        "feed_collection_status": feed_collection_status,
     }
 
 

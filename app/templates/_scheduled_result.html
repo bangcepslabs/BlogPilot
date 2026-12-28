@@ -1,0 +1,11 @@
+{% if run.selection_diagnostics %}
+  <div>{{ run.selection_diagnostics.reason }}</div>
+  <small>
+    검색 {{ run.selection_diagnostics.search_target_count }}건 · 기간 제외 {{ run.selection_diagnostics.excluded_by_age_count }}건 · 게시일 없음 {{ run.selection_diagnostics.excluded_missing_publication_date_count }}건 · 기존 요청 {{ run.selection_diagnostics.excluded_existing_request_count }}건 · 중복 의심 {{ run.selection_diagnostics.excluded_duplicate_suspected_count }}건 · 기술 관련성 미달 {{ run.selection_diagnostics.excluded_low_relevance_count|default(0) }}건 · 광고성 {{ run.selection_diagnostics.excluded_promotional_content_count|default(0) }}건 · 점수 미달 {{ run.selection_diagnostics.excluded_below_score_count }}건 · 최종 적격 {{ run.selection_diagnostics.final_eligible_count }}건
+  </small>
+{% elif run.source_results %}
+  <div>수집 {{ run.source_results|length }}개 출처 · 신규 {{ run.source_results|sum(attribute='added') }}건 · 중복 {{ run.source_results|sum(attribute='duplicates') }}건</div>
+  <small>{% for source in run.source_results %}{{ source.name }}: {{ source.status|status_ko }}, 신규 {{ source.added }}, 중복 {{ source.duplicates }}{% if source.invalid_entries %}, 무효 {{ source.invalid_entries }}{% endif %}{% if source.error %} ({{ source.error }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</small>
+{% else %}
+  {{ run.result_summary }}
+{% endif %}

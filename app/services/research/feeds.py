@@ -47,6 +47,26 @@ FEEDS = (
     FeedDefinition("Ubuntu Blog", "https://ubuntu.com/blog/feed", "Linux", ("ubuntu.com",)),
     FeedDefinition("OpenAI News", "https://openai.com/news/rss.xml", "AI 소식", ("openai.com",)),
     FeedDefinition("Python Insider", "https://blog.python.org/rss.xml", "Python", ("blog.python.org",)),
+    FeedDefinition("AWS News Blog", "https://aws.amazon.com/blogs/aws/feed/", "Cloud", ("aws.amazon.com",)),
+    FeedDefinition("AWS Security Blog", "https://aws.amazon.com/blogs/security/feed/", "Security", ("aws.amazon.com",)),
+    FeedDefinition("AWS DevOps Blog", "https://aws.amazon.com/blogs/devops/feed/", "DevOps", ("aws.amazon.com",)),
+    FeedDefinition("AWS Database Blog", "https://aws.amazon.com/blogs/database/feed/", "Database", ("aws.amazon.com",)),
+    FeedDefinition("AWS Architecture Blog", "https://aws.amazon.com/blogs/architecture/feed/", "Cloud", ("aws.amazon.com",)),
+    FeedDefinition("Google Cloud Blog", "https://cloudblog.withgoogle.com/rss", "Cloud", ("cloudblog.withgoogle.com", "cloud.google.com")),
+    FeedDefinition("Google Cloud Security", "https://cloudblog.withgoogle.com/products/identity-security/rss/", "Security", ("cloudblog.withgoogle.com", "cloud.google.com")),
+    FeedDefinition("Kubernetes Blog", "https://kubernetes.io/feed.xml", "DevOps", ("kubernetes.io",)),
+    FeedDefinition("Kubernetes CVE Feed", "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/feed.xml", "Security", ("kubernetes.io", "github.com")),
+    FeedDefinition("CNCF Blog", "https://www.cncf.io/blog/feed/", "Cloud", ("www.cncf.io", "cncf.io")),
+    FeedDefinition("Cloudflare Blog", "https://blog.cloudflare.com/rss/", "Security", ("blog.cloudflare.com",)),
+    FeedDefinition("GitLab Blog", "https://about.gitlab.com/atom.xml", "DevOps", ("about.gitlab.com",)),
+    FeedDefinition("Go Blog", "https://go.dev/blog/feed.atom", "Development", ("go.dev",)),
+    FeedDefinition("Grafana Blog", "https://grafana.com/blog/index.xml", "DevOps", ("grafana.com",)),
+    FeedDefinition("Elastic Blog", "https://www.elastic.co/blog/feed", "Database", ("www.elastic.co", "elastic.co")),
+    FeedDefinition("Microsoft Azure Blog", "https://azure.microsoft.com/en-us/blog/feed/", "Cloud", ("azure.microsoft.com",)),
+    FeedDefinition("Microsoft DevBlogs", "https://devblogs.microsoft.com/feed/", "Development", ("devblogs.microsoft.com",)),
+    FeedDefinition("MongoDB Blog", "https://www.mongodb.com/blog/rss", "Database", ("www.mongodb.com",)),
+    FeedDefinition("Databricks Blog", "https://www.databricks.com/feed", "Database", ("www.databricks.com",)),
+    FeedDefinition("GitHub Changelog", "https://github.blog/changelog/feed/", "Development", ("github.blog", "blog.github.com")),
 )
 
 
@@ -170,13 +190,26 @@ def collect_feeds(
     *,
     client: httpx.Client | None = None,
     now: datetime | None = None,
-) -> dict[str, int | list[str]]:
+) -> dict[str, int | list[str] | list[dict[str, str | int]]]:
     seed_feeds(db)
     current = _as_utc(now or datetime.now(UTC))
     definitions = {definition.url: definition for definition in FEEDS}
-    selected = list(db.scalars(select(FeedSource).where(FeedSource.enabled.is_(True)).order_by(FeedSource.id)))
-    if len(selected) > MAX_FEEDS_PER_RUN:
-        selected = selected[:MAX_FEEDS_PER_RUN]
+    enabled = list(
+        db.scalars(
+            select(FeedSource)
+            .where(FeedSource.enabled.is_(True))
+            .order_by(FeedSource.last_checked_at.asc().nulls_first(), FeedSource.id)
+        )
+    )
+    selected = []
+    cooldown_skipped = 0
+    for source in enabled:
+        last_checked = _as_utc(source.last_checked_at)
+        if last_checked and current - last_checked < FEED_COOLDOWN:
+            cooldown_skipped += 1
+        else:
+            selected.append(source)
+    selected = selected[:MAX_FEEDS_PER_RUN]
     owns_client = client is None
     active_client = client or httpx.Client(
         timeout=httpx.Timeout(REQUEST_TIMEOUT_SECONDS),
@@ -184,15 +217,12 @@ def collect_feeds(
         max_redirects=3,
         headers={"User-Agent": "BlogPilot/0.1 (+local editorial feed reader)", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"},
     )
-    added = duplicates = skipped = failures = 0
+    added = duplicates = failures = 0
+    source_results: list[dict[str, str | int]] = []
     failure_categories: list[str] = []
-    recent_cutoff = current - timedelta(hours=72)
     try:
         for source in selected:
-            last_checked = _as_utc(source.last_checked_at)
-            if last_checked and current - last_checked < FEED_COOLDOWN:
-                skipped += 1
-                continue
+            source_added = source_duplicates = invalid_entries = 0
             source.last_checked_at = current
             source.last_error = ""
             definition = definitions.get(source.url)
@@ -200,6 +230,10 @@ def collect_feeds(
                 source.last_error = "Feed URL is not in the approved source list"
                 failures += 1
                 failure_categories.append(f"{source.name}:InvalidSource")
+                source_results.append({
+                    "name": source.name, "status": "FAILED", "added": 0,
+                    "duplicates": 0, "invalid_entries": 0, "error": "InvalidSource",
+                })
                 continue
             try:
                 feed_url = source.url
@@ -212,11 +246,12 @@ def collect_feeds(
                                 raise ValueError("feed redirected without a location")
                             feed_url = urljoin(feed_url, location)
                             parsed_redirect = urlparse(feed_url)
-                            if parsed_redirect.scheme != "https" or parsed_redirect.hostname not in definition.allowed_hosts:
+                            redirect_host = (parsed_redirect.hostname or "").lower().rstrip(".")
+                            if parsed_redirect.scheme.lower() != "https" or redirect_host not in definition.allowed_hosts:
                                 raise ValueError("feed redirected outside the approved host list")
                             continue
                         response.raise_for_status()
-                        final_host = urlparse(str(response.url)).hostname
+                        final_host = (urlparse(str(response.url)).hostname or "").lower().rstrip(".")
                         if final_host not in definition.allowed_hosts:
                             raise ValueError("feed redirected outside the approved host list")
                         content_type = response.headers.get("content-type", "").lower()
@@ -237,16 +272,17 @@ def collect_feeds(
                 else:
                     raise ValueError("feed exceeded the redirect limit")
                 existing_urls = set(db.scalars(select(SourceItem.url)).all())
-                for entry in _entries(payload):
+                entries = _entries(payload)
+                for entry in entries:
                     safe_url = _safe_item_url(entry["url"], definition)
-                    if not safe_url:
+                    published_at = _parse_date(entry["date"])
+                    if not safe_url or published_at is None:
+                        invalid_entries += 1
                         continue
                     if safe_url in existing_urls:
                         duplicates += 1
+                        source_duplicates += 1
                         continue
-                    published_at = _parse_date(entry["date"])
-                    # Keep recent items first; older feed items remain available for context.
-                    _ = published_at is not None and published_at >= recent_cutoff
                     db.add(
                         SourceItem(
                             source_name=source.name,
@@ -260,19 +296,38 @@ def collect_feeds(
                     )
                     existing_urls.add(safe_url)
                     added += 1
+                    source_added += 1
                 db.commit()
+                source_results.append({
+                    "name": source.name,
+                    "status": "COLLECTED",
+                    "added": source_added,
+                    "duplicates": source_duplicates,
+                    "invalid_entries": invalid_entries,
+                    "entries": len(entries),
+                    "error": "",
+                })
             except (httpx.HTTPError, ElementTree.ParseError, ValueError) as exc:
                 source.last_error = f"{type(exc).__name__}: {str(exc)[:400]}"
                 failures += 1
                 failure_categories.append(f"{source.name}:{type(exc).__name__}")
                 db.commit()
+                source_results.append({
+                    "name": source.name,
+                    "status": "FAILED",
+                    "added": source_added,
+                    "duplicates": source_duplicates,
+                    "invalid_entries": invalid_entries,
+                    "error": f"{type(exc).__name__}: {str(exc)[:160]}",
+                })
     finally:
         if owns_client:
             active_client.close()
     return {
         "added": added,
         "duplicates": duplicates,
-        "skipped": skipped,
+        "skipped": cooldown_skipped,
         "failures": failures,
         "failure_categories": failure_categories,
+        "source_results": source_results,
     }

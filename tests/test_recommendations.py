@@ -45,6 +45,86 @@ def test_recommendation_scores_and_reasons_are_bounded_and_deterministic(db_sess
         assert len(result["recommendation_reasons"]) == 4
 
 
+def test_source_pool_size_does_not_erase_topic_diversity(db_session_factory):
+    now = datetime(2026, 12, 28, 12, tzinfo=UTC)
+    with db_session_factory() as db:
+        item = SourceItem(
+            source_name="Kubernetes Blog",
+            title="Kubernetes cluster observability update",
+            url="https://kubernetes.io/blog/observability",
+            published_at=now - timedelta(hours=1),
+            summary="OpenTelemetry pipeline and Prometheus metrics.",
+            category="DevOps",
+        )
+        db.add(item)
+        db.add_all(
+            [
+                SourceItem(
+                    source_name="Kubernetes Blog",
+                    title=f"Another Kubernetes source {index}",
+                    url=f"https://kubernetes.io/blog/{index}",
+                    published_at=now - timedelta(hours=2),
+                    category="DevOps",
+                )
+                for index in range(20)
+            ]
+        )
+        db.commit()
+
+        result = recommendation_data(db, item, now=now)
+
+        assert result["score_breakdown"]["diversity"] == 10
+        assert result["technical_relevance"] == 30
+
+        db.add_all(
+            [
+                Article(
+                    title=f"Recent DevOps article {index}",
+                    body="reviewed technical article",
+                    category="DevOps",
+                    tags=[],
+                    created_at=now - timedelta(days=1),
+                )
+                for index in range(2)
+            ]
+        )
+        db.commit()
+
+        result = recommendation_data(db, item, now=now)
+        assert result["score_breakdown"]["diversity"] == 6
+
+
+def test_relevance_recognizes_technical_terms_and_marks_explicit_ads(db_session_factory):
+    now = datetime(2026, 12, 28, 12, tzinfo=UTC)
+    with db_session_factory() as db:
+        item = SourceItem(
+            source_name="Kubernetes Blog",
+            title="Kubernetes와 OpenTelemetry observability",
+            url="https://kubernetes.io/blog/observability",
+            published_at=now,
+            summary="쿠버네티스 telemetry와 pipeline 기술 안내",
+            category="DevOps",
+        )
+        ad = SourceItem(
+            source_name="GitHub Blog",
+            title="Sponsored content: Kubernetes observability tools",
+            url="https://github.blog/sponsored/observability",
+            published_at=now,
+            summary="Kubernetes, telemetry, and Prometheus deployment details.",
+            category="DevOps",
+        )
+        db.add_all([item, ad])
+        db.commit()
+
+        technical = recommendation_data(db, item, now=now)
+        promotional = recommendation_data(db, ad, now=now)
+
+        assert technical["technical_relevance"] >= 10
+        assert technical["promotional_content"] is False
+        assert promotional["technical_relevance"] >= 10
+        assert promotional["promotional_content"] is True
+
+
 def test_generated_and_legacy_duplicates_are_excluded_but_near_title_is_flagged(db_session_factory):
     now = datetime(2026, 12, 16, 12, tzinfo=UTC)
     with db_session_factory() as db:

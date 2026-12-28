@@ -99,9 +99,10 @@
     <h2 class="h5">최근 실행 이력</h2>
     <div class="table-responsive"><table class="table table-sm align-middle">
       <thead><tr><th>작업 종류</th><th>상태</th><th>예정 시간</th><th>결과</th><th>오류 분류</th></tr></thead>
-      <tbody>{% for run in schedule.recent_runs %}<tr><td>{{ '소재 수집' if run.task_kind == 'collection' else '예약 생성' }}</td><td>{{ run.status|status_ko }}</td><td>{{ run.scheduled_for }}</td><td>{{ run.result_summary }}</td><td>{{ run.error or '없음' }}</td></tr>{% else %}<tr><td colspan="5">실행 이력이 없다.</td></tr>{% endfor %}</tbody>
+      <tbody>{% for run in schedule.recent_runs %}<tr><td>{{ '소재 수집' if run.task_kind == 'collection' else '예약 생성' }}</td><td>{{ run.status|status_ko }}</td><td>{{ run.scheduled_for }}</td><td>{% include "_scheduled_result.html" %}</td><td>{{ run.error or '없음' }}</td></tr>{% else %}<tr><td colspan="5">실행 이력이 없다.</td></tr>{% endfor %}</tbody>
     </table></div>
   </div></section>
+{% include "_feed_status.html" %}
 </main>
 <script>
 document.querySelector('#schedule-form').addEventListener('submit', async event => {

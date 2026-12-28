@@ -62,3 +62,33 @@
 - Docker Compose: 예제 환경 설정 복사본을 임시로 사용해 config 검증 통과. 임시 .env는 제거했다.
 - Docker image: blogpilot:phase13-validation 빌드 성공. Trivy image archive 검사에서 HIGH/CRITICAL 0건.
 - Linux worker entrypoint Bash 문법 회귀 테스트 통과. Playwright 브라우저 검증은 로컬 Mock UI/관리 화면 tests로 한정했다.
+
+
+## v0.4.1 patch — feed collection and candidate selection
+
+### Changes
+
+- Expanded approved official RSS/Atom catalog from 7 to 27 definitions. New sources: AWS News, Security, DevOps, Database, Architecture; Google Cloud and Google Cloud Security; Kubernetes and Kubernetes CVE; CNCF; Cloudflare; GitLab; Go; Grafana; Elastic; Microsoft Azure and DevBlogs; MongoDB; Databricks; GitHub Changelog.
+- Source definitions retain exact HTTPS feed URLs and approved host allowlists. The collector validates redirect host, HTTP status, XML-like content type, payload size, XML root, article HTTPS URL/host and publication date. Items with invalid URLs or absent/unparseable publication dates are skipped rather than assigned collection time.
+- Existing URL-based feed seeding is idempotent and leaves an existing source's enabled/category settings unchanged.
+- The collector now chooses up to seven due sources with the oldest/null last_checked_at first. This prevents newly added sources from being permanently starved behind the original first seven. The existing five-minute cooldown remains.
+- Candidate selection keeps the score threshold at 65, prefers eligible publication dates within 72 hours, then falls back to 168 hours only if the 72-hour pool is empty. It excludes all existing generation requests and scheduled claims, suspected duplicates and low scores. Publication age is carried to the generation prompt, which must not portray a source older than 72 hours as breaking or newly published.
+- Search, age, existing-request, suspected-duplicate, score and final-eligible counts are stored in scheduled-run JSON. The admin operations page shows each feed's latest status, added/duplicate/invalid counts, time and URL, plus the detailed no-candidate reason.
+- Version is 0.4.1. No migration or new dependency was added.
+
+### Live isolated feed verification (2026-12-28)
+
+All 27 catalog sources completed through the actual collector with 0 HTTP/parse failures. The temporary empty SQLite database received 416 items in the first complete rotation. The 20 added feeds contributed 324 items. Four feed entries were skipped for invalid/missing publication date or URL; 12 cross-feed overlaps were deduplicated. A later seven-source sample added 0 and counted 102 existing URLs as duplicates. This ran against a temporary container DB only; it did not touch NAS or application data.
+
+The 27 successful feed names were: Microsoft Security, KISA 보호나라, GitHub Blog, Docker Blog, Ubuntu Blog, OpenAI News, Python Insider, AWS News Blog, AWS Security Blog, AWS DevOps Blog, AWS Database Blog, AWS Architecture Blog, Google Cloud Blog, Google Cloud Security, Kubernetes Blog, Kubernetes CVE Feed, CNCF Blog, Cloudflare Blog, GitLab Blog, Go Blog, Grafana Blog, Elastic Blog, Microsoft Azure Blog, Microsoft DevBlogs, MongoDB Blog, Databricks Blog, GitHub Changelog.
+
+### Selection and safety result
+
+On the isolated 416-item corpus, the live selector found no eligible candidate at score 65: searched 416; excluded outside 168 hours 346; suspected duplicates 2; below score 65 68; eligible 0. There were no prior requests in this empty DB. The result was SKIPPED_NO_CANDIDATE, and no generation request or AI provider was invoked. Fixture coverage verifies a source linked to generation request ID 4 is excluded, even when that request is failed/no-retry.
+
+### Tests and limits
+
+- Full Pytest: 228 passed, 3 skipped (browser tests require Playwright, absent from the Linux validation image).
+- Ruff: passes with EXE002 ignored. Unfiltered Ruff reports repository-wide EXE002 because files mounted from the Windows checkout appear executable in this Linux Docker environment.
+- The 72-hour preference, 168-hour fallback, duplicate request, no-date rejection, idempotent seeding, feed rotation, detailed diagnostics and operations UI have fixtures.
+- Live feed validation reflects endpoint state on 2026-12-28 and may change. NAS scheduled operation, production DB seeding and AI generation remain unverified. No actual Codex request, Tistory input/publication, NAS deployment, or external service changes were performed.

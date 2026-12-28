@@ -29,6 +29,8 @@ from app.services.worker_safety import (
 )
 
 MINIMUM_RECOMMENDATION_SCORE = 65
+PREFERRED_SOURCE_AGE = timedelta(hours=72)
+MAX_SOURCE_AGE = timedelta(hours=168)
 
 
 def _utc(value: datetime) -> datetime:
@@ -39,12 +41,30 @@ def select_recommended_source(
     db: Session,
     *,
     now: datetime | None = None,
-    max_age: timedelta = timedelta(hours=72),
+    max_age: timedelta = MAX_SOURCE_AGE,
+    preferred_age: timedelta = PREFERRED_SOURCE_AGE,
     minimum_score: int = MINIMUM_RECOMMENDATION_SCORE,
 ) -> tuple[SourceItem | None, dict | None]:
-    """Return the highest scored recent source that has no known duplicate or prior job."""
+    item, details, _diagnostics = select_recommended_source_with_diagnostics(
+        db,
+        now=now,
+        max_age=max_age,
+        preferred_age=preferred_age,
+        minimum_score=minimum_score,
+    )
+    return item, details
+
+
+def select_recommended_source_with_diagnostics(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    max_age: timedelta = MAX_SOURCE_AGE,
+    preferred_age: timedelta = PREFERRED_SOURCE_AGE,
+    minimum_score: int = MINIMUM_RECOMMENDATION_SCORE,
+) -> tuple[SourceItem | None, dict | None, dict]:
+    """Prefer eligible sources published within 72 hours, then fall back through 168."""
     current = _utc(now or datetime.now(UTC))
-    cutoff = current - max_age
     items = list(db.scalars(select(SourceItem).order_by(SourceItem.id)))
     previously_attempted = set(
         db.scalars(
@@ -54,27 +74,94 @@ def select_recommended_source(
             )
         )
     )
-    ranked: list[tuple[int, datetime, int, SourceItem, dict]] = []
+    previously_requested = set(
+        db.scalars(
+            select(GenerationJob.source_item_id).where(GenerationJob.source_item_id.is_not(None))
+        )
+    )
+    eligible: list[tuple[int, datetime, int, SourceItem, dict, timedelta]] = []
+    missing_date = outside_age = prior_request = duplicate_suspected = below_score = 0
+    low_relevance = promotional = 0
     for item in items:
-        published = _utc(item.published_at or item.collected_at)
-        if published < cutoff or published > current + timedelta(minutes=5):
+        if item.published_at is None:
+            missing_date += 1
             continue
-        if item.id in previously_attempted or db.scalar(
-            select(GenerationJob.id).where(GenerationJob.source_item_id == item.id).limit(1)
-        ):
+        published = _utc(item.published_at)
+        age = current - published
+        if age > max_age or age < -timedelta(minutes=5):
+            outside_age += 1
+            continue
+        if item.id in previously_attempted or item.id in previously_requested:
+            prior_request += 1
             continue
         details = recommendation_data(db, item, now=current)
-        if (
-            details.get("duplicate_blocked")
-            or details.get("potential_duplicate")
-            or details["recommendation_score"] < minimum_score
-        ):
+        if details.get("duplicate_blocked") or details.get("potential_duplicate"):
+            duplicate_suspected += 1
             continue
-        ranked.append((details["recommendation_score"], published, item.id, item, details))
-    if not ranked:
-        return None, None
-    _, _, _, item, details = max(ranked, key=lambda value: (value[0], value[1], -value[2]))
-    return item, details
+        technical_relevance = details.get("technical_relevance", details["recommendation_score"])
+        if technical_relevance < 10:
+            low_relevance += 1
+            continue
+        if details.get("promotional_content"):
+            promotional += 1
+            continue
+        if details["recommendation_score"] < minimum_score:
+            below_score += 1
+            continue
+        age_hours = max(0, int(age.total_seconds() // 3600))
+        details = {**details, "source_age_hours": age_hours}
+        eligible.append((details["recommendation_score"], published, item.id, item, details, age))
+
+    preferred = [candidate for candidate in eligible if candidate[5] <= preferred_age]
+    fallback = [candidate for candidate in eligible if candidate[5] > preferred_age]
+    pool = preferred or fallback
+    selected_window = 72 if preferred else 168 if fallback else None
+    diagnostics = {
+        "search_target_count": len(items),
+        "preferred_window_hours": int(preferred_age.total_seconds() // 3600),
+        "fallback_window_hours": int(max_age.total_seconds() // 3600),
+        "excluded_missing_publication_date_count": missing_date,
+        "excluded_by_age_count": outside_age,
+        "excluded_existing_request_count": prior_request,
+        "excluded_duplicate_suspected_count": duplicate_suspected,
+        "excluded_low_relevance_count": low_relevance,
+        "excluded_promotional_content_count": promotional,
+        "excluded_below_score_count": below_score,
+        "eligible_72h_count": len(preferred),
+        "eligible_168h_fallback_count": len(fallback),
+        "final_eligible_count": len(eligible),
+        "minimum_recommendation_score": minimum_score,
+        "selected_window_hours": selected_window,
+        "fallback_used": bool(fallback and not preferred),
+    }
+    if not items:
+        diagnostics["reason_code"] = "NO_STORED_SOURCES"
+        diagnostics["reason"] = "저장된 소재가 없다."
+    elif pool:
+        diagnostics["reason_code"] = "ELIGIBLE_SOURCE_SELECTED"
+        diagnostics["reason"] = (
+            f"추천 점수 {minimum_score}점 이상 소재 {len(eligible)}건 중 "
+            f"최근 {selected_window}시간 후보를 우선 선택했다."
+        )
+    elif missing_date and missing_date == len(items):
+        diagnostics["reason_code"] = "PUBLICATION_DATE_MISSING"
+        diagnostics["reason"] = "게시일을 확인할 수 있는 소재가 없어 생성 대상을 고르지 않았다."
+    elif outside_age and outside_age + missing_date == len(items):
+        diagnostics["reason_code"] = "OUTSIDE_168_HOURS"
+        diagnostics["reason"] = "게시일이 168시간 범위 밖이거나 게시일이 없어 후보가 없다."
+    else:
+        diagnostics["reason_code"] = "NO_ELIGIBLE_CANDIDATE"
+        diagnostics["reason"] = (
+            "적격 소재가 없다. 제외 현황: "
+            f"기간 초과 {outside_age}건, 기존 생성 요청 {prior_request}건, "
+            f"중복 의심 {duplicate_suspected}건, 기술 관련성 미달 {low_relevance}건, "
+            f"광고성 {promotional}건, 추천 점수 미달 {below_score}건, "
+            f"게시일 누락 {missing_date}건."
+        )
+    if not pool:
+        return None, None, diagnostics
+    _, _, _, item, details, _ = max(pool, key=lambda value: (value[0], value[1], -value[2]))
+    return item, details, diagnostics
 
 
 def _record_terminal_run(
@@ -203,11 +290,12 @@ def run_generation_once(
             summary={"used": used, "limit": MAX_DAILY_CODEX_REQUESTS},
         )
 
-    item, details = select_recommended_source(db, now=current)
+    item, details, diagnostics = select_recommended_source_with_diagnostics(db, now=current)
     if item is None:
         return _record_terminal_run(
             db, run=run, status="SKIPPED_NO_CANDIDATE", now=current,
-            error="No recent non-duplicate source is eligible",
+            error=diagnostics["reason"],
+            summary={"selection_diagnostics": diagnostics},
         )
     # Persist the source claim before any verification request. A crash or error
     # after this point must not cause a later scheduled slot to try it again.
@@ -225,7 +313,14 @@ def run_generation_once(
         job.approved_for_queue_at = current
         return _record_terminal_run(
             db, run=run, status="SUCCEEDED", now=current,
-            summary={"source_item_id": item.id, "job_id": job.id, "recommendation_score": details["recommendation_score"]},
+            summary={
+                "source_item_id": item.id,
+                "job_id": job.id,
+                "recommendation_score": details["recommendation_score"],
+                "source_age_hours": details["source_age_hours"],
+                "selection_window_hours": diagnostics["selected_window_hours"],
+                "selection_diagnostics": diagnostics,
+            },
         )
     except Exception as exc:  # noqa: BLE001 - queue preparation is terminal; never retry it
         db.rollback()
