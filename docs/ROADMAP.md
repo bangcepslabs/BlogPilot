@@ -249,3 +249,12 @@ SQLite 온라인 백업/복구 검증, SHA-256 완료 마커, 선택적 GPG 운�
 - Isolated live collection: 27/27 sources reached, 416 first-pass items in an empty DB including 324 from added feeds, no fetch failures; a subsequent sample had zero new items.
 - The live isolated selector found zero eligible items at the 65-point threshold. No AI request was made.
 - Real NAS collection and scheduled generation remain unverified.
+
+
+
+## v0.4.1 score and rotation follow-up
+
+The first 416-item isolated corpus produced 0 candidates at 65 because feed-pool size erased every diversity point. Diversity now measures recent non-deleted articles by category, technical terms cover the newly observed English/Korean IT vocabulary, and low relevance/explicit feed ad markers are gated. The score threshold stays 65: the same live corpus yielded 7 eligible candidates at 65, 11 at 60 and 16 at 55 after quality gating. Four KST collection slots were tested to cover all 27 feeds; production scheduling was not changed. See docs/PHASE_13_1_REPORT.md for the baseline top 20 and full results.
+
+
+- Final follow-up suite: 238 passed, including Playwright browser tests; no migration and no NAS deployment.

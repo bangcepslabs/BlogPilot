@@ -81,6 +81,7 @@ def select_recommended_source_with_diagnostics(
     )
     eligible: list[tuple[int, datetime, int, SourceItem, dict, timedelta]] = []
     missing_date = outside_age = prior_request = duplicate_suspected = below_score = 0
+    low_relevance = promotional = 0
     for item in items:
         if item.published_at is None:
             missing_date += 1
@@ -96,6 +97,13 @@ def select_recommended_source_with_diagnostics(
         details = recommendation_data(db, item, now=current)
         if details.get("duplicate_blocked") or details.get("potential_duplicate"):
             duplicate_suspected += 1
+            continue
+        technical_relevance = details.get("technical_relevance", details["recommendation_score"])
+        if technical_relevance < 10:
+            low_relevance += 1
+            continue
+        if details.get("promotional_content"):
+            promotional += 1
             continue
         if details["recommendation_score"] < minimum_score:
             below_score += 1
@@ -116,6 +124,8 @@ def select_recommended_source_with_diagnostics(
         "excluded_by_age_count": outside_age,
         "excluded_existing_request_count": prior_request,
         "excluded_duplicate_suspected_count": duplicate_suspected,
+        "excluded_low_relevance_count": low_relevance,
+        "excluded_promotional_content_count": promotional,
         "excluded_below_score_count": below_score,
         "eligible_72h_count": len(preferred),
         "eligible_168h_fallback_count": len(fallback),
@@ -144,7 +154,8 @@ def select_recommended_source_with_diagnostics(
         diagnostics["reason"] = (
             "적격 소재가 없다. 제외 현황: "
             f"기간 초과 {outside_age}건, 기존 생성 요청 {prior_request}건, "
-            f"중복 의심 {duplicate_suspected}건, 추천 점수 미달 {below_score}건, "
+            f"중복 의심 {duplicate_suspected}건, 기술 관련성 미달 {low_relevance}건, "
+            f"광고성 {promotional}건, 추천 점수 미달 {below_score}건, "
             f"게시일 누락 {missing_date}건."
         )
     if not pool:

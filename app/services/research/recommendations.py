@@ -4,11 +4,11 @@ import csv
 import io
 import re
 import unicodedata
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.article import Article
@@ -21,7 +21,21 @@ TECH_TERMS = {
     "devops", "docker", "github", "linux", "malware", "network", "python", "release",
     "security", "server", "software", "vulnerability", "보안", "개발", "서버", "취약점",
     "클라우드", "파이썬", "도커", "리눅스", "업데이트", "코드", "인증", "암호화",
+    "algorithm", "ansible", "authentication", "authorization", "backup", "containerd",
+    "database migration", "dbaas", "elasticsearch", "endpoint", "firmware", "firewall",
+    "developers", "development", "grafana", "helm", "iam", "inference", "json", "k8s",
+    "kafka", "kernel",
+    "kubernetes", "llm", "load balancer", "mongodb", "mysql", "oauth", "observability",
+    "opentelemetry", "patch", "pipeline", "postgresql", "prometheus", "protocol",
+    "redis", "replication", "restore", "router", "serverless", "service mesh", "snapshot",
+    "supply chain", "telemetry", "terraform", "throughput", "valkey", "virtual machine",
+    "zero trust", "알고리즘", "데이터베이스", "백업", "복구", "커널", "쿠버네티스",
+    "프로토콜", "파이프라인", "모니터링", "관측성", "인프라", "네트워크", "방화벽",
 }
+PROMOTIONAL_PATTERNS = re.compile(
+    r"\b(?:sponsored(?: content)?|advertisement|promo code|discount code|buy now|limited time offer)\b",
+    re.IGNORECASE,
+)
 TRUSTED_SOURCES = {feed.name for feed in FEEDS}
 
 
@@ -119,17 +133,32 @@ def recommendation_data(db: Session, item: SourceItem, *, now: datetime | None =
     hours = max(0.0, (current - published).total_seconds() / 3600) if published else 10_000
     recency = max(0, min(40, round(40 * max(0, 1 - hours / 168))))
     text = f"{item.title} {item.summary} {item.category}".casefold()
-    hits = sum(1 for term in TECH_TERMS if term in text)
+    hits = sum(
+        1
+        for term in TECH_TERMS
+        if (
+            bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text))
+            if term.isascii()
+            else term in text
+        )
+    )
     relevance = min(30, hits * 5)
     trust = 20 if item.source_name in TRUSTED_SOURCES else 0
 
-    recent = list(db.scalars(select(SourceItem).where(SourceItem.id != item.id)))
-    category_count = sum(1 for other in recent if other.category == item.category)
+    recent_article_count = db.scalar(
+        select(func.count(Article.id)).where(
+            Article.category == item.category,
+            Article.deleted_at.is_(None),
+            Article.created_at >= current - timedelta(days=30),
+            Article.created_at <= current,
+        )
+    ) or 0
+    category_count = int(recent_article_count)
     diversity = max(0, 10 - category_count * 2)
     breakdown = {"recency": recency, "relevance": relevance, "trust": trust, "diversity": diversity}
     reasons = [
         f"최신성 {recency}/40점 ({hours:.0f}시간 전 기준)",
-        f"기술 관련 키워드 {relevance}/30점 ({hits}개 일치)",
+        f"기술 관련성 {relevance}/30점 ({hits}개 고유 기술 키워드 일치)",
         f"출처 신뢰도 {trust}/20점",
         f"주제 다양성 {diversity}/10점",
     ]
@@ -138,6 +167,10 @@ def recommendation_data(db: Session, item: SourceItem, *, now: datetime | None =
         **breakdown,
         "recommendation_score": sum(breakdown.values()),
         "score_breakdown": breakdown,
+        "technical_relevance": relevance,
+        "promotional_content": bool(
+            PROMOTIONAL_PATTERNS.search(f"{item.title} {item.summary}")
+        ),
         "recommendation_reasons": reasons,
         **duplicate,
     }

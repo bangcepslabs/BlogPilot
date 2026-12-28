@@ -390,3 +390,14 @@ Selection uses publication date only, prefers candidates aged 0–72 hours, and 
 Live, isolated collector verification on 2026-12-28: 27/27 sources completed without fetch failures; 416 items were inserted into an empty temporary SQLite DB, of which 324 came from the 20 added feeds. Four entries lacked a valid date or URL and were skipped; 12 overlaps were counted as duplicates during the first pass. A subsequent seven-feed sample inserted 0 and counted 102 duplicates. Selection over the isolated corpus returned no candidate: searched 416, outside 168 hours 346, suspected duplicates 2, below score 65 was 68, eligible 0. No generation request or AI call occurred. Existing request #4 exclusion is covered by a fixture test.
 
 Validation: full suite 228 passed, 3 skipped because Playwright is not installed in the validation image; Ruff passes when excluding EXE002. Plain Ruff reports repository-wide EXE002 because the Windows bind mount exposes source files as executable; this is an environment/file-mode issue, not a new Python lint finding. Live RSS checks are time-sensitive and should be rerun before NAS adoption. No push, deployment, AI generation, or Tistory publication was performed.
+
+
+
+## v0.4.1 score calibration follow-up
+
+Baseline analysis: 68 items after age/duplicate checks, score min/max/mean/median 21/59/36.29/34, and 0/0/4 items at 65/60/55. Trust was 20/20 for all 68; diversity was 0/10 for all due to counting all SourceItem records as competing categories. The new diversity calculation uses non-deleted Articles from the last 30 days. Technical vocabulary and explicit promotional-marker checks were expanded; technical relevance under 10/30 is excluded. After the change, 46 items passed the quality gate; score min/max/mean/median 41/74/52.02/48, and 7/11/16 passed thresholds 65/60/55. The selected CNCF signing-algorithm article scored 74, was within 72 hours and its official page title/URL were verified. Mock request registration and Worker claim succeeded with zero provider calls. See docs/PHASE_13_1_REPORT.md for the full baseline top-20 table.
+
+The 27-feed cycle was exercised at four slots equivalent to 06:00, 12:00, 18:00 and 23:00 Asia/Seoul; all feeds were selected at least once in one day. Recommended collection times are those four KST slots. The operating schedule and NAS database were not changed.
+
+
+Final v0.4.1 follow-up verification: 238 Pytest passed in the official Playwright Python 1.66.0 Chromium image, including all 3 browser checks. The new 4-slot daily rotation test covered all 27 sources. Actual isolated selection chose CNCF's signing-algorithm item (74/100; 68 hours old); its official page was fetched and title checked. Mock request registration, approval, and Worker claim succeeded with zero provider calls. No migrations, NAS data/config changes, external publication, or push.

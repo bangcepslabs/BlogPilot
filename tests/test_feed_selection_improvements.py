@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import select
@@ -13,7 +14,7 @@ from app.services.research.automation import (
 from app.services.research.feeds import FEEDS, collect_feeds, seed_feeds
 from app.services.research.generation import VerifiedSource, build_generation_prompt
 from app.services.scheduler import ensure_scheduler_config, run_collection_once
-from app.services.worker_safety import set_worker_status
+from app.services.worker_safety import claim_approved_codex_job, set_worker_status
 
 
 def _item(db, *, title, path, published_at):
@@ -86,6 +87,37 @@ def test_collection_rotates_due_feeds_instead_of_starving_after_first_batch(
         assert {row["name"] for row in first["source_results"]}.isdisjoint(
             {row["name"] for row in second["source_results"]}
         )
+
+
+def test_four_daily_collection_slots_cover_all_27_sources(db_session_factory, monkeypatch):
+    monkeypatch.setattr("app.services.research.feeds.MAX_FEEDS_PER_RUN", 7)
+
+    def response(request):
+        item_url = f"https://{request.url.host}/article/{quote(request.url.path, safe='')}"
+        xml = (
+            "<rss><channel><item><title>Official technical update</title>"
+            f"<link>{item_url}</link><pubDate>Mon, 28 Dec 2026 00:00:00 GMT</pubDate>"
+            "<description>Security and operations details.</description>"
+            "</item></channel></rss>"
+        )
+        return httpx.Response(
+            200, request=request, text=xml, headers={"content-type": "application/rss+xml"}
+        )
+
+    counts = {}
+    slots = (0, 6, 12, 17)
+    start = datetime(2026, 12, 28, 6, 0, tzinfo=ZoneInfo("Asia/Seoul"))
+    with db_session_factory() as db, httpx.Client(transport=httpx.MockTransport(response)) as client:
+        for offset in slots:
+            result = collect_feeds(db, client=client, now=start + timedelta(hours=offset))
+            names = [row["name"] for row in result["source_results"]]
+            assert len(names) == 7
+            for name in names:
+                counts[name] = counts.get(name, 0) + 1
+
+        assert set(counts) == {feed.name for feed in FEEDS}
+        assert max(counts.values()) <= 2
+        assert all(counts[feed.name] >= 1 for feed in FEEDS)
 
 
 def test_collection_rejects_items_without_verified_publication_date(
@@ -213,6 +245,98 @@ def test_source_just_over_72_hours_uses_fallback_window(db_session_factory, monk
         assert diagnosis["fallback_used"] is True
 
 
+def test_low_relevance_and_explicit_promotional_items_are_not_selected(
+    db_session_factory, monkeypatch
+):
+    from app.services.research import automation
+
+    now = datetime(2026, 12, 28, 1, 0, tzinfo=UTC)
+    with db_session_factory() as db:
+        low = _item(db, title="Company update", path="low-relevance", published_at=now)
+        ad = _item(db, title="Sponsored Kubernetes update", path="sponsored", published_at=now)
+        db.commit()
+
+        def recommendation(_db, item, *, now):
+            return {
+                "recommendation_score": 90,
+                "technical_relevance": 5 if item.id == low.id else 15,
+                "promotional_content": item.id == ad.id,
+                "duplicate_blocked": False,
+                "potential_duplicate": False,
+                "recommendation_reasons": [],
+            }
+
+        monkeypatch.setattr(automation, "recommendation_data", recommendation)
+        selected, details, diagnosis = select_recommended_source_with_diagnostics(db, now=now)
+
+        assert selected is None and details is None
+        assert diagnosis["excluded_low_relevance_count"] == 1
+        assert diagnosis["excluded_promotional_content_count"] == 1
+        assert diagnosis["final_eligible_count"] == 0
+
+
+def test_selected_candidate_registers_approved_job_for_mock_worker_claim(
+    db_session_factory, monkeypatch
+):
+    from app.services.research import automation
+
+    now = datetime(2026, 12, 28, 1, 0, tzinfo=UTC)
+    with db_session_factory() as db:
+        config = ensure_scheduler_config(db)
+        config.ai_generation_enabled = True
+        config.ai_generation_support_confirmed = True
+        config.queue_worker_enabled = True
+        set_worker_status(db, available=True, chatgpt_authenticated=True, now=now)
+        source = _item(
+            db,
+            title="Kubernetes server security update",
+            path="mock-queue-link",
+            published_at=now - timedelta(hours=2),
+        )
+        db.commit()
+        monkeypatch.setattr(
+            automation,
+            "recommendation_data",
+            lambda *_args, **_kwargs: {
+                "recommendation_score": 80,
+                "technical_relevance": 20,
+                "promotional_content": False,
+                "duplicate_blocked": False,
+                "potential_duplicate": False,
+                "recommendation_reasons": [],
+            },
+        )
+        registrations = []
+
+        def mock_register(session, source_item_id, *, now):
+            registrations.append(source_item_id)
+            job = GenerationJob(
+                status="AWAITING_HOST_CLI",
+                source_item_id=source_item_id,
+                prompt="mock only; no AI provider invoked",
+                created_at=now,
+            )
+            session.add(job)
+            session.flush()
+            return job
+
+        result = run_generation_once(
+            db,
+            slot_key="generation:mock-worker-link:09:00",
+            scheduled_for=now,
+            now=now,
+            request_fn=mock_register,
+        )
+        job = db.get(GenerationJob, result["job_id"])
+        claimed = claim_approved_codex_job(db, now=now)
+
+        assert result["status"] == "SUCCEEDED"
+        assert registrations == [source.id]
+        assert job.approved_for_queue is True
+        assert claimed is not None and claimed.id == job.id
+        assert claimed.status == "HOST_CLI_RUNNING"
+
+
 def test_no_candidate_diagnostic_counts_and_schedule_history_are_persisted(
     db_session_factory, monkeypatch
 ):
@@ -309,6 +433,8 @@ def test_operations_page_shows_feed_outcomes_and_no_candidate_reason(
                             "excluded_missing_publication_date_count": 0,
                             "excluded_existing_request_count": 91,
                             "excluded_duplicate_suspected_count": 0,
+                            "excluded_low_relevance_count": 2,
+                            "excluded_promotional_content_count": 1,
                             "excluded_below_score_count": 0,
                             "final_eligible_count": 0,
                             "reason": "기존 생성 요청에 연결된 소재 91건을 제외했다.",
@@ -328,6 +454,8 @@ def test_operations_page_shows_feed_outcomes_and_no_candidate_reason(
     assert "신규 4" in response.text
     assert "중복 3" in response.text
     assert "기존 생성 요청에 연결된 소재 91건을 제외했다." in response.text
+    assert "기술 관련성 미달 2건" in response.text
+    assert "광고성 1건" in response.text
 
 
 def test_collection_schedule_persists_per_source_outcomes(db_session_factory):

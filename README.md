@@ -197,3 +197,10 @@ Mock 격리 통합 테스트는 예약 슬롯에서 요청 등록, Mock Worker �
 The feed catalog now contains 27 official RSS/Atom sources. Collection rotates through enabled sources in batches of seven instead of repeatedly stopping at the first seven. Entries without a valid HTTPS article URL or publication date are skipped. Candidate selection prefers eligible items published in the last 72 hours, then uses items up to 168 hours old when the preferred window has no eligible item. Previously requested sources, including failed no-retry requests, remain excluded. Scheduled history and the operations page show per-feed new/duplicate/invalid counts and candidate exclusion reasons. No database migration is included.
 
 The isolated live collection performed on 2026-12-28 reached all 27 catalog sources successfully, added 416 items to an empty verification database (324 from the 20 added feeds), and reported no source failures. Its next sampled pass added zero and found duplicates. Candidate selection found no eligible item, so it did not register a generation request or call AI. This is an isolated verification result, not an NAS result.
+
+
+
+v0.4.1 follow-up analysis is documented in docs/PHASE_13_1_REPORT.md. The 65-point threshold remains; the corrected diversity signal is based on recent authored articles, and low-relevance or explicitly promotional feed items are excluded. Four daily collection slots (06:00, 12:00, 18:00, 23:00 KST) cover the 27-source catalog in an isolated rotation test; this is a recommendation only, not an operating schedule change.
+
+
+Latest follow-up verification: 238 Pytest passed with Playwright 1.66.0 Chromium installed; the previously skipped browser cases passed. A live isolated selector chose the CNCF signing-algorithm item at 74/100 and verified its official page, then a Mock request reached an approved queue and Worker claim with zero provider calls. No production schedule or database was changed.
