@@ -59,7 +59,7 @@ def test_system_status_is_safe(client):
     response = client.get("/api/v1/system/status")
     assert response.status_code == 200
     assert response.json()["ai_provider"] == "disabled"
-    assert response.json()["version"] == "0.4.0"
+    assert response.json()["version"] == "0.4.1"
     assert response.json()["external_ai_enabled"] is False
     assert response.json()["auto_publish"] is False
     assert response.json()["collection_times"] == ["06:00", "18:00"]
@@ -101,7 +101,7 @@ def test_admin_dashboard_renders(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "BlogPilot" in response.text
-    assert "v0.4.0" in response.text
+    assert "v0.4.1" in response.text
     assert "시스템 상태" in response.text
     assert "데이터베이스" in response.text and "정상" in response.text
 

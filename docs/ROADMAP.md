@@ -1,6 +1,6 @@
 # Roadmap
 
-## Phase 13 — autonomous operations integration (v0.4.0 target)
+## Phase 13 — autonomous operations integration (v0.4.1 patch candidate)
 
 - [x] Reuse scheduled source selection and prevent repeat generation requests, including terminal failures.
 - [x] Connect a scheduled request to the host Worker and Mock validation/automatic-approval/attended-Publisher pipeline.
@@ -238,3 +238,14 @@ SQLite 온라인 백업/복구 검증, SHA-256 완료 마커, 선택적 GPG 운�
 ## Phase 10 최종 운영 준비
 
 운영자 제공 결과로 NAS migration, online backup 및 격리 restore, backup timer, root 관리 Chromium sandbox 검증이 완료됐다. 소스 systemd backup 작업 디렉터리와 Publisher browser path를 배포 환경에 맞췄으며 wrapper 정상 SIGTERM 회귀 테스트를 추가했다. NAS에는 이번 checkout에서 접근하지 않았다. 첫 예약 backup, NAS 재부팅, GPG backup, Tistory 로그인 지속/실제 발행, 예약 AI 및 HomePilot은 미검증이며 예약 AI와 자동 공개 발행은 비활성화 상태를 유지한다. 최종 범위는 [Phase 10 report](PHASE_10_REPORT.md)에 있다.
+
+
+## v0.4.1 feed-selection patch status
+
+- Expanded the catalog from 7 to 27 officially hosted RSS/Atom feeds and verified all catalog endpoints with the collector.
+- Rotated collection in batches of seven, preserving the existing URL-based idempotent seed behavior.
+- Preferred sources up to 72 hours old and allowed a dated fallback up to 168 hours; the prompt carries source age and must state older publication dates accurately.
+- Persisted selector counts and no-candidate reasons in existing scheduled-run JSON. No migration was added.
+- Isolated live collection: 27/27 sources reached, 416 first-pass items in an empty DB including 324 from added feeds, no fetch failures; a subsequent sample had zero new items.
+- The live isolated selector found zero eligible items at the 65-point threshold. No AI request was made.
+- Real NAS collection and scheduled generation remain unverified.

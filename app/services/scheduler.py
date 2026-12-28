@@ -16,7 +16,7 @@ from app.services.research.automation import (
     recover_interrupted_generation_runs,
     run_generation_once,
 )
-from app.services.research.feeds import collect_feeds
+from app.services.research.feeds import MAX_FEEDS_PER_RUN, collect_feeds
 from app.services.research.recommendations import recommendation_data
 from app.services.worker_safety import recover_interrupted_generation_jobs
 
@@ -115,6 +115,21 @@ def run_collection_once(
             for key in ("added", "duplicates", "skipped", "failures")
         }
         summary["recommendations_calculated"] = recommendation_count
+        source_results = result.get("source_results")
+        if isinstance(source_results, list) and source_results:
+            summary["source_results"] = [
+                {
+                    "name": str(row.get("name", ""))[:120],
+                    "status": str(row.get("status", "UNKNOWN"))[:30],
+                    "added": max(0, int(row.get("added", 0))),
+                    "duplicates": max(0, int(row.get("duplicates", 0))),
+                    "invalid_entries": max(0, int(row.get("invalid_entries", 0))),
+                    "entries": max(0, int(row.get("entries", 0))),
+                    "error": str(row.get("error", ""))[:160],
+                }
+                for row in source_results[:MAX_FEEDS_PER_RUN]
+                if isinstance(row, dict)
+            ]
         categories = result.get("failure_categories", [])
         summary["failure_categories"] = [str(value)[:100] for value in categories[:8]] if isinstance(categories, list) else []
         run.result_summary = json.dumps(summary, ensure_ascii=False)

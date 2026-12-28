@@ -1,0 +1,14 @@
+<section class="card mt-4"><div class="card-body">
+  <h2 class="h5">공식 RSS/Atom 출처별 최근 결과</h2>
+  <p class="text-secondary">한 번에 최대 7개 출처를 수집하며, 최근 확인이 오래된 출처부터 순환한다.</p>
+  <div class="table-responsive"><table class="table table-sm align-middle">
+    <thead><tr><th>출처</th><th>분류</th><th>최근 결과</th><th>최근 완료 (KST)</th><th>피드 URL</th></tr></thead>
+    <tbody>{% for feed in schedule.feed_collection_status %}<tr>
+      <td>{{ feed.name }}{% if not feed.enabled %} (비활성){% endif %}</td>
+      <td>{{ feed.category }}</td>
+      <td>{{ feed.latest_status|status_ko }} · 신규 {{ feed.latest_added }} · 중복 {{ feed.latest_duplicates }} · 무효 {{ feed.latest_invalid_entries }}{% if feed.latest_error %}<br><small class="text-danger">{{ feed.latest_error }}</small>{% elif feed.last_error %}<br><small class="text-danger">{{ feed.last_error }}</small>{% endif %}</td>
+      <td>{{ feed.latest_run_finished_at or feed.last_checked_at or '기록 없음' }}</td>
+      <td><code>{{ feed.url }}</code></td>
+    </tr>{% else %}<tr><td colspan="5">등록된 출처가 없다.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div></section>

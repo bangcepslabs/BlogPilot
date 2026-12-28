@@ -1,6 +1,6 @@
 # BlogPilot
 
-## v0.4.0 release candidate
+## v0.4.1 patch candidate
 
 The Phase 13 branch connects the existing scheduled source selector, generation queue, host Worker, automated validation, opt-in automated approval, and attended Publisher queue. The local Mock pipeline test covers that handoff. Automated approval remains environment-backed and read-only in the UI until a separate migration-backed setting is designed. Live Tistory publication, unattended Codex usage, and NAS operation have not been validated or enabled. See [Phase 13 report](docs/PHASE_13_REPORT.md).
 
@@ -190,3 +190,10 @@ Phase 13 브랜치에서는 기존 APScheduler, Codex 호스트 Worker, 자동 �
 - 하루 예약 생성 1건, 전체 Codex 생성 2건, 동시 실행 1건 한도를 유지한다. 공개 발행 자동화는 비활성화 상태다.
 
 Mock 격리 통합 테스트는 예약 슬롯에서 요청 등록, Mock Worker 처리, 자동 검증, 자동 승인, attended Publisher 큐 등록까지 확인한다. 이 테스트는 실제 Codex 호출, 계정의 무인 사용 허용 여부, 티스토리 로그인 세션 또는 실제 공개 발행을 검증하지 않는다. [Phase 13 보고서](docs/PHASE_13_REPORT.md)와 [Ubuntu 운영 매뉴얼](docs/UBUNTU_OPERATIONS.md)을 참조한다.
+
+
+## v0.4.1 feed-selection patch
+
+The feed catalog now contains 27 official RSS/Atom sources. Collection rotates through enabled sources in batches of seven instead of repeatedly stopping at the first seven. Entries without a valid HTTPS article URL or publication date are skipped. Candidate selection prefers eligible items published in the last 72 hours, then uses items up to 168 hours old when the preferred window has no eligible item. Previously requested sources, including failed no-retry requests, remain excluded. Scheduled history and the operations page show per-feed new/duplicate/invalid counts and candidate exclusion reasons. No database migration is included.
+
+The isolated live collection performed on 2026-12-28 reached all 27 catalog sources successfully, added 416 items to an empty verification database (324 from the 20 added feeds), and reported no source failures. Its next sampled pass added zero and found duplicates. Candidate selection found no eligible item, so it did not register a generation request or call AI. This is an isolated verification result, not an NAS result.
