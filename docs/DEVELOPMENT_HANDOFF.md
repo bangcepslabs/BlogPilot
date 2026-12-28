@@ -359,3 +359,13 @@ KST 날짜 기준 예약 생성 1건은 `ScheduledRun`의 소재 claim으로 제
 `AUTO_APPROVAL_ENABLED=false`가 기본값이다. opt-in 시 공식 원문 발췌, 원문 URL, 제목/본문 문구 일치, 중복·품질 검사, 제출된 모든 `fact_claims`의 exact source quote를 검사한다. 자동 승인은 `AUTO_APPROVED_AUTOMATED` revision과 별도 검증 JSON으로 남기고 `fact_checked_at`은 기록하지 않는다. 주장 목록의 완전성은 자동으로 증명할 수 없으므로 이 상태는 관리자 팩트체크를 대체하지 않는다. Publisher queue flag가 켜진 경우 자동 승인 글을 attended editor 입력 대기열에 연결하되 공개 버튼은 누르지 않는다.
 
 격리 모의 공개 결과에 KST 하루 1건 한도와 중복 URL 차단을 적용했다. `SIMULATED_PUBLIC_PUBLISHED`는 실제 `PUBLISHED`와 별개다. 실제 Codex/Tistory/NAS 호출은 없었다. Windows 전체 pytest에서는 POSIX 권한 검사 2건과 shell wrapper 1건이 OS 차이로 실패했으므로 전체 회귀 결과는 Linux 환경에서 별도 확인한다.
+
+## Phase 13 자동화 통합 메모
+
+작업 브랜치 `feature/phase-13-autonomous-operations`는 main v0.3.0 기준이다. Phase 11 worktree 및 미커밋 `0014_phase11_publication_settings`는 읽기만 했고 수정·병합·커밋하지 않았다. 이번 브랜치는 migration을 추가하지 않았다.
+
+호스트 Worker watch 시작 heartbeat가 기존 `LIMIT_REACHED` 또는 `PAUSED`를 덮지 않도록 queue state를 생략해 보고한다. worker queue status API는 현재 queue state를 반환하고, watch는 stop state에서 claim 없이 종료한다. Codex usage limit은 영속 `LIMIT_REACHED`, 인증은 `AUTH_REQUIRED`, 네트워크/미확정 오류는 `PAUSED`로 남기며 실패 작업은 재시도하지 않는다.
+
+예약 생성 대상 없음과 이전 생성 요청이 존재하는 source의 재등록 차단, Mock 예약→생성→검증→자동 승인→attended Publisher queue 통합을 테스트한다. 자동 승인 토글은 migration 충돌을 피하기 위해 기존 환경변수로 유지한다. 이를 DB 설정 및 관리자 UI toggle로 영속화하려면 Phase 11 0014 변경과 조정한 새 Alembic revision이 필요하다. 이 기능은 후속으로 남긴다.
+
+실제 운영 DB, Codex CLI, 티스토리, NAS, PublicHub, Immich는 사용하지 않았다. 자동 공개 발행은 계속 비활성이다. 상세 결과는 [PHASE_13_REPORT.md](PHASE_13_REPORT.md)에 기록한다.

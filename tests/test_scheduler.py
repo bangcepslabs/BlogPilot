@@ -381,6 +381,23 @@ def test_worker_auth_pause_daily_budget_and_single_concurrency(client, db_sessio
     assert status["worker_status"] == "online"
 
 
+def test_generation_request_four_in_terminal_state_is_not_registered_again(client, db_session_factory):
+    job_ids = _add_generation_jobs(db_session_factory, count=4)
+    with db_session_factory() as db:
+        existing = db.get(GenerationJob, job_ids[3])
+        existing.status = "FAILED_NO_RETRY"
+        existing.error_message = "Previous request result is uncertain; no retry."
+        db.commit()
+        source_id = existing.source_item_id
+
+    duplicate = client.post("/api/v1/generation-jobs", json={"source_item_id": source_id})
+
+    assert job_ids[3] == 4
+    assert duplicate.status_code == 409
+    with db_session_factory() as db:
+        assert len(list(db.scalars(select(GenerationJob.id)))) == 4
+
+
 def test_restart_marks_ambiguous_generation_failed_without_retry(db_session_factory):
     job_ids = _add_generation_jobs(db_session_factory, count=1)
     with db_session_factory() as db:

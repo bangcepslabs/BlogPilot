@@ -143,6 +143,8 @@ def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
         source_rows.sort(key=lambda row: (row["item"].category.casefold(), row["item"].title.casefold()))
     articles = list(db.scalars(select(Article).order_by(Article.created_at.desc()).limit(10)))
     jobs = list(db.scalars(select(GenerationJob).order_by(GenerationJob.created_at.desc()).limit(5)))
+    scheduler = getattr(request.app.state, "collection_scheduler", None)
+    operations = operations_snapshot(db, scheduler_running=bool(scheduler and scheduler.running))
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -163,6 +165,7 @@ def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
             "feed_options": FEEDS,
             "articles": articles,
             "jobs": jobs,
+            "operations": operations,
             "csrf_token": request.state.csrf_token,
         },
     )

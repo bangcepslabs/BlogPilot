@@ -172,3 +172,17 @@ The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TIS
 ## Phase 9-7 — 통합 복구 안정화
 
 실행 중 단절된 AI 작업은 `FAILED_NO_RETRY`, Publisher 작업은 `PUBLISH_UNCERTAIN`으로 시작 시 정리한다. 30분 안 같은 종류의 ERROR/CRITICAL 이벤트 5건이면 자동화를 멈춘다. 피드 Mock부터 생성·검증·승인·Publisher 입력·Mock 공개 확인·백업/복원까지 격리 통합 테스트를 추가했다. 운영 업그레이드 절차는 [Ubuntu 운영 안내](docs/UBUNTU_OPERATIONS.md), 범위와 미검증 항목은 [Phase 9-7 보고서](docs/PHASE_9_7_REPORT.md)를 참조한다.
+
+
+## Phase 13 자동화 운영 상태
+
+Phase 13 브랜치에서는 기존 APScheduler, Codex 호스트 Worker, 자동 콘텐츠 검증과 Publisher 큐를 이어 쓴다. 설정값과 실행 상태는 대시보드와 `/api/v1/system/status`, `/api/v1/admin/pipeline`에서 확인한다.
+
+- 예약 생성은 Asia/Seoul 슬롯마다 최근 72시간의 중복 없는 적격 소재를 찾는다. 적격 소재가 없으면 `SKIPPED_NO_CANDIDATE`로 끝나며 생성 요청과 Codex 호출은 만들지 않는다.
+- 예약 생성 기본은 꺼져 있다. 활성화하려면 관리자 화면에서 생성 일정을 켜고 계정 사용 범위 확인을 기록하고, 승인된 생성 큐와 호스트 `blogpilot-worker.service`를 활성 상태로 둔다.
+- 자동 승인은 `AUTO_APPROVAL_ENABLED` 환경변수로만 설정한다. 기본값은 꺼짐이며 이 설정은 현재 DB에 저장되지 않고 관리자 화면에서 변경할 수 없다. UI는 실제 환경변수 값을 읽기 전용으로 보여준다.
+- Publisher 자동 큐와 전체 자동화 중지는 `/operations`에서 저장할 수 있다. Publisher 큐는 관리자 확인이 필요한 에디터 입력 작업만 연결하며 공개 발행하지 않는다.
+- ChatGPT 인증 오류, 사용 한도, 불명확한 Worker 오류 및 콘텐츠 검증 실패는 중단한다. 작업 요청과 소재 재사용은 중복 차단되며 실패 요청은 자동 재시도하지 않는다.
+- 하루 예약 생성 1건, 전체 Codex 생성 2건, 동시 실행 1건 한도를 유지한다. 공개 발행 자동화는 비활성화 상태다.
+
+Mock 격리 통합 테스트는 예약 슬롯에서 요청 등록, Mock Worker 처리, 자동 검증, 자동 승인, attended Publisher 큐 등록까지 확인한다. 이 테스트는 실제 Codex 호출, 계정의 무인 사용 허용 여부, 티스토리 로그인 세션 또는 실제 공개 발행을 검증하지 않는다. [Phase 13 보고서](docs/PHASE_13_REPORT.md)와 [Ubuntu 운영 매뉴얼](docs/UBUNTU_OPERATIONS.md)을 참조한다.

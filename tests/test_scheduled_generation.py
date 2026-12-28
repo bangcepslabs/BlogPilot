@@ -115,6 +115,29 @@ def test_generation_is_disabled_by_default_and_does_not_record_or_enqueue(db_ses
         assert db.scalar(select(ScheduledRun)) is None
 
 
+def test_enabled_schedule_with_no_candidate_does_not_register_a_generation_request(db_session_factory):
+    now = datetime(2026, 12, 28, 1, 0, tzinfo=UTC)
+    called = []
+    with db_session_factory() as db:
+        config = _enabled_config(db)
+        set_worker_status(db, available=True, chatgpt_authenticated=True, now=now)
+        db.commit()
+        result = run_generation_once(
+            db,
+            slot_key="generation:no-candidate:2026-12-28:09:00",
+            scheduled_for=now,
+            now=now,
+            request_fn=lambda *_args, **_kwargs: called.append(True),
+        )
+
+        assert result["status"] == "SKIPPED_NO_CANDIDATE"
+        assert called == []
+        assert db.scalar(select(GenerationJob)) is None
+        run = db.scalar(select(ScheduledRun))
+        assert run.status == "SKIPPED_NO_CANDIDATE"
+        assert config.ai_generation_enabled is True
+
+
 def test_mock_scheduled_pipeline_enqueues_once_and_processes_one_job(db_session_factory):
     now = datetime.now(UTC)
     source_url = "https://github.blog/security/release/"

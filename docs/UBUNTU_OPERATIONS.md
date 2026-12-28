@@ -213,3 +213,25 @@ Still unverified: actual Tistory publication, current Tistory login and session 
 9. 백업 timer는 service user와 GPG 키 권한을 별도로 확인한 뒤 등록한다. Timer 상태, 수동 1회 백업, 격리 복원, 재부팅 후 자동 시작 확인을 완료해야 운영 검증으로 기록한다.
 
 이 체크리스트의 각 단계가 이후 운영자 보고로 확인된 범위와 아직 미검증인 항목은 위 Phase 10 절 및 [Phase 10 report](PHASE_10_REPORT.md)에 구분해 기록한다. 이번 checkout에서는 NAS에 접속하지 않았다.
+
+
+## Phase 13 예약 생성 및 Publisher 큐 운영
+
+기본값은 예약 생성, 자동 승인, Worker 큐, Publisher 자동 큐가 모두 비활성이다. 관리자 `/operations`에서 소재 수집 및 생성 일정을 설정한다. AI 예약 생성은 계정 지원 범위와 과금 조건을 운영자가 확인한 경우에만 활성화한다. 호스트의 공식 Codex CLI Worker는 `blogpilot-worker.service`의 `--watch` 모드로 대기하며 한 번에 하나의 승인된 요청만 가져온다. 앱 컨테이너가 Codex를 실행하거나 유료 API로 전환하지 않는다.
+
+자동 승인 값은 현재 `AUTO_APPROVAL_ENABLED` 환경변수에서 읽는다. 기본값은 false다. 이 설정은 DB에 저장되지 않고 관리자 UI에서 토글할 수 없으며, 앱 프로세스를 재시작해야 반영된다. 자동 검증이 승인되어도 `fact_checked_at`을 기록하지 않는다. 자동 검증 조건과 그 한계는 관리자 승인 또는 원문 대조 이력을 대신하지 않는다.
+
+Publisher 자동 큐와 전체 중지는 `/operations`의 통합 자동화 제어에서 바꾼다. Publisher 큐는 생성 완료 후 검증된 글을 attended editor input으로 전달한다. 실제 티스토리 공개 발행은 계속 비활성이다. 인증, 사용 한도, 알 수 없는 실행 실패 또는 검증 실패 시 중단하고 자동 재시도하지 않는다. 사용 한도 또는 일반 Worker 오류 뒤에는 관리자 확인 및 안전한 stop acknowledgment가 필요하다.
+
+예약 슬롯에서 적격 소재가 없으면 `SKIPPED_NO_CANDIDATE` 상태로 끝난다. 생성 요청, Worker claim, Codex 호출을 만들지 않는다. 기존 소재의 생성 요청이 어떤 상태든 다시 등록하지 않는다. 생성 요청 #4 중복 방지는 isolated fixture로 검증했으며 운영 DB에 직접 접근하거나 수정하지 않았다.
+
+운영 확인:
+
+```sh
+curl -fsS http://127.0.0.1:8091/health
+curl -fsS http://127.0.0.1:8091/api/v1/system/status
+sudo systemctl status --no-pager blogpilot-worker.service
+sudo journalctl -u blogpilot-worker.service -n 100 --no-pager
+```
+
+인증된 Worker API의 `GET /api/v1/worker/queue/status` 응답에는 queue enabled, 대기 여부와 영속 queue state가 포함된다. stop state `LIMIT_REACHED`, `PAUSED`, `AUTH_REQUIRED`에서는 watch Worker가 새 작업을 claim하지 않는다. 중지 상태를 해소하기 전에 계정 인증 및 사용 조건을 직접 확인한다. 이 checkout에서는 NAS 서비스나 운영 DB를 변경하지 않았다.
