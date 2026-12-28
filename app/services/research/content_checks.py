@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.models.article import Article
 from app.models.records import ArticleSource, LegacyPost
 from app.services.markdown_export import markdown_to_safe_html
+from app.services.research.identifiers import extract_identifiers
 from app.services.research.recommendations import normalize_title, normalize_url
 
 IDENTIFIERS = re.compile(
@@ -27,9 +28,23 @@ def check_draft(db: Session, draft, source, evidence: str, *, exclude_article_id
     body = draft.body_markdown
     prose = re.sub(r"```[\s\S]*?```", "", body)
     content = f"{draft.title}\n{prose}"
-    identifiers = sorted(set(IDENTIFIERS.findall(content)), key=str.casefold)
-    confirmed = [value for value in identifiers if value.casefold() in evidence.casefold()]
-    unconfirmed = [value for value in identifiers if value.casefold() not in evidence.casefold()]
+    identifiers = extract_identifiers(content)
+    evidence_identifiers = extract_identifiers(evidence)
+    evidence_keys = {
+        (item["kind"], item["value"])
+        for item in evidence_identifiers
+        if item.get("valid")
+    }
+    confirmed = [
+        str(item["raw"])
+        for item in identifiers
+        if item.get("valid") and (item["kind"], item["value"]) in evidence_keys
+    ]
+    unconfirmed = [
+        str(item["raw"])
+        for item in identifiers
+        if not item.get("valid") or (item["kind"], item["value"]) not in evidence_keys
+    ]
     fact_issues = [f"원문에서 확인되지 않은 버전·날짜·CVE·수치: {value}" for value in unconfirmed]
     if not evidence.strip():
         fact_issues.append("공식 원문을 읽지 못해 자동 대조를 완료할 수 없음")

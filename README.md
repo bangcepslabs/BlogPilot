@@ -1,8 +1,8 @@
 # BlogPilot
 
-## v0.4.1 patch candidate
+## v0.4.2 patch candidate — local validation improvements
 
-The Phase 13 branch connects the existing scheduled source selector, generation queue, host Worker, automated validation, opt-in automated approval, and attended Publisher queue. The local Mock pipeline test covers that handoff. Automated approval remains environment-backed and read-only in the UI until a separate migration-backed setting is designed. Live Tistory publication, unattended Codex usage, and NAS operation have not been validated or enabled. See [Phase 13 report](docs/PHASE_13_REPORT.md).
+This local v0.4.2 patch candidate normalizes date identifiers across English and Korean formats, excludes Markdown link destinations from prose-claim checks, and adds conservative bilingual source-evidence checks. Saved-evidence revalidation is available from generated article editing without an AI call; changed manuscripts do not reuse old claim lists. Unmapped or uncertain claims remain pending. Automated validation is not semantic entailment or administrator fact-checking, and live Tistory publication remains disabled. See [v0.4.2 report](docs/PHASE_0_4_2_REPORT.md).
 
 ## Phase 12: autonomous operations review (2026-12-28)
 

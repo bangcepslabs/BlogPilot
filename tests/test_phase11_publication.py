@@ -68,9 +68,11 @@ def test_edited_draft_is_revalidated_against_current_source(client, db_session_f
         article = db.get(Article, article_id)
         report = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article_id)
                            .order_by(ValidationResult.id.desc()).limit(1))
-        assert article.validation_status == "AUTOMATED_CHECKS_PASSED"
+        assert article.validation_status == "NEEDS_REVIEW"
         assert json.loads(report.details)["quality_warnings"]
         assert json.loads(report.details)["manuscript_sha256"]
+        assert json.loads(report.details)["fact_claims"] == []
+        assert any("달라" in issue for issue in json.loads(report.details)["fact_issues"])
         assert article.fact_checked_at is None
     response = client.put(f"/api/v1/admin/articles/{article_id}", json={"official_sources": []})
     assert response.status_code == 200

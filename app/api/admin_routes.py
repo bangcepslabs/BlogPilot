@@ -55,7 +55,7 @@ from app.services.publishing import (
     safe_citations_html,
 )
 from app.services.publishing.verification import verify_publication
-from app.services.research.auto_approval import has_automatic_approval
+from app.services.research.auto_approval import apply_automatic_approval, has_automatic_approval
 from app.services.research.revalidation import manuscript_hash, revalidate_edited_article
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
@@ -448,6 +448,60 @@ def approve_article(article_id: int, db: Session = Depends(get_db)):  # noqa: B0
     _auto_queue_approved_article(db, article)
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?approved=1", status_code=303)
+
+
+@router.post("/articles/{article_id}/revalidate")
+def revalidate_article_route(article_id: int, db: Session = Depends(get_db)):  # noqa: B008
+    article = _get_article(db, article_id)
+    was_automatically_approved = has_automatic_approval(db, article)
+    revalidate_edited_article(db, article)
+    if (
+        was_automatically_approved
+        and article.fact_checked_at is None
+        and article.validation_status != "AUTOMATED_CHECKS_PASSED"
+    ):
+        article.status = ArticleStatus.REVIEW_PENDING
+        article.approved_at = None
+        _history(db, article, "AUTO_APPROVAL_REVOKED_AFTER_REVALIDATION")
+
+    if article.status == ArticleStatus.REVIEW_PENDING:
+        apply_automatic_approval(db, article)
+
+    if (
+        article.status == ArticleStatus.APPROVED
+        and article.publication_status == PublicationStatus.NOT_PUBLISHED.value
+        and (article.fact_checked_at is not None or has_automatic_approval(db, article))
+    ):
+        config = ensure_scheduler_config(db)
+        if config.publisher_auto_queue_enabled and not config.automation_paused:
+            try:
+                prepare_manual_publication(db, article)
+                queue_direct_editor_entry(db, article)
+                queue_result = {"status": "QUEUED_FOR_ATTENDED_EDITOR_INPUT"}
+            except ValueError as exc:
+                queue_result = {
+                    "status": "BLOCKED",
+                    "reason": str(exc)[:500],
+                }
+        else:
+            queue_result = {
+                "status": "DISABLED",
+                "reason": "Publisher 자동 대기열이 꺼져 있거나 전체 자동화가 중지되어 있다.",
+            }
+        validation = db.scalar(
+            select(ValidationResult)
+            .where(ValidationResult.article_id == article.id)
+            .order_by(ValidationResult.id.desc())
+            .limit(1)
+        )
+        if validation is not None:
+            validation_details = json.loads(validation.details)
+            validation_details.setdefault("revalidation", {})["publisher_queue"] = queue_result
+            validation.details = json.dumps(validation_details, ensure_ascii=False)
+    db.commit()
+    return RedirectResponse(
+        f"/articles/{article_id}/edit?revalidated=1", status_code=303
+    )
 
 
 @router.post("/articles/{article_id}/reject")
