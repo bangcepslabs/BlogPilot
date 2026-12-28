@@ -16,7 +16,7 @@ from app.models.records import (
     WorkerHeartbeat,
 )
 from app.services.scheduler import KST, ensure_scheduler_config, next_collection_time
-from app.services.worker_safety import local_usage_date, worker_is_ready
+from app.services.worker_safety import local_usage_date
 
 
 def _kst_iso(value: datetime | None) -> str | None:
@@ -32,13 +32,15 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
     config = ensure_scheduler_config(db)
     heartbeat = db.get(WorkerHeartbeat, 1)
     worker_status = "offline"
-    if worker_is_ready(db, now=current):
-        if heartbeat and (
-            heartbeat.ai_paused or heartbeat.queue_state in {"PAUSED", "AUTH_REQUIRED", "LIMIT_REACHED"}
-        ):
-            worker_status = "paused"
-        else:
-            worker_status = "online"
+    if heartbeat and heartbeat.checked_at and heartbeat.available:
+        checked_at = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
+        if (current - checked_at).total_seconds() <= 300:
+            if heartbeat.ai_paused or heartbeat.queue_state == "AUTH_REQUIRED":
+                worker_status = "auth_required"
+            elif heartbeat.queue_state in {"PAUSED", "LIMIT_REACHED"}:
+                worker_status = "paused"
+            elif heartbeat.chatgpt_authenticated:
+                worker_status = "online"
     worker_last_seen = _kst_iso(heartbeat.checked_at) if heartbeat else None
     publisher_heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     publisher_status = "OFFLINE"

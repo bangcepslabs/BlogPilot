@@ -54,6 +54,7 @@ from app.services.publishing import (
     safe_citations_html,
 )
 from app.services.publishing.verification import verify_publication
+from app.services.research.auto_approval import has_automatic_approval
 from app.services.research.revalidation import manuscript_hash, revalidate_edited_article
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import (
@@ -85,7 +86,9 @@ def _auto_queue_approved_article(db: Session, article: Article) -> bool:
     config = ensure_scheduler_config(db)
     if config.automation_paused or not config.publisher_auto_queue_enabled:
         return False
-    if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
+    if article.status != ArticleStatus.APPROVED or (
+        article.fact_checked_at is None and not has_automatic_approval(db, article)
+    ):
         return False
     if article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
         return False
@@ -607,19 +610,26 @@ def tistory_worker_control_state(db: Session = Depends(get_db)):  # noqa: B008
 @router.get("/api/v1/worker/tistory/queue")
 def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
     queued = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
-    article_id = db.scalar(
-        select(Article.id)
-        .join(PublicationLog, PublicationLog.article_id == Article.id)
+    article_id = None
+    for log in db.scalars(
+        select(PublicationLog)
         .where(
             PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
             PublicationLog.details == queued,
-            Article.deleted_at.is_(None),
-            Article.status == ArticleStatus.APPROVED,
-            Article.fact_checked_at.is_not(None),
-            Article.publication_status == PublicationStatus.PUBLISHING.value,
         )
-        .limit(1)
-    )
+        .order_by(PublicationLog.created_at, PublicationLog.id)
+        .limit(10)
+    ):
+        article = db.get(Article, log.article_id)
+        if (
+            article is not None
+            and article.deleted_at is None
+            and article.status == ArticleStatus.APPROVED
+            and article.publication_status == PublicationStatus.PUBLISHING.value
+            and (article.fact_checked_at is not None or has_automatic_approval(db, article))
+        ):
+            article_id = article.id
+            break
     return {"pending": article_id is not None}
 
 
@@ -642,7 +652,7 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
             article is None
             or article.deleted_at is not None
             or article.status != ArticleStatus.APPROVED
-            or article.fact_checked_at is None
+            or (article.fact_checked_at is None and not has_automatic_approval(db, article))
             or article.publication_status != PublicationStatus.PUBLISHING.value
         ):
             continue
@@ -910,7 +920,7 @@ def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
         elif article.status == ArticleStatus.REVIEW_PENDING:
             stage = "REVIEW_PENDING"
         elif article.status == ArticleStatus.APPROVED and not article.fact_checked_at:
-            stage = "FACT_CHECK_REQUIRED"
+            stage = "AUTO_APPROVED_AUTOMATED" if has_automatic_approval(db, article) else "FACT_CHECK_REQUIRED"
         elif article.publication_status == PublicationStatus.PUBLISHING.value:
             stage = "EDITOR_INPUT_RUNNING"
         elif article.publication_status == PublicationStatus.PUBLISH_UNCERTAIN.value:
@@ -920,7 +930,11 @@ def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
                        "validation_status": article.validation_status})
     return {"automatic_publisher_queue": config.publisher_auto_queue_enabled,
             "automation_paused": config.automation_paused, "articles": stages,
-            "daily_generation_limit": 2}
+            "automatic_approval_enabled": get_settings().auto_approval_enabled,
+            "automatic_publication_enabled": get_settings().auto_publish,
+            "daily_generation_limit": 2,
+            "daily_scheduled_generation_limit": 1,
+            "daily_automatic_publication_limit": 1}
 
 
 @router.put("/api/v1/admin/pipeline/control")
@@ -966,7 +980,15 @@ def update_scheduler_settings(
 def worker_control_status(db: Annotated[Session, Depends(get_db)]):
     config = ensure_scheduler_config(db)
     db.commit()
-    return {"queue_worker_enabled": config.queue_worker_enabled}
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    return {
+        "queue_worker_enabled": config.queue_worker_enabled,
+        "queue_state": heartbeat.queue_state if heartbeat else "OFFLINE",
+        "checked_at": heartbeat.checked_at.isoformat() if heartbeat and heartbeat.checked_at else None,
+        "daily_generation_limit": 2,
+        "daily_scheduled_generation_limit": 1,
+        "daily_automatic_publication_limit": 1,
+    }
 
 
 @router.put("/api/v1/admin/worker-control")
@@ -978,6 +1000,17 @@ def update_worker_control(data: WorkerControlUpdate, db: Annotated[Session, Depe
         heartbeat.queue_state = "PAUSED"
     db.commit()
     return {"queue_worker_enabled": config.queue_worker_enabled}
+
+
+@router.post("/api/v1/admin/worker-control/acknowledge-stop")
+def acknowledge_worker_stop_route(db: Annotated[Session, Depends(get_db)]):
+    from app.services.worker_safety import acknowledge_worker_stop
+
+    try:
+        heartbeat = acknowledge_worker_stop(db)
+    except WorkerBlocked as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"queue_state": heartbeat.queue_state, "checked_at": heartbeat.checked_at.isoformat()}
 
 
 @router.post("/api/v1/admin/generation-jobs/{job_id}/approve-for-queue")

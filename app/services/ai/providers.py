@@ -28,9 +28,38 @@ class MockAIProvider:
 class CodexExecutionError(RuntimeError):
     """A safe, user-facing Codex CLI failure without subprocess output."""
 
-    def __init__(self, message: str, *, authentication_error: bool = False):
+    def __init__(
+        self,
+        message: str,
+        *,
+        authentication_error: bool = False,
+        failure_kind: str = "unknown",
+    ):
         super().__init__(message)
         self.authentication_error = authentication_error
+        self.failure_kind = failure_kind
+
+
+def classify_codex_failure(output: str) -> str:
+    """Classify only recognizable CLI text; Codex does not document stable quota exit codes."""
+    value = output.casefold()
+    if any(marker in value for marker in (
+        "rate limit exceeded", "usage limit reached", "usage limit exceeded",
+        "you've reached your codex limit", "codex usage limit", "quota exceeded",
+        "http 429", "status code 429", "too many requests",
+    )):
+        return "usage_limit"
+    if any(marker in value for marker in (
+        "not authenticated", "authentication required", "unauthorized", "login required",
+    )):
+        return "authentication"
+    if any(marker in value for marker in (
+        "connection refused", "connection reset", "failed to connect", "connection timed out",
+        "temporary failure in name resolution", "name or service not known", "network is unreachable",
+        "dns resolution failed", "could not resolve host",
+    )):
+        return "network"
+    return "unknown"
 
 
 class CodexProvider:
@@ -154,13 +183,11 @@ class CodexProvider:
                 result = self._run(command, cwd=workspace, timeout=self.timeout_seconds)
                 if result.returncode != 0:
                     output = f"{result.stdout}\n{result.stderr}".lower()
-                    auth_error = any(
-                        phrase in output
-                        for phrase in ("not authenticated", "authentication required", "unauthorized", "login required")
-                    )
+                    failure_kind = classify_codex_failure(output)
                     raise CodexExecutionError(
                         f"Codex CLI exited with status {result.returncode}; no automatic retry was attempted",
-                        authentication_error=auth_error,
+                        authentication_error=failure_kind == "authentication",
+                        failure_kind=failure_kind,
                     )
                 if not output_path.is_file():
                     raise CodexExecutionError("Codex CLI did not produce its final response file")

@@ -42,42 +42,42 @@ Tistory 공식 문서 저장소의 [Open API 소개](https://tistory.github.io/d
 | RSS 수집 | APScheduler 수집 경로와 06:00, 18:00 KST 기본 시간이 있다. 기본 비활성화이고 관리자가 켜야 한다. | 활성화 뒤에는 일정별 자동 수집이 가능하다. 이번 실행에서 NAS의 실제 timer나 feed 상태는 확인하지 않았다. |
 | 소재 자동 선정 | 예약 생성 시 최근 72시간, 추천 65점 이상, 기존 작업·중복 제외 규칙으로 한 소재를 선정한다. | 예약 AI 생성과 지원 확인 설정을 관리자가 켜야 한다. 매 실행마다 사람이 고를 필요는 없다. |
 | 생성 요청 등록 | 슬롯 idempotency, 동시 실행 확인, 로컬 일일 상한을 거쳐 기존 Codex 큐에 요청을 등록한다. 예약 경로는 `approved_for_queue`를 설정한다. | 이는 생성 작업을 worker 큐에서 처리하도록 승인한 값이다. 게시글 승인이나 사실 확인 기록이 아니다. 설정과 worker 상태가 먼저 충족되어야 한다. |
-| Codex Worker | host worker와 `CodexProvider`가 공식 CLI, 기존 ChatGPT 로그인, read-only sandbox, timeout으로 원고 생성을 시도한다. CLI 실패는 현재 작업을 자동 재시도하지 않는다. | 실제 CLI 인증과 worker 프로세스가 필요하다. 계정의 남은 사용량은 앱에서 조회하지 않는다. 외부 계정 한도 응답을 안정적으로 분류해 저장된 `LIMIT_REACHED`로 만드는 경로는 충분히 확인되지 않았다. `stop_on_rate_limit` 설정은 현재 코드에서 사용되지 않는다. |
+| Codex Worker | host worker와 `CodexProvider`가 공식 CLI, 기존 ChatGPT 로그인, read-only sandbox, timeout으로 원고를 생성한다. 실패 작업은 재시도하지 않는다. 명시적 quota/rate-limit 문자열은 영속 `LIMIT_REACHED`, 네트워크/미분류 오류는 `PAUSED`로 기록한다. | 공식 CLI 문서는 안정적인 한도 종료 코드 목록을 제공하지 않는다. 한도 문구 분류는 최선 노력이며, 모호하면 큐를 안전 정지한다. 계정 잔여량은 조회하지 않는다. |
 | 원고 저장과 검증 | 완료된 원고와 자동 형식·출처 검증 결과를 저장한다. 기본 생성 상태는 `REVIEW_PENDING`이며 `fact_checked_at`은 비어 있다. | 자동 검증은 사실 검토 완료를 의미하지 않는다. |
-| 자동 승인 | 구현되어 있지 않다. 자동 검사 통과만으로 `APPROVED`나 관리자 원문 대조 완료를 만들지 않는다. | 관리자가 직접 원고를 승인하고 원문을 대조해야 한다. |
-| Publisher 대기열 | `publisher_auto_queue_enabled`는 기본 false다. 설정을 켜도 관리자 승인, 원문 대조, 검증 상태와 중복 상태 요건을 통과한 글만 queue에 들어간다. | 글마다 관리자 승인과 원문 대조가 필요하다. 승인 없이 무인 대기열에 넣지 않는다. |
+| 자동 승인 | `AUTO_APPROVAL_ENABLED=false`가 기본값이다. 켜도 공식 원문 접근, 필수 출처, 제목-본문 일치, 중복·품질 검사, 모든 제출된 주요 주장과 원문 인용구의 정확 일치가 필요하다. `AUTO_APPROVED_AUTOMATED` 이력을 별도로 남긴다. | 기계 검사는 주장 목록의 완전성을 증명하지 않으며 관리자 원문 대조가 아니다. `fact_checked_at`은 설정하지 않는다. |
+| Publisher 대기열 | `publisher_auto_queue_enabled`는 기본 false다. 자동 승인 글은 강한 검증 통과 시에만 attended editor 입력 대기열로 연결된다. | 에디터 입력은 공개 발행이 아니다. 최종 저장·공개는 사용자 확인이 필요하고 정책 불명확 상태를 유지한다. |
 | 공식 에디터 입력 | 별도 host Publisher가 persistent Chromium에서 제목·본문·카테고리·태그를 입력하고 검증할 수 있다. watch 및 자동 queue는 opt-in이고 인증된 worker가 필요하다. 입력 함수는 save/publish 버튼을 누르지 않는다. | 기존 사용자 보고에는 실제 에디터 입력 검증이 있다. 이번 검토에서는 Chromium 또는 티스토리 계정을 실행하지 않았다. 최종 저장은 사용자가 공식 편집기에서 수행해야 한다. |
 | 공개 발행 | live Playwright 공개 발행은 구현되어 있지 않다. 설정은 기본 false이고 환경 설정 검증도 auto publish true를 거부한다. | 관리자가 Tistory 공식 UI에서 공개하고 URL을 입력해야 한다. |
 | URL 검증 및 결과 기록 | 관리자가 입력한 URL을 제한된 HTTPS Tistory 도메인에서 조회하고 HTTP 상태, 로그인·비공개·삭제 징후와 제목을 비교한 뒤 `PUBLISHED`를 기록하는 경로가 있다. | 이 검증은 관리자가 실제 게시 여부를 먼저 확인하고 결과를 제출하는 흐름이다. Mock URL 성공은 `SIMULATED_PUBLIC_PUBLISHED`로 분리한다. |
 
-따라서 관리자가 아무 단계에도 개입하지 않는 완전 자동 공개 파이프라인은 현재 구현되어 있지 않다. 자동 승인, 자동 공개 버튼 실행, 자동 공개 결과 수집은 없다.
+완전 무인 공개 파이프라인은 구현되어 있지 않다. 자동 승인 경로는 opt-in이며, 공개 발행은 구성 검증에서 계속 차단된다. 자동 승인은 관리자 팩트체크 완료로 기록되지 않는다.
 
 ## 운영 한도와 설정 확인
 
-- 예약 생성 시간의 기본값은 09:00 KST 한 번이다. 일정 API는 최대 네 시간을 받을 수 있으므로 “하루 예약 생성 정확히 1건”은 현재 설정 기본값이지 하드코딩된 별도 한도가 아니다.
-- 앱 전체 생성 요청은 기존 2건/일과 동시 1건 제한을 적용한다.
-- 하루 공개 발행 1건을 강제하는 구현은 없다. 라이브 자동 발행이 꺼져 있기 때문에 자동 발행 사용량은 0건이다.
+- 예약 생성 요청은 KST 날짜별 1건으로 제한한다. 요청을 만들고 원본 소재를 claim한 뒤 실패해도 그날 재사용하지 않는다.
+- 전체 Codex 요청은 KST 날짜별 2건, 동시 1건으로 SQLite claim transaction에서 제한한다. 예약 요청 수와 전체 실행 수를 분리한다.
+- 자동 공개 발행은 계속 비활성화한다. 격리 fixture의 simulated public 결과는 KST 날짜별 최대 1건이며 실제 `PUBLISHED`와 다른 상태로 저장된다.
 - 추천 하한은 65점이고 소재 조회 기간은 72시간이다.
-- 실패한 생성 및 불확실 발행은 자동 재시도하지 않는다.
+- 실패한 생성·중단된 실행·불확실 발행은 자동 재시도하지 않는다. 중단된 AI 실행은 재시작 정리 후 큐를 `PAUSED`로 잠근다.
 - 외부 API, 유료 API fallback, 자동 결제, 본문 이미지 생성 설정은 거부된다.
 - 저장소 경로 설정은 건드리지 않았다. 기존 SSD/HDD 구성을 바꾸는 작업은 수행하지 않았다.
 - PublicHub와 Immich에는 접근하거나 변경하지 않았다.
 
 ## 검증 결과와 후속 조치
 
-승인 SHA `512ea47fe463babac8e16cf08085acad0615cba8` push에서 실행된 GitHub Actions run [52203509369](https://github.com/bangcepslabs/BlogPilot/actions/runs/52203509369)은 전체 이력 Gitleaks, lockfile 설치, pip-audit, Ruff와 Linux worker entrypoint 검사를 통과했다. Pytest는 **198 passed, 1 failed**로 실패했다. 원인은 새 통합 테스트가 2026-12-22의 고정 feed 날짜를 사용해 2026-12-28 실행에서 72시간 선택 범위를 벗어난 것이다.
+날짜 fixture를 실행 기준 시각 1시간 전으로 고정한 커밋 `22db7659a810dd55588b308affe122e498b44fef`의 GitHub Actions run [52205846508](https://github.com/bangcepslabs/BlogPilot/actions/runs/52205846508)은 전체 이력 Gitleaks, 두 lockfile pip-audit, Ruff, Linux worker entrypoint, Pytest **199 passed**, Compose, Docker build와 Trivy HIGH/CRITICAL 검사를 모두 통과했다. 승인 SHA `22db765`는 원격 feature 브랜치에 push했다.
 
-테스트 fixture를 실행 기준 시각 한 시간 전으로 바꾼 후 Git 모드를 보존한 clean Linux 아카이브를 새 컨테이너에 풀어 검증했다. Ruff 통과, 두 lockfile pip-audit 취약점 0건, Pytest **199 passed**를 확인했다. 이것은 승인 SHA와 다른 미커밋 follow-up tree 검사다. 따라서 GitHub Actions red 상태는 수정되지 않았고 해당 follow-up의 원격 CI도 없다.
+2026-12-28 후속 구현은 로컬 변경이며 아직 별도 커밋/원격 CI가 없다. 신규 구현 검증 결과는 아래 addendum에 기록한다.
 
 승인 SHA 작업에서 앞서 수행한 로컬 Compose 검사와 Docker build, Trivy HIGH/CRITICAL 0건, Gitleaks source scan 누출 0건도 확인했다. GitHub Actions의 전체 이력 Gitleaks는 pass다. 실제 Codex 요청, 실제 Tistory 저장·공개 발행, NAS 배포와 운영 DB 변경은 없었다.
 
-## 운영 활성화에 필요한 확인
+## 2026-12-28 안전장치 구현 addendum
 
-1. OpenAI에 ChatGPT Plus 인증 Codex CLI를 개인 NAS의 하루 1회 예약 `codex exec` 작업에 지속 사용하는 것을 지원하는지 묻는다. 이 작업은 CodexProvider의 임시 로컬 Git 디렉터리에서 실행한다.
-2. ChatGPT-managed auth의 public/open-source 저장소 CI/CD 제한과 로컬 NAS 예약 작업의 구분, `auth.json` 보관·갱신 조건, 장기 실행 지원 여부를 묻는다.
-3. CLI 이용 한도 응답의 안정적인 식별 방법과 요청을 거부해야 할 때 크레딧 구매 없이 중단하는 공식 동작을 묻는다. 앱의 `LIMIT_REACHED` 상태는 현재 BlogPilot 자체 HTTP 429에 연결되므로 외부 플랜 한도와 동일하다고 간주하면 안 된다.
-4. 블로그 글 생성과 CLI 출력의 DB 자동 저장이 OpenAI 약관의 자동 출력 추출 문구에 해당하는지 확인한다. 원고 게시 전 사람의 검토 의무도 함께 묻는다.
-5. Tistory 고객센터에서 위 자동 에디터 입력 및 공개 발행 질문에 대한 서면 답변을 받는다.
-6. OpenAI의 답변과 Tistory의 허용 범위 확인, 변경 코드 및 테스트, 현재 승인과 원문 대조 게이트를 검토한 뒤에만 예약 AI 설정을 평가한다. 공개 발행은 별도로 평가한다.
-
-현재 상태는 v0.3.0 운영 자동화 준비 완료로 볼 수 없다. 승인 SHA의 GitHub Actions가 실패했고, 후속 수정은 로컬에만 있으며, 무인 Plus 사용 조건과 Tistory 자동 공개 발행 허용도 확인되지 않았다. 실서비스 자동 생성 및 공개 게시를 활성화하지 않는다.
+- Codex CLI의 공식 `codex exec` 문서는 스크립트·CI·예약 실행 및 JSONL `error`/`turn.failed` 이벤트를 설명하지만, 안정적인 rate-limit 종료 코드/문구 enum은 공개하지 않는다. BlogPilot은 알려진 한도 문구/HTTP 429만 `LIMIT_REACHED`로 분류한다. 네트워크 오류는 `network`, 그 외는 `unknown`이며 모두 현재 요청을 `FAILED_NO_RETRY`로 마감한다. 네트워크·unknown은 `PAUSED`, 한도는 `STOP_ON_RATE_LIMIT=true`일 때 `LIMIT_REACHED`로 영속 저장한다. 한도·중지 상태는 정상 heartbeat와 서버 재시작으로 지워지지 않으며 관리자 확인 API로만 해제한다. 잔여 사용량은 추정하지 않는다.
+- 예약 생성의 KST 일일 최대 1회는 `ScheduledRun`의 원본 소재 claim 기록으로 강제한다. 전체 실행 2회/일과 동시 1회는 기존 `DailyAIUsage` 및 SQLite claim lock을 사용한다. 중단된 실행은 재시작 시 no-retry 상태와 큐 `PAUSED`로 정리한다.
+- `AUTO_APPROVAL_ENABLED` 기본값은 false다. opt-in 시 공식 원문 발췌와 제출된 각 주요 사실 주장의 원문 인용을 정확히 대조하고, 원문 접근·출처·제목/본문·중복·형식 검사 모두 통과해야 한다. 별도 `AUTO_APPROVED_AUTOMATED` 이력을 남기며 `fact_checked_at`은 비워 둔다. 기계 검사는 주장 목록의 완전성을 증명하지 못하므로 사람의 사실검증과 같다고 기록하지 않는다.
+- 검증 통과 원고는 기존 `publisher_auto_queue_enabled`가 켜져 있고 전체 자동화가 멈춰 있지 않을 때만 공식 에디터 입력 대기열로 연결한다. 공개 발행 설정은 계속 false다. Mock public 결과는 실제 완료 상태와 분리하고 KST 하루 1건 제한을 적용한다.
+- 자동 테스트는 Mock/격리 SQLite를 사용했다. Codex CLI, Tistory, 운영 DB, NAS와 PublicHub/Immich는 호출·변경하지 않았다.
+- 검증: clean Linux 격리 checkout에 현재 변경 patch를 적용해 Pytest **210 passed**, Ruff 전체 검사 통과. `requirements.lock` 및 `requirements-publisher.lock` pip-audit 모두 취약점 0건. Docker Compose 설정 검사와 현재 소스 기준 이미지 빌드 통과, 해당 이미지 Trivy HIGH/CRITICAL 0건. 변경된 `app`, `tests`, `docs`, `.env.example`, `README.md`에 대한 Gitleaks source scan 누출 0건. 전체 Git 이력 scan은 승인 SHA의 CI에서 통과했으며, 최신 미커밋 변경은 이력에 들어 있지 않다.
+- 현지 날짜 fixture는 테스트 기준 `now`를 주입해 KST 자정 경계와 72시간 창을 재현한다. 2026-12-28 이후에도 실행 시각에 따라 선택 결과가 달라지지 않도록 고정했다.
+- 이 후속 구현의 커밋은 로컬에만 생성한다. 원격 feature 브랜치에는 승인된 `22db7659a810dd55588b308affe122e498b44fef`까지만 있고, 신규 커밋 push는 별도 승인 전에는 하지 않는다.

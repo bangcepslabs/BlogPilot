@@ -197,7 +197,7 @@ def test_generation_slot_is_idempotent_and_does_not_retry_failed_run(db_session_
         later = run_generation_once(db, slot_key="generation:2026-12-21:15:00", scheduled_for=now, now=now, request_fn=request_mock)
         assert first["status"] == "FAILED"
         assert second["status"] == "DUPLICATE"
-        assert later["status"] == "SKIPPED_NO_CANDIDATE"
+        assert later["status"] == "LIMIT_REACHED"
         assert len(called) == 1
         run = db.scalar(select(ScheduledRun).where(ScheduledRun.idempotency_key == "generation:2026-12-21:09:00"))
         assert run.error_message == "Queue preparation failed: TimeoutError"
@@ -222,3 +222,44 @@ def test_interrupted_generation_slot_is_terminal_after_restart(db_session_factor
         assert run.status == "FAILED"
         assert "no automatic retry" in run.error_message
         assert recover_interrupted_generation_runs(db, now=now) == 0
+
+
+def test_scheduled_daily_cap_uses_kst_date_boundary(db_session_factory):
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 27, 15, 0, tzinfo=UTC)  # 2026-12-28 00:00 KST
+    with db_session_factory() as db:
+        config = _enabled_config(db)
+        config.queue_worker_enabled = True
+        previous_day_source = _source(
+            db, title="Previous day source for KST boundary", url="https://github.blog/previous-day/",
+            published_at=now - timedelta(hours=1),
+        )
+        current_day_source = _source(
+            db, title="Current day source for KST boundary", url="https://github.blog/current-day/",
+            published_at=now - timedelta(minutes=30),
+        )
+        set_worker_status(db, available=True, chatgpt_authenticated=True, now=now)
+        db.add(ScheduledRun(
+            idempotency_key="generation:previous-kst-day",
+            task_kind="generation", source_item_id=previous_day_source.id,
+            scheduled_for=now - timedelta(seconds=1), started_at=now - timedelta(seconds=1),
+            finished_at=now - timedelta(seconds=1), status="FAILED",
+        ))
+        db.commit()
+
+        def request(session, source_id, *, now):
+            job = GenerationJob(
+                status="AWAITING_HOST_CLI", source_item_id=source_id,
+                prompt="fixture", created_at=now,
+            )
+            session.add(job)
+            session.flush()
+            return job
+
+        result = run_generation_once(
+            db, slot_key="generation:current-kst-day", scheduled_for=now, now=now,
+            request_fn=request,
+        )
+        assert result["status"] == "SUCCEEDED"
+        assert result["source_item_id"] == current_day_source.id

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -15,13 +16,24 @@ from app.services.publishing import PublicationBlocked, PublicationMode, Publica
 
 
 def record_mock_result(
-    db: Session, article: Article, *, mode: PublicationMode, url: str, title: str
+    db: Session, article: Article, *, mode: PublicationMode, url: str, title: str,
+    now: datetime | None = None,
 ) -> PublicationStatus:
     """Persist a distinct simulation state after the isolated browser fixture succeeds."""
     if get_settings().app_env != "test":
         raise PublicationBlocked("Mock publishing is available only in the test environment")
     if mode not in {PublicationMode.AUTO_PRIVATE, PublicationMode.AUTO_PUBLIC}:
         raise PublicationBlocked("A simulated automatic mode is required")
+    moment = now or datetime.now(UTC)
+    moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+    if db.get_bind().dialect.name == "sqlite":
+        # A no-op write obtains SQLite's single-writer lock before the daily count.
+        # Unlike BEGIN IMMEDIATE, this also works inside an existing SQLAlchemy session transaction.
+        db.execute(
+            update(Article)
+            .where(Article.id == article.id)
+            .values(updated_at=Article.updated_at)
+        )
     parsed = urlsplit(url)
     if (
         parsed.scheme != "http"
@@ -32,7 +44,11 @@ def record_mock_result(
         or parsed.fragment
     ):
         raise PublicationBlocked("A loopback mock result URL is required")
-    if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
+    from app.services.research.auto_approval import has_automatic_approval
+
+    if article.status != ArticleStatus.APPROVED or (
+        article.fact_checked_at is None and not has_automatic_approval(db, article)
+    ):
         raise PublicationBlocked("Administrator approval and source comparison are required")
     if article.publication_status not in {
         PublicationStatus.PUBLISH_PENDING.value, PublicationStatus.PUBLISHING.value
@@ -43,6 +59,21 @@ def record_mock_result(
     if db.scalar(select(Article.id).where(Article.id != article.id, Article.publication_url == url)):
         raise PublicationBlocked("The mock result URL is already recorded")
 
+    if mode == PublicationMode.AUTO_PUBLIC:
+        kst = ZoneInfo("Asia/Seoul")
+        day = moment.astimezone(kst).date()
+        start = datetime.combine(day, time.min, tzinfo=kst).astimezone(UTC)
+        end = start + timedelta(days=1)
+        used = db.scalar(
+            select(PublicationLog.id).where(
+                PublicationLog.outcome.in_(["PUBLISHED", PublicationStatus.SIMULATED_PUBLIC_PUBLISHED.value]),
+                PublicationLog.created_at >= start,
+                PublicationLog.created_at < end,
+            ).limit(1)
+        )
+        if used is not None:
+            raise PublicationBlocked("KST 기준 하루 자동 공개 발행 한도 1건에 도달했습니다")
+
     status = (
         PublicationStatus.SIMULATED_PRIVATE_REGISTERED
         if mode == PublicationMode.AUTO_PRIVATE
@@ -51,7 +82,8 @@ def record_mock_result(
     article.publication_status = status.value
     article.publication_url = url
     article.published_title = title.strip()
-    article.publication_confirmed_at = datetime.now(UTC)
+    article.publication_confirmed_at = moment
     db.add(PublicationLog(article_id=article.id, outcome=status.value,
-                          details="TEST_ONLY: isolated loopback mock editor; no Tistory request"))
+                          details="TEST_ONLY: isolated loopback mock editor; no Tistory request",
+                          created_at=moment))
     return status

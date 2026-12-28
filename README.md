@@ -1,8 +1,8 @@
 # BlogPilot
 
-## Phase 12: autonomous operations review (2026-12-23)
+## Phase 12: autonomous operations review (2026-12-28)
 
-The Phase 12 review keeps scheduled AI generation disabled by default and live Tistory auto-publication disabled because the account-specific unattended Codex allowance and Tistory browser-publication permission are not established. It aligns the app/API/backup version at 0.2.0, applies a 65-point recommendation floor, and reports scheduler and schedule state accurately. See the [Phase 12 report](docs/PHASE_12_REPORT.md) for policy sources, checks, limits, and unverified items. Mock publication is always distinct from a real published post.
+Scheduled AI generation, automated approval, and live Tistory publication remain disabled by default. Server-side safeguards cap scheduled generation at one per KST day, all Codex claims at two per KST day and one concurrent request, and fixture-only simulated public results at one per KST day. Recognized usage-limit errors persist `LIMIT_REACHED`; network or unknown provider errors persist `PAUSED` until an administrator acknowledges the stop. Opt-in automatic approval requires official-source evidence, exact source quotes for submitted factual claims, title/body match, duplicate checks, and clean validation; it records a machine decision separately from administrator fact-checking. It does not enable live publication. Mock publication is always distinct from a real published post. See the [Phase 12 report](docs/PHASE_12_REPORT.md) for limits, policy findings, checks, and unverified items.
 
 ## Local development
 
