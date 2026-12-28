@@ -1,14 +1,14 @@
-# Current handoff ? Phase 12 autonomous operations review
+# Current handoff - Phase 12 autonomous operations review
 
-Verified: 2026-12-23 KST
+Verified: 2026-12-28 KST
 
 - Worktree: `G:\Bang\BlogPilot-phase12`
 - Branch: `feature/phase-12-autonomous-operations`, based on v0.2.0 main `d15a28ee8c63a7d26fc9a78a0d89b3f4d30aaa86`.
 - Changes: shared application version 0.2.0, scheduled source recommendation floor 65, scheduler/schedule state in admin UI and read-only API, and isolated Mock pipeline coverage.
 - Scheduled AI generation and live Tistory auto-publication remain disabled. Automatic checks do not replace administrator fact-checking.
-- Python 3.12 Pytest: 199 passed. Ruff including EXE002 passed on Linux-mode archive; both lockfile audits found 0 vulnerabilities; Compose validation and image build passed; Trivy HIGH/CRITICAL findings 0; Gitleaks source scan found 0 leaks.
-- GitHub Actions has not run because this branch has not been pushed. Full Git-history Gitleaks scan remains for CI.
-- No real AI request, Tistory save/publication, NAS deployment, or operating DB change was performed.
+- Push of approved SHA `512ea47fe463babac8e16cf08085acad0615cba8` completed. GitHub Actions run `52203509369` passed whole-history Gitleaks, both lockfile audits, Ruff, and worker-entrypoint checks, but failed pytest because a new fixture used a fixed date outside the 72-hour window on 2026-12-28.
+- The fixture now derives its timestamp from test time. A clean Linux archive in a fresh container passed Ruff, both lockfile audits, and 199 tests. This follow-up is local only and has not been pushed.
+- Trivy HIGH/CRITICAL findings were 0 for the approved SHA image. No real AI request, Tistory save/publication, NAS deployment, or operating DB change was performed.
 - Report: [PHASE_12_REPORT.md](PHASE_12_REPORT.md)
 
 ---

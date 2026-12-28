@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 
 import httpx
 import pytest
@@ -83,7 +84,7 @@ def test_mock_schedule_pipeline_keeps_editorial_and_publication_gates_separate(
             "<rss><channel><item>"
             "<title>GitHub official Linux server security operations guidance</title>"
             f"<link>https://{host}/phase12-fixture</link>"
-            "<pubDate>Tue, 22 Dec 2026 23:00:00 GMT</pubDate>"
+            f"<pubDate>{format_datetime(now - timedelta(hours=1), usegmt=True)}</pubDate>"
             "<description>Official server and developer security guidance.</description>"
             "</item></channel></rss>"
         )
