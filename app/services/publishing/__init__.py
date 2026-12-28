@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models.article import Article, ArticleStatus
 from app.models.records import ArticleSource, LegacyPost, PublicationLog
 from app.services.markdown_export import markdown_to_safe_html
+from app.services.research.auto_approval import has_automatic_approval
 from app.services.research.recommendations import normalize_title, normalize_url
 
 
@@ -169,7 +170,7 @@ def prepare_manual_publication(
         raise PublicationBlocked("삭제된 게시글은 티스토리 작성에 사용할 수 없다.")
     if article.status != ArticleStatus.APPROVED:
         raise PublicationBlocked("편집 승인이 완료된 게시글만 준비할 수 있다.")
-    if article.fact_checked_at is None:
+    if article.fact_checked_at is None and not has_automatic_approval(db, article):
         raise PublicationBlocked("관리자가 원문 대조를 확인해야 한다.")
     if article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
         raise PublicationBlocked("자동 검증에서 확인되지 않은 항목이 있어 발행 대기열에 넣을 수 없다.")
@@ -304,7 +305,9 @@ def mark_fact_checked(db: Session, article: Article) -> None:
 
 def queue_direct_editor_entry(db: Session, article: Article) -> None:
     """Queue exactly one attended Playwright run for an approved, fact-checked post."""
-    if article.status != ArticleStatus.APPROVED or article.fact_checked_at is None:
+    if article.status != ArticleStatus.APPROVED or (
+        article.fact_checked_at is None and not has_automatic_approval(db, article)
+    ):
         raise PublicationBlocked("관리자 승인과 원문 대조 확인이 필요하다.")
     if article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
         raise PublicationBlocked("자동 검증에서 확인되지 않은 항목이 있어 발행 대기열에 넣을 수 없다.")

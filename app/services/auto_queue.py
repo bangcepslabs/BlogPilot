@@ -36,6 +36,9 @@ def process_approved_job_once(db: Session, provider) -> dict:
                 heartbeat.queue_state = "LIMIT_REACHED"
                 db.commit()
             return {"status": "LIMIT_REACHED"}
+        heartbeat = db.get(WorkerHeartbeat, 1)
+        if heartbeat is not None and heartbeat.queue_state in {"LIMIT_REACHED", "PAUSED"}:
+            return {"status": heartbeat.queue_state}
         return {"status": "BLOCKED"}
     if job is None:
         heartbeat = db.get(WorkerHeartbeat, 1)
@@ -74,5 +77,19 @@ def process_approved_job_once(db: Session, provider) -> dict:
                     error_code="authentication",
                     queue_state="AUTH_REQUIRED",
                 )
+        elif isinstance(exc, CodexExecutionError) and exc.failure_kind == "usage_limit":
+            heartbeat = db.get(WorkerHeartbeat, 1)
+            if heartbeat is not None and get_settings().stop_on_rate_limit:
+                heartbeat.queue_state = "LIMIT_REACHED"
+        elif isinstance(exc, CodexExecutionError) and exc.failure_kind == "network":
+            heartbeat = db.get(WorkerHeartbeat, 1)
+            if heartbeat is not None:
+                heartbeat.queue_state = "PAUSED"
+        else:
+            # Unknown CLI/provider failures may hide a quota response. Fail closed
+            # and require an explicit admin acknowledgement before another request.
+            heartbeat = db.get(WorkerHeartbeat, 1)
+            if heartbeat is not None:
+                heartbeat.queue_state = "PAUSED"
         db.commit()
         return {"status": "FAILED_NO_RETRY", "job_id": job.id if job is not None else None}

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     allow_auto_credit_purchase: bool = False
     max_posts_per_day: int = Field(default=2, ge=0)
     stop_on_rate_limit: bool = True
+    auto_approval_enabled: bool = False
     auto_publish: bool = False
     image_generation: bool = False
     admin_password_hash: str = ""

@@ -13,6 +13,7 @@ from app.models.records import (
     GenerationJob,
     SchedulerConfig,
     SourceItem,
+    WorkerHeartbeat,
 )
 from app.services.ai.providers import MockAIProvider
 from app.services.operations import operations_snapshot
@@ -107,6 +108,21 @@ def test_admin_can_pause_and_resume_queue_worker(client):
     )
     assert paused.status_code == 200
     assert paused.json()["queue_worker_enabled"] is False
+
+
+def test_admin_acknowledgement_clears_persisted_limit_stop(client, db_session_factory):
+    with db_session_factory() as db:
+        db.add(WorkerHeartbeat(
+            id=1, state="ONLINE", available=True, chatgpt_authenticated=True,
+            ai_paused=False, queue_state="LIMIT_REACHED", checked_at=datetime.now(UTC),
+        ))
+        db.commit()
+    response = client.post(
+        "/api/v1/admin/worker-control/acknowledge-stop",
+        headers={"X-CSRF-Token": "test-csrf"},
+    )
+    assert response.status_code == 200
+    assert response.json()["queue_state"] == "IDLE"
 
 
 def test_only_admin_approved_jobs_are_claimed_and_duplicate_claim_is_blocked(
@@ -211,10 +227,14 @@ def test_queue_requires_global_enable_and_does_not_retry_ambiguous_job(db_sessio
 
         config.queue_worker_enabled = True
         db.commit()
+        from app.services.worker_safety import acknowledge_worker_stop
+        acknowledge_worker_stop(db)
         running = claim_approved_codex_job(db)
         assert running is not None and running.id == job_id
         assert recover_interrupted_generation_jobs(db) == 1
         assert running.status == "FAILED_NO_RETRY"
+        assert process_approved_job_once(db, provider)["status"] == "PAUSED"
+        acknowledge_worker_stop(db)
         assert process_approved_job_once(db, provider)["status"] == "IDLE"
         assert provider.calls == 0
 
@@ -235,7 +255,7 @@ def test_queue_worker_failure_is_terminal_and_not_replayed(db_session_factory):
         first = process_approved_job_once(db, provider)
         second = process_approved_job_once(db, provider)
     assert first["status"] == "FAILED_NO_RETRY"
-    assert second["status"] == "IDLE"
+    assert second["status"] == "PAUSED"
     assert provider.calls == 1
     with db_session_factory() as db:
         job = db.get(GenerationJob, job_id)

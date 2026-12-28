@@ -59,10 +59,14 @@ def test_system_status_is_safe(client):
     response = client.get("/api/v1/system/status")
     assert response.status_code == 200
     assert response.json()["ai_provider"] == "disabled"
+    assert response.json()["version"] == "0.3.0"
     assert response.json()["external_ai_enabled"] is False
     assert response.json()["auto_publish"] is False
     assert response.json()["collection_times"] == ["06:00", "18:00"]
     assert response.json()["ai_generation_schedule_enabled"] is False
+    assert response.json()["scheduler_state"] == "STOPPED"
+    assert response.json()["collection_schedule_state"] == "DISABLED"
+    assert response.json()["generation_schedule_state"] == "DISABLED"
     assert response.json()["worker_status"] == "offline"
     for forbidden in ("token", "ACCESS_TOKEN", "DATABASE_URL", "/srv/blogpilot", "secret"):
         assert forbidden.lower() not in response.text.lower()
@@ -97,6 +101,7 @@ def test_admin_dashboard_renders(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "BlogPilot" in response.text
+    assert "v0.3.0" in response.text
     assert "시스템 상태" in response.text
     assert "데이터베이스" in response.text and "정상" in response.text
 
@@ -105,7 +110,9 @@ def test_operations_page_localizes_worker_state(client):
     response = client.get("/operations")
     assert response.status_code == 200
     assert "Codex worker 상태: 오프라인" in response.text
-    assert "스케줄러: 중지" in response.text
+    assert "예약 엔진: 중지" in response.text
+    assert "소재 수집: 비활성" in response.text
+    assert "예약 AI 생성: 비활성" in response.text
 
 
 def test_article_data_can_be_saved_and_read(db_session_factory):

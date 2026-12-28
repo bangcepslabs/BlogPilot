@@ -28,13 +28,19 @@ from app.services.worker_safety import (
     worker_is_ready,
 )
 
+MINIMUM_RECOMMENDATION_SCORE = 65
+
 
 def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def select_recommended_source(
-    db: Session, *, now: datetime | None = None, max_age: timedelta = timedelta(hours=72)
+    db: Session,
+    *,
+    now: datetime | None = None,
+    max_age: timedelta = timedelta(hours=72),
+    minimum_score: int = MINIMUM_RECOMMENDATION_SCORE,
 ) -> tuple[SourceItem | None, dict | None]:
     """Return the highest scored recent source that has no known duplicate or prior job."""
     current = _utc(now or datetime.now(UTC))
@@ -58,7 +64,11 @@ def select_recommended_source(
         ):
             continue
         details = recommendation_data(db, item, now=current)
-        if details.get("duplicate_blocked") or details.get("potential_duplicate"):
+        if (
+            details.get("duplicate_blocked")
+            or details.get("potential_duplicate")
+            or details["recommendation_score"] < minimum_score
+        ):
             continue
         ranked.append((details["recommendation_score"], published, item.id, item, details))
     if not ranked:
@@ -156,6 +166,27 @@ def run_generation_once(
     local_day = current.astimezone(KST).date()
     start_day = datetime.combine(local_day, time.min, tzinfo=KST).astimezone(UTC)
     end_day = start_day + timedelta(days=1)
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    if heartbeat and heartbeat.queue_state in {"LIMIT_REACHED", "PAUSED", "AUTH_REQUIRED"}:
+        return _record_terminal_run(
+            db, run=run, status=heartbeat.queue_state, now=current,
+            error="Codex execution is stopped pending administrator action",
+        )
+    scheduled_used = db.scalar(
+        select(func.count(ScheduledRun.id)).where(
+            ScheduledRun.id != run.id,
+            ScheduledRun.task_kind == "generation",
+            ScheduledRun.source_item_id.is_not(None),
+            ScheduledRun.scheduled_for >= start_day,
+            ScheduledRun.scheduled_for < end_day,
+        )
+    ) or 0
+    if scheduled_used >= 1:
+        return _record_terminal_run(
+            db, run=run, status="LIMIT_REACHED", now=current,
+            error="Daily scheduled generation limit has been reached",
+            summary={"used": scheduled_used, "limit": 1},
+        )
     pending = db.scalar(
         select(func.count(GenerationJob.id)).where(
             GenerationJob.status == "AWAITING_HOST_CLI",

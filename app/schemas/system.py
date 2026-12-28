@@ -13,6 +13,9 @@ class SystemStatus(BaseModel):
     collection_times: list[str] = Field(default_factory=lambda: ["06:00", "18:00"])
     timezone: str = "Asia/Seoul"
     scheduler_running: bool = False
+    scheduler_state: str = "STOPPED"
+    collection_schedule_state: str = "DISABLED"
+    generation_schedule_state: str = "DISABLED"
     last_collection_at: str | None = None
     next_collection_at: str | None = None
     pending_jobs: int = 0

@@ -1,4 +1,19 @@
-﻿# 현재 인수인계 — Phase 9-1 예약 자동 대기열
+# Current handoff - Phase 12 autonomous operations review
+
+Verified: 2026-12-28 KST
+
+- Worktree: `G:\Bang\BlogPilot-phase12`
+- Branch: `feature/phase-12-autonomous-operations`, based on v0.2.0 main `d15a28ee8c63a7d26fc9a78a0d89b3f4d30aaa86`.
+- Changes: shared application version 0.2.0, scheduled source recommendation floor 65, scheduler/schedule state in admin UI and read-only API, and isolated Mock pipeline coverage.
+- Scheduled AI generation and live Tistory auto-publication remain disabled. Automatic checks do not replace administrator fact-checking.
+- Push of approved SHA `512ea47fe463babac8e16cf08085acad0615cba8` completed. GitHub Actions run `52203509369` passed whole-history Gitleaks, both lockfile audits, Ruff, and worker-entrypoint checks, but failed pytest because a new fixture used a fixed date outside the 72-hour window on 2026-12-28.
+- The fixture now derives its timestamp from test time. A clean Linux archive in a fresh container passed Ruff, both lockfile audits, and 199 tests. This follow-up is local only and has not been pushed.
+- Trivy HIGH/CRITICAL findings were 0 for the approved SHA image. No real AI request, Tistory save/publication, NAS deployment, or operating DB change was performed.
+- Report: [PHASE_12_REPORT.md](PHASE_12_REPORT.md)
+
+---
+
+# 현재 인수인계 — Phase 9-1 예약 자동 대기열
 
 ## 2026-12-21 현재 개발 상태
 
@@ -334,3 +349,13 @@ HomePilot 상태 API `GET /api/v1/monitoring/status`는 기존 `/api/v1/system/s
 운영자가 2026-12-22 13:11 KST 기준 NAS HEAD `db31061`, clean working tree 및 원격 feature 일치를 보고했다. Publisher 정상 stop은 `inactive/success/0`, 재시작 후 active; Codex Worker active; Worker/Publisher/Backup Timer enabled다. Health는 `{"status":"ok"}`이고 RSS 콘텐츠 130건, AI 생성 성공 2건/실패 0건, AI 대기·실행 0건, Publisher 대기·uncertain 0건이다. 다음 백업은 2026-12-23 04:30 KST로 예약됐다. PublicHub/Immich 정상도 운영자 제공 결과다.
 
 Publisher `AUTH_REQUIRED`, AI 큐 `paused`, 외부 AI API·예약 AI·자동 공개 발행은 비활성화 상태다. 이 운영 결과는 NAS에서 독립 조회하지 않았다. 첫 예약 backup 실행, 재부팅 복구, GPG backup, 티스토리 로그인 유지/공개 발행, HomePilot 및 인증 monitoring API는 미검증으로 남긴다. 사용자 운영 시 로그인 필요 상태가 해소될 때까지 Publisher 입력 작업을 등록하지 말고, AI 큐는 승인·계정 정책 확인 전 재개하지 않는다. 초기 릴리스에는 자동 공개 발행과 무인 생성이 포함되지 않는다.
+
+## Phase 12 안전장치 후속 구현 (2026-12-28)
+
+`stop_on_rate_limit`은 Worker 실패 흐름에 연결했다. `CodexProvider`는 알려진 rate-limit/429 문자열, 인증 오류, 일반 네트워크 오류를 분리하고 CLI stderr/stdout 원문은 예외 메시지에 넣지 않는다. 공식 CLI 문서는 안정된 한도 종료 코드 목록을 제공하지 않으므로 식별할 수 없는 오류는 `PAUSED`로 저장한다. `LIMIT_REACHED`와 `PAUSED`는 heartbeat 또는 프로세스 재시작으로 해제되지 않는다. 관리자는 `POST /api/v1/admin/worker-control/acknowledge-stop`로 상태를 확인한 뒤 중지를 해제할 수 있다.
+
+KST 날짜 기준 예약 생성 1건은 `ScheduledRun`의 소재 claim으로 제한한다. 전체 Codex claim 2건과 동시 claim 1건은 `DailyAIUsage`/SQLite 잠금에서 적용한다. 끊긴 실행을 `FAILED_NO_RETRY`로 복구할 때 provider가 이미 요청을 받았을 수 있으므로 Worker 큐도 `PAUSED`로 유지한다.
+
+`AUTO_APPROVAL_ENABLED=false`가 기본값이다. opt-in 시 공식 원문 발췌, 원문 URL, 제목/본문 문구 일치, 중복·품질 검사, 제출된 모든 `fact_claims`의 exact source quote를 검사한다. 자동 승인은 `AUTO_APPROVED_AUTOMATED` revision과 별도 검증 JSON으로 남기고 `fact_checked_at`은 기록하지 않는다. 주장 목록의 완전성은 자동으로 증명할 수 없으므로 이 상태는 관리자 팩트체크를 대체하지 않는다. Publisher queue flag가 켜진 경우 자동 승인 글을 attended editor 입력 대기열에 연결하되 공개 버튼은 누르지 않는다.
+
+격리 모의 공개 결과에 KST 하루 1건 한도와 중복 URL 차단을 적용했다. `SIMULATED_PUBLIC_PUBLISHED`는 실제 `PUBLISHED`와 별개다. 실제 Codex/Tistory/NAS 호출은 없었다. Windows 전체 pytest에서는 POSIX 권한 검사 2건과 shell wrapper 1건이 OS 차이로 실패했으므로 전체 회귀 결과는 Linux 환경에서 별도 확인한다.

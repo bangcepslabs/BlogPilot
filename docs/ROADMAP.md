@@ -1,5 +1,16 @@
 # Roadmap
 
+## Phase 12 — autonomous operations review (2026-12-23)
+
+- [x] Align app, API, and backup metadata version at 0.2.0.
+- [x] Set the scheduled source selector's default recommendation floor to 65 while retaining 72-hour and duplicate checks.
+- [x] Expose scheduler process and collection/generation schedule state; suppress next-run claims when the scheduler is stopped.
+- [x] Add isolated Mock pipeline coverage without treating automated validation as administrator fact-check.
+- [ ] Keep unattended AI generation disabled until account-specific support and usage conditions are independently confirmed.
+- [ ] Keep live Tistory auto-publication disabled while policy permission remains unclear.
+
+See [Phase 12 report](PHASE_12_REPORT.md) for evidence and limits.
+
 ## Phase 10 운영 준비
 
 - [x] named-volume SQLite 백업의 mount 강제, 민감정보 제외, 완료 마커 및 same-DB 이벤트 기록 요건 보완

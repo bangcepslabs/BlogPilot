@@ -16,7 +16,7 @@ from app.models.records import (
     WorkerHeartbeat,
 )
 from app.services.scheduler import KST, ensure_scheduler_config, next_collection_time
-from app.services.worker_safety import local_usage_date, worker_is_ready
+from app.services.worker_safety import local_usage_date
 
 
 def _kst_iso(value: datetime | None) -> str | None:
@@ -32,13 +32,15 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
     config = ensure_scheduler_config(db)
     heartbeat = db.get(WorkerHeartbeat, 1)
     worker_status = "offline"
-    if worker_is_ready(db, now=current):
-        if heartbeat and (
-            heartbeat.ai_paused or heartbeat.queue_state in {"PAUSED", "AUTH_REQUIRED", "LIMIT_REACHED"}
-        ):
-            worker_status = "paused"
-        else:
-            worker_status = "online"
+    if heartbeat and heartbeat.checked_at and heartbeat.available:
+        checked_at = heartbeat.checked_at.replace(tzinfo=UTC) if heartbeat.checked_at.tzinfo is None else heartbeat.checked_at
+        if (current - checked_at).total_seconds() <= 300:
+            if heartbeat.ai_paused or heartbeat.queue_state == "AUTH_REQUIRED":
+                worker_status = "auth_required"
+            elif heartbeat.queue_state in {"PAUSED", "LIMIT_REACHED"}:
+                worker_status = "paused"
+            elif heartbeat.chatgpt_authenticated:
+                worker_status = "online"
     worker_last_seen = _kst_iso(heartbeat.checked_at) if heartbeat else None
     publisher_heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     publisher_status = "OFFLINE"
@@ -120,10 +122,18 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "collection_times": list(config.collection_times),
         "timezone": "Asia/Seoul",
         "scheduler_running": scheduler_running,
+        "scheduler_state": "RUNNING" if scheduler_running else "STOPPED",
+        "collection_schedule_state": (
+            "SCHEDULED" if scheduler_running and config.collection_enabled
+            else "CONFIGURED_SCHEDULER_STOPPED" if config.collection_enabled
+            else "DISABLED"
+        ),
         "last_collection_at": _kst_iso(latest_collection),
         "next_collection_at": _kst_iso(
             next_collection_time(
-                list(config.collection_times), now=current, enabled=config.collection_enabled
+                list(config.collection_times),
+                now=current,
+                enabled=scheduler_running and config.collection_enabled,
             )
         ),
         "pending_jobs": counts["queued"],
@@ -136,11 +146,26 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": 2,
         "ai_generation_schedule_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
+        "generation_schedule_state": (
+            "SCHEDULED" if (
+                scheduler_running
+                and config.ai_generation_enabled
+                and config.ai_generation_support_confirmed
+            )
+            else "CONFIGURED_SCHEDULER_STOPPED" if (
+                config.ai_generation_enabled and config.ai_generation_support_confirmed
+            )
+            else "DISABLED"
+        ),
         "ai_generation_times": list(config.ai_generation_times),
         "next_generation_at": _kst_iso(next_collection_time(
             list(config.ai_generation_times),
             now=current,
-            enabled=config.ai_generation_enabled and config.ai_generation_support_confirmed,
+            enabled=(
+                scheduler_running
+                and config.ai_generation_enabled
+                and config.ai_generation_support_confirmed
+            ),
         )),
         "worker_status": worker_status,
         "worker_last_seen_at": worker_last_seen,

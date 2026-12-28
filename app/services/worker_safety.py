@@ -68,6 +68,8 @@ def worker_is_ready(db: Session, *, now: datetime | None = None) -> bool:
     heartbeat = db.get(WorkerHeartbeat, 1)
     if heartbeat is None or heartbeat.ai_paused:
         return False
+    if heartbeat.queue_state in {"PAUSED", "AUTH_REQUIRED", "LIMIT_REACHED"}:
+        return False
     if not heartbeat.available or not heartbeat.chatgpt_authenticated or heartbeat.checked_at is None:
         return False
     current = now or datetime.now(UTC)
@@ -97,7 +99,9 @@ def claim_codex_job(
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     if not worker_is_ready(db, now=now):
         heartbeat = db.get(WorkerHeartbeat, 1)
-        status_code = 423 if heartbeat and heartbeat.ai_paused else 503
+        status_code = 429 if heartbeat and heartbeat.queue_state == "LIMIT_REACHED" else (
+            423 if heartbeat and (heartbeat.ai_paused or heartbeat.queue_state == "PAUSED") else 503
+        )
         db.rollback()
         raise WorkerBlocked("Codex worker가 연결되지 않았거나 AI 처리가 중지됐다.", status_code)
 
@@ -210,6 +214,22 @@ def claim_approved_codex_job(db: Session, *, now: datetime | None = None) -> Gen
     return claim_codex_job(db, now=now, approved_only=True)
 
 
+def acknowledge_worker_stop(db: Session, *, now: datetime | None = None) -> WorkerHeartbeat:
+    """Clear a durable limit/unknown-error stop only after an attended admin acknowledgement."""
+    heartbeat = db.get(WorkerHeartbeat, 1)
+    if heartbeat is None:
+        raise WorkerBlocked("Codex Worker 상태가 아직 등록되지 않았습니다.", 409)
+    if heartbeat.queue_state not in {"LIMIT_REACHED", "PAUSED"}:
+        raise WorkerBlocked("관리자 확인이 필요한 중지 상태가 아닙니다.", 409)
+    if not heartbeat.available or not heartbeat.chatgpt_authenticated or heartbeat.ai_paused:
+        raise WorkerBlocked("Worker 연결과 ChatGPT 인증을 먼저 확인해야 합니다.", 409)
+    heartbeat.queue_state = "IDLE"
+    heartbeat.checked_at = now or datetime.now(UTC)
+    db.commit()
+    db.refresh(heartbeat)
+    return heartbeat
+
+
 def recover_interrupted_generation_jobs(db: Session) -> int:
     jobs = list(
         db.scalars(
@@ -221,5 +241,10 @@ def recover_interrupted_generation_jobs(db: Session) -> int:
         job.error_message = "재시작 중 요청이 중단됐다. 결과가 불확실해 자동 재시도하지 않았다."
         finish_codex_job(db, job, succeeded=False)
     if jobs:
+        # The provider may have completed remotely before the local process died.
+        # Do not permit a different request until an administrator reviews the stop.
+        heartbeat = db.get(WorkerHeartbeat, 1)
+        if heartbeat is not None:
+            heartbeat.queue_state = "PAUSED"
         db.commit()
     return len(jobs)

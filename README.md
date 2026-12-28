@@ -1,28 +1,8 @@
 # BlogPilot
 
-## Phase 11: automated publication safety boundary
+## Phase 12: autonomous operations review (2026-12-28)
 
-Phase 11 is being developed on `feature/phase-11-auto-publication` from the current `main`. Tistory's published terms and operating policy do not clearly authorize Playwright-driven final publication. The live publisher therefore remains attended and does not save or publish. A test-only Playwright fixture exercises private/public branches on loopback and records `SIMULATED_*` states that cannot be confused with a live post. See [Phase 11 report](docs/PHASE_11_REPORT.md) and [publication operations](docs/PHASE_11_OPERATIONS.md).
-
-The recommended schedule remains an administrator choice: RSS collection at 06:00 and 18:00 KST; draft generation at 09:00 KST; at most one generated and one published article per day; score at least 70; source window 72 hours; administrator approval on; AI images off. Scheduled AI remains disabled until the administrator confirms ChatGPT account usage limits. Codex limits are account/plan dependent; check the official usage screen before a run. This project does not purchase credits, switch to paid APIs, or enable automatic payment.
-
-## Phase 10 운영 검증 및 릴리스 준비
-
-운영자가 보고한 NAS 배포에서 migration `0013_operational_events`, SQLite 온라인 백업 및 격리 복원, 04:30 KST timer, root 관리 Chromium과 sandbox 실행이 확인됐다. 운영 backup unit은 `/var/lib/blogpilot-backup/work`에서 실행하여 보호된 repo `.env`를 읽지 않으며, Publisher는 `/opt/blogpilot-browser`를 read-only로 사용하고 기존 로그인 프로필을 보존한다. 이 결과는 운영자 제공 정보이며 이번 개발 checkout은 NAS에 접속하지 않았다. 자동 공개 발행과 예약 AI는 비활성화 상태다. 상세 범위와 남은 검증은 [Phase 10 report](docs/PHASE_10_REPORT.md), [Ubuntu operations](docs/UBUNTU_OPERATIONS.md), [backup and recovery](docs/BACKUP_RECOVERY.md)에 기록한다.
-
-The v0.1.0 release notes are in [docs/RELEASE_NOTES_v0.1.0.md](docs/RELEASE_NOTES_v0.1.0.md). The 2026-12-22 13:11 KST NAS health and queue state in the Phase 10 report are operator-reported. Publisher is `AUTH_REQUIRED`; generation queue is paused; automatic AI generation and public publication remain disabled.
-
-## Phase 9-1 development status (2026-12-21)
-
-Development is underway on `feature/phase-9-autonomous-pipeline` from `e8cfbb2`. Phase 9-1 adds a KST generation schedule, one-source recommendation/duplicate filtering, durable slot history, and safe connection to the existing approved Codex queue. Scheduled AI remains disabled by default and requires a separate account-support confirmation, the schedule switch, and the existing queue-worker switch. The selector excludes previously attempted sources after a terminal failure, and daily (2) and concurrency (1) guards remain in force. Mock integration tests do not call Codex. Python 3.12 CI passed 162 tests in [run 50708052653](https://github.com/bangcepslabs/BlogPilot/actions/runs/50708052653), including Gitleaks, both pip-audit checks, Ruff, Docker build, Compose, and Trivy High/Critical 0. Full validation results and boundaries are in [Phase 9 report](docs/PHASE_9_REPORT.md).
-
-## Phase 8-3 / Phase 9 baseline status (2026-12-21)
-
-Phase 8-3 stabilization is complete on `feature/phase-8-2-tistory-playwright` at `c3e21b2`. It hardens the attended Tistory Publisher and Phase 9 automation boundaries without changing the Ubuntu NAS. The Publisher keeps Chromium sandboxing, private Xauthority on Xvfb, bounded systemd failure restarts, category/tag readback, and a safe status summary. Article HTML exports de-duplicate official source links and article previews link to edit and publication management. Push CI [50700576348](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700576348) and PR CI [50700582457](https://github.com/bangcepslabs/BlogPilot/actions/runs/50700582457) passed, including 154 tests, Gitleaks, pip-audit, Ruff, Compose, image build, and Trivy High/Critical 0. See [Phase 8-3 report](docs/PHASE_8_3_REPORT.md), [Phase 9 report](docs/PHASE_9_REPORT.md), [Publisher worker guide](docs/TISTORY_PUBLISHER_WORKER.md), and [Ubuntu operations guide](docs/UBUNTU_OPERATIONS.md).
-
-Collection schedules and recommendations, the daily-two approved Codex queue, single-job limits, manual fact-checking, and Publisher editor-entry queue reuse existing SQLite services. Scheduled AI generation stays locked off because the app cannot inspect account usage or billing controls. Tistory saving/publication remains a manual action pending explicit policy support. No AI inference, Tistory save/publication, or NAS deployment is part of this development.
-
-BlogPilot is a local-first workflow for collecting official technology sources and preparing administrator-reviewed blog drafts. It uses FastAPI, Jinja2, SQLite, and a loopback-only admin interface. A dedicated Linux host worker can watch the Codex queue, but processing is off by default, requires both global enablement and per-request admin approval, and never retries an uncertain request. Scheduled AI generation and automatic Tistory publication remain disabled. An optional human-supervised Playwright worker can enter an approved and fact-checked draft into Tistory's official editor without saving or publishing it.
+Scheduled AI generation, automated approval, and live Tistory publication remain disabled by default. Server-side safeguards cap scheduled generation at one per KST day, all Codex claims at two per KST day and one concurrent request, and fixture-only simulated public results at one per KST day. Recognized usage-limit errors persist `LIMIT_REACHED`; network or unknown provider errors persist `PAUSED` until an administrator acknowledges the stop. Opt-in automatic approval requires official-source evidence, exact source quotes for submitted factual claims, title/body match, duplicate checks, and clean validation; it records a machine decision separately from administrator fact-checking. It does not enable live publication. Mock publication is always distinct from a real published post. See the [Phase 12 report](docs/PHASE_12_REPORT.md) for limits, policy findings, checks, and unverified items.
 
 ## Local development
 

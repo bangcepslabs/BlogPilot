@@ -15,6 +15,7 @@ from app.schemas.system import SystemStatus
 from app.services.operations import operations_snapshot
 from app.services.research.feeds import FEEDS, seed_feeds
 from app.services.research.recommendations import recommendation_data
+from app.version import APP_VERSION
 
 router = APIRouter()
 SERVICE_STARTED_AT = datetime.now(UTC)
@@ -43,7 +44,7 @@ def system_status(request: Request, db: Session = Depends(get_db)):  # noqa: B00
     scheduler = getattr(request.app.state, "collection_scheduler", None) if request else None
     operations = operations_snapshot(db, scheduler_running=bool(scheduler and scheduler.running))
     return SystemStatus(
-        version="0.1.0",
+        version=APP_VERSION,
         service="ok",
         database="ok",
         ai_provider=cfg.ai_provider,
@@ -73,7 +74,7 @@ def monitoring_status(request: Request, db: Session = Depends(get_db)):  # noqa:
     if next_backup <= now_kst:
         next_backup += timedelta(days=1)
     return {
-        "service": "ok", "database": "ok", "version": "0.1.0",
+        "service": "ok", "database": "ok", "version": APP_VERSION,
         "uptime_seconds": max(0, int((datetime.now(UTC) - SERVICE_STARTED_AT).total_seconds())),
         "automation_paused": operations.get("automation_paused", False),
         "operations": operations,
@@ -146,7 +147,7 @@ def home(request: Request, db: Session = Depends(get_db)):  # noqa: B008
         request=request,
         name="index.html",
         context={
-            "version": "0.1.0",
+            "version": APP_VERSION,
             "settings": get_settings(),
             "database_status": "정상",
             "sources": sources,
