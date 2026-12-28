@@ -26,13 +26,15 @@
 
 운영 게시글 #4의 상태나 운영 DB는 변경하지 않았다. UI에서 생성된 게시글을 선택해 재검증할 수 있지만, 운영 데이터에서 실제 재검증은 실행하지 않았다.
 
+v0.4.1의 기존 `fact_claims` 형식 `{claim, source_quote}`도 파싱 및 재검증 경로에서 오류를 내지 않는다. 다만 번역과 원문 문장 필드가 없어 교차 언어 근거 연결을 입증할 수 없으므로 해당 claim은 지원되지 않은 것으로 남고 자동 승인되지 않는다. 운영 원문 발췌문과 생성 결과를 이용한 이 fail-closed 동작을 회귀 fixture로 확인한다.
+
 ## 검증
 
 - 날짜 표현 정규화, 날짜 불일치/무효값, Markdown URL 경로 오탐 및 표시 문자열 검사 회귀 테스트 추가.
 - 한국어 claim과 영어 근거, 올바르지 않은 번역, 다른 주체/식별자, 조건 및 범위 과장, 원문에 없는 인용, 불충분 근거 테스트 추가.
 - 저장된 결과와 원고가 일치하는 재검증, 수정된 원고의 stale claim 차단, 반복 실행 idempotency, 관리자 인증/CSRF 경로 및 attended queue 중복 방지 테스트 추가.
 - 자동 승인 기본값, 기존 생성/검토 안전장치, 실제 발행 비활성화 유지.
-- 공식 Playwright Python 1.66.0 컨테이너 전체 회귀: **254 passed**, 0 failed, 0 skipped.
+- 공식 Playwright Python 1.66.0 컨테이너 전체 회귀: **255 passed**, 0 failed, 0 skipped. 기존 v0.4.1의 `{claim, source_quote}` 데이터 fixture도 저장 원문 발췌와 생성 결과에서 재검증되며, 불충분한 구조화 근거는 예외 없이 `NEEDS_REVIEW`로 유지됨을 확인했다.
 - Ruff 전체 규칙: Linux 컨테이너 내부 파일시스템에 복사해 Python 파일 모드를 일반 파일로 맞춘 뒤 `ruff check app tests migrations scripts` 통과. Windows bind mount에서 직접 실행할 때는 checkout 모드 표현 때문에 기존 파일까지 EXE002가 발생하여 Linux native 검사 결과를 기준으로 했다.
 - `pip-audit` 두 lockfile 모두 취약점 없음.
 - Gitleaks 현재 작업 파일 검사: 누출 없음.

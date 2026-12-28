@@ -213,6 +213,61 @@ def test_revalidation_uses_stored_generation_evidence_only_for_unchanged_manuscr
         assert any("달라" in issue for issue in report["fact_issues"])
 
 
+def test_legacy_v041_claim_json_revalidates_without_exception_and_stays_pending(db_session_factory):
+    sentence = "SPIRE 1.17.0 may retire a signing algorithm."
+    legacy_claims = [{
+        "claim": "SPIRE 1.17.0은 서명 알고리즘을 폐기할 수 있다.",
+        "source_quote": sentence,
+    }]
+    output = {
+        "title": "SPIRE 1.17.0 서명 알고리즘 검증 가이드",
+        "seo_description": "SPIRE 서명 알고리즘의 전환 조건과 검증 방법을 공식 원문 기반으로 설명한다.",
+        "category": "보안",
+        "tags": ["보안", "SPIRE", "서명", "검증", "알고리즘"],
+        "body_markdown": "## 핵심\n\nSPIRE 1.17.0은 서명 알고리즘을 폐기할 수 있다.",
+        "official_sources": ["https://example.org/official"],
+        "fact_claims": legacy_claims,
+    }
+    excerpt = "Background. " + sentence + " Official technical context. " * 20
+    with db_session_factory() as db:
+        source = _source(db, excerpt)
+        article = Article(
+            title=output["title"], body=output["body_markdown"],
+            meta_description=output["seo_description"], category=output["category"],
+            tags=output["tags"], status=ArticleStatus.REVIEW_PENDING,
+            validation_status="NEEDS_REVIEW", publication_status="NOT_PUBLISHED",
+        )
+        db.add(article)
+        db.flush()
+        job = GenerationJob(
+            status="SUCCEEDED", source_item_id=source.id,
+            evidence_snapshot=json.dumps({"official_url": source.url, "page_excerpt": excerpt}),
+            output=json.dumps(output),
+        )
+        db.add(job)
+        db.add(ArticleSource(article_id=article.id, citation=f"SPIRE | {source.url}"))
+        db.add(ValidationResult(
+            article_id=article.id,
+            result="NEEDS_REVIEW",
+            details=json.dumps({
+                "source_url": source.url,
+                "source_excerpt": excerpt,
+                "fact_claims": legacy_claims,
+                "generation_job_id": job.id,
+                "citation_issues": [],
+            }, ensure_ascii=False),
+        ))
+        db.flush()
+
+        report = revalidate_edited_article(db, article)
+
+        assert article.validation_status == "NEEDS_REVIEW"
+        assert report["fact_claims"] == legacy_claims
+        assert report["fact_claim_results"][0]["supported"] is False
+        assert "source_language_translation_missing" in report["fact_claim_results"][0]["failure_codes"]
+        assert report["revalidation"]["ai_calls"] == 0
+
+
 def test_revalidation_route_is_idempotent_and_queues_attended_publisher_once(
     client, db_session_factory, monkeypatch,
 ):
@@ -306,4 +361,4 @@ def test_revalidation_route_is_idempotent_and_queues_attended_publisher_once(
         assert len(list(db.scalars(
             select(PublicationLog).where(PublicationLog.article_id == article_id)
         ))) == first_publisher_log_count
-        assert article.publication_status == "PUBLISHING"\n
+        assert article.publication_status == "PUBLISHING"
