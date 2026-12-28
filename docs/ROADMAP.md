@@ -1,5 +1,15 @@
 # Roadmap
 
+## Phase 13 — autonomous operations integration (v0.4.0 target)
+
+- [x] Reuse scheduled source selection and prevent repeat generation requests, including terminal failures.
+- [x] Connect a scheduled request to the host Worker and Mock validation/automatic-approval/attended-Publisher pipeline.
+- [x] Show actual scheduler, Worker, approval, Publisher queue, pause, and live-publication state in the admin UI.
+- [x] Keep automatic approval environment-backed; defer persistent UI editing until migration work is coordinated with Phase 11's uncommitted revision.
+- [ ] Verify unattended Codex operation and real Tistory publication policy/behavior in an approved operational exercise.
+
+This branch is a release candidate only. Mock integration coverage is not an operational validation.
+
 ## Phase 12 — autonomous operations review (2026-12-23)
 
 - [x] Align app, API, and backup metadata version at 0.2.0.

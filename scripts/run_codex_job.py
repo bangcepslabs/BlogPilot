@@ -43,7 +43,9 @@ def api_json(path: str, *, method: str, payload: dict | None = None) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
-def report_worker_status(*, available: bool, authenticated: bool, error_code: str, queue_state: str) -> None:
+def report_worker_status(
+    *, available: bool, authenticated: bool, error_code: str, queue_state: str | None
+) -> None:
     api_json(
         "/api/v1/worker/status",
         method="POST",
@@ -63,6 +65,9 @@ def queue_watch(provider, *, poll_seconds: int = 10, max_cycles: int | None = No
         cycles += 1
         try:
             control = api_json("/api/v1/worker/queue/status", method="GET")
+            persisted_state = control.get("queue_state")
+            if persisted_state in {"LIMIT_REACHED", "PAUSED", "AUTH_REQUIRED"}:
+                return 1
             if not control.get("enabled"):
                 report_worker_status(
                     available=True, authenticated=True, error_code="none", queue_state="PAUSED"
@@ -85,13 +90,19 @@ def queue_watch(provider, *, poll_seconds: int = 10, max_cycles: int | None = No
             try:
                 output = provider.generate(claim["prompt"])
             except RuntimeError as exc:
-                if getattr(exc, "authentication_error", False):
-                    report_worker_status(
-                        available=True,
-                        authenticated=False,
-                        error_code="authentication",
-                        queue_state="AUTH_REQUIRED",
-                    )
+                failure_kind = getattr(exc, "failure_kind", "unknown")
+                authentication_error = getattr(exc, "authentication_error", False) or failure_kind == "authentication"
+                queue_state = (
+                    "AUTH_REQUIRED" if authentication_error
+                    else "LIMIT_REACHED" if failure_kind == "usage_limit"
+                    else "PAUSED"
+                )
+                report_worker_status(
+                    available=True,
+                    authenticated=not authentication_error,
+                    error_code="authentication" if authentication_error else "runtime",
+                    queue_state=queue_state,
+                )
                 try:
                     api_json(f"/api/v1/generation-jobs/{job_id}/fail", method="POST", payload={})
                 except (HTTPError, URLError, OSError, ValueError):
@@ -154,7 +165,8 @@ def main() -> int:
             available=available,
             authenticated=authenticated,
             error_code=error_code,
-            queue_state="IDLE" if authenticated else "AUTH_REQUIRED",
+            # A fresh process heartbeat must not clear durable PAUSED/LIMIT_REACHED stops.
+            queue_state=None if authenticated else "AUTH_REQUIRED",
         )
     except (HTTPError, URLError, OSError, ValueError) as exc:
         print(f"Host worker could not report status ({type(exc).__name__}).")
@@ -192,12 +204,19 @@ def main() -> int:
         try:
             output = provider.generate(claim["prompt"])
         except RuntimeError as exc:
-            if getattr(exc, "authentication_error", False):
-                api_json("/api/v1/worker/status", method="POST", payload={
-                    "available": True,
-                    "chatgpt_authenticated": False,
-                    "error_code": "authentication",
-                })
+            failure_kind = getattr(exc, "failure_kind", "unknown")
+            authentication_error = getattr(exc, "authentication_error", False) or failure_kind == "authentication"
+            queue_state = (
+                "AUTH_REQUIRED" if authentication_error
+                else "LIMIT_REACHED" if failure_kind == "usage_limit"
+                else "PAUSED"
+            )
+            report_worker_status(
+                available=True,
+                authenticated=not authentication_error,
+                error_code="authentication" if authentication_error else "runtime",
+                queue_state=queue_state,
+            )
             raise
         result = api_json(
             f"/api/v1/generation-jobs/{job_id}/complete",

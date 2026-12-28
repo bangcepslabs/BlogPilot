@@ -16,17 +16,29 @@
   <p class="mb-3"><a href="/operations">운영 및 예약 작업 설정</a></p>
   {% if request.query_params.get('collection') %}<div class="alert alert-{% if request.query_params.get('failures')|int %}warning{% else %}success{% endif %}">수집 결과: 신규 {{ request.query_params.get('added', '0') }}건 · 중복 {{ request.query_params.get('duplicates', '0') }}건 · 제한으로 건너뜀 {{ request.query_params.get('skipped', '0') }}건 · 오류 {{ request.query_params.get('failures', '0') }}건</div>{% endif %}
   {% if request.query_params.get('error') %}<div class="alert alert-warning">소재를 저장하지 못했다. 공식 출처 URL과 입력값을 확인한다.</div>{% endif %}
-  <section class="card mb-4"><div class="card-body"><h2 class="h5">Codex 생성 연결</h2><p id="codex-status" class="mb-0">호스트 Codex CLI 상태를 확인한다.</p><p class="form-text mb-0">생성 요청은 검토 대기열에 등록된다. 이 화면은 Codex 호출이나 발행을 자동 실행하지 않는다.</p></div></section>
+  <section class="card mb-4"><div class="card-body"><h2 class="h5">Codex 생성 연결</h2><p id="codex-status" class="mb-0">호스트 Codex CLI 상태를 확인한다.</p><p class="form-text mb-0">예약 시 적격 소재가 있을 때 생성 요청을 등록한다. 승인 큐가 켜져 있고 호스트 Worker가 온라인일 때만 Codex가 실행된다. 대상이 없거나 한도·인증·검증 오류가 있으면 호출을 멈춘다.</p></div></section>
 
+  <section class="card mb-4" id="automation-status"><div class="card-body">
+    <h2 class="h5">자동화 상태</h2>
+    <dl class="row mb-0">
+      <dt class="col-sm-3">소재 수집</dt><dd class="col-sm-9">{{ operations.collection_schedule_state }} · {{ operations.collection_times|join(', ') }} KST</dd>
+      <dt class="col-sm-3">AI 생성</dt><dd class="col-sm-9">{{ operations.generation_schedule_state }} · {{ operations.ai_generation_times|join(', ') }} KST</dd>
+      <dt class="col-sm-3">Worker</dt><dd class="col-sm-9">{{ operations.worker_status|status_ko }} / {{ {'IDLE': '대기', 'PAUSED': '일시 중지', 'LIMIT_REACHED': '사용량 한도 도달', 'AUTH_REQUIRED': '인증 필요', 'OFFLINE': '오프라인', 'RUNNING': '실행 중'}.get(operations.worker_queue_state, operations.worker_queue_state) }} · 큐 {{ '활성' if operations.queue_worker_enabled else '비활성' }} · {{ operations.generation_counts.queued }}건 대기</dd>
+      <dt class="col-sm-3">자동 승인</dt><dd class="col-sm-9">{{ '환경변수로 활성' if settings.auto_approval_enabled else '비활성' }} · 이 화면에서는 읽기 전용</dd>
+      <dt class="col-sm-3">Publisher 대기열</dt><dd class="col-sm-9">{{ '활성' if operations.automatic_publisher_queue_enabled else '비활성' }}</dd>
+      <dt class="col-sm-3">실제 공개 발행</dt><dd class="col-sm-9">비활성 · 기존 관리자 발행 절차 사용</dd>
+      <dt class="col-sm-3">자동화</dt><dd class="col-sm-9">{{ '일시 중지' if operations.automation_paused else '활성' }} · 최근 수집 {{ operations.last_collection_at or '기록 없음' }} · 다음 생성 {{ operations.next_generation_at or '비활성' }}</dd>
+    </dl>
+  </div></section>
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">시스템 상태</h2>
     <dl class="row mb-0">
       <dt class="col-sm-3">서비스</dt><dd class="col-sm-9">정상 · v{{ version }}</dd>
       <dt class="col-sm-3">데이터베이스</dt><dd class="col-sm-9">{{ database_status }}</dd>
       <dt class="col-sm-3">AI Provider</dt><dd class="col-sm-9">{{ settings.ai_provider }} · 외부 AI 요청 비활성</dd>
-      <dt class="col-sm-3">Codex 실행 경계</dt><dd class="col-sm-9">호스트 CLI 수동 실행만 지원 · 앱에서 자동 호출하지 않음</dd>
-      <dt class="col-sm-3">스케줄러</dt><dd class="col-sm-9">비활성</dd>
-      <dt class="col-sm-3">자동 게시</dt><dd class="col-sm-9">비활성</dd>
+      <dt class="col-sm-3">Codex 실행 경계</dt><dd class="col-sm-9">호스트의 공식 Codex CLI Worker만 실행한다. 유료 API fallback과 추가 과금은 사용하지 않는다.</dd>
+      <dt class="col-sm-3">스케줄러</dt><dd class="col-sm-9">{{ operations.scheduler_state }}</dd>
+      <dt class="col-sm-3">자동 공개 발행</dt><dd class="col-sm-9">{{ '활성' if operations.automatic_publication_enabled else '비활성' }}</dd>
     </dl>
   </div></section>
 

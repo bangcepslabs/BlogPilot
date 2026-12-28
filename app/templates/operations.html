@@ -50,7 +50,26 @@
     </form>
   </div></section>
   <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">통합 자동화 제어</h2>
+    <p>자동 승인 설정은 AUTO_APPROVAL_ENABLED 환경변수로 관리한다. 이 화면은 실제 값을 표시한다. DB에 영속하는 UI 제어는 migration이 필요하므로 후속 작업으로 남긴다.</p>
+    <p>자동 승인: <strong>{{ '활성' if schedule.automatic_approval_enabled else '비활성' }}</strong>. 관리자 검토 및 원문 대조 기록을 대신하지 않는다.</p>
+    <form id="pipeline-control-form" class="row g-2 align-items-center">
+      <input type="hidden" class="csrf-token" value="{{ csrf_token }}">
+      <div class="col-12 form-check form-switch">
+        <input class="form-check-input" id="publisher-auto-queue-enabled" type="checkbox" {% if schedule.publisher_auto_queue_enabled %}checked{% endif %}>
+        <label class="form-check-label" for="publisher-auto-queue-enabled">자동 승인된 초안을 관리자 확인용 에디터 입력 대기열에 연결</label>
+      </div>
+      <div class="col-12 form-check form-switch">
+        <input class="form-check-input" id="automation-paused" type="checkbox" {% if schedule.automation_paused %}checked{% endif %}>
+        <label class="form-check-label" for="automation-paused">전체 자동화 일시 중지</label>
+      </div>
+      <div class="col-12"><button class="btn btn-outline-primary btn-sm" type="submit">자동화 설정 저장</button></div>
+    </form>
+    <p class="form-text mb-0">실제 공개 발행은 비활성화 상태다. Publisher 대기열은 관리자 확인용 에디터 입력만 준비한다.</p>
+  </div></section>
+  <section class="card mb-4"><div class="card-body">
     <h2 class="h5">현재 Codex 작업</h2>
+    <p>Codex 작업 큐: {{ {'IDLE': '대기', 'PAUSED': '일시 중지', 'LIMIT_REACHED': '사용량 한도 도달', 'AUTH_REQUIRED': '인증 필요', 'OFFLINE': '오프라인', 'RUNNING': '실행 중'}.get(schedule.worker_queue_state, schedule.worker_queue_state) }}.</p>
     <p>Codex worker 상태: {{ schedule.worker_status|status_ko }} · 마지막 확인: {{ schedule.worker_last_seen_at or '기록 없음' }}</p>
     <p>오늘 예약 요청: {{ schedule.today_generation_count }}/{{ schedule.daily_generation_limit }} · 대기열 {{ schedule.queued_generation_jobs|selectattr('status', 'equalto', 'AWAITING_HOST_CLI')|list|length }}건</p>
     {% if schedule.current_job %}
@@ -113,6 +132,24 @@ document.querySelector('#schedule-form').addEventListener('submit', async event 
 </script>
 <script>
 const csrfToken = document.querySelector('.csrf-token')?.value || document.querySelector('#csrf-token')?.value || '';
+document.querySelector('#pipeline-control-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const notice = document.querySelector('#notice');
+  try {
+    const response = await fetch('/api/v1/admin/pipeline/control', {
+      method: 'PUT', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+      body: JSON.stringify({
+        publisher_auto_queue_enabled: document.querySelector('#publisher-auto-queue-enabled').checked,
+        automation_paused: document.querySelector('#automation-paused').checked
+      })
+    });
+    if (!response.ok) throw new Error('자동화 설정을 저장하지 못했다. 관리자 권한과 요청 내용을 확인한다.');
+    location.reload();
+  } catch (error) {
+    notice.className = 'alert alert-danger';
+    notice.textContent = error.message;
+  }
+});
 document.querySelector('#worker-control-form').addEventListener('submit', async event => {
   event.preventDefault();
   const enabled = document.querySelector('#queue-worker-enabled').checked;

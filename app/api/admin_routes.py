@@ -193,6 +193,10 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             {"id": current_job.id, "status": current_job.status} if current_job else None
         ),
         "queue_worker_enabled": config.queue_worker_enabled,
+        "worker_queue_state": heartbeat.queue_state if heartbeat else "OFFLINE",
+        "publisher_auto_queue_enabled": config.publisher_auto_queue_enabled,
+        "automatic_approval_enabled": get_settings().auto_approval_enabled,
+        "automation_paused": config.automation_paused,
         "worker_status": worker_status,
         "worker_last_seen_at": kst_iso(heartbeat.checked_at) if heartbeat else None,
         "today_generation_count": usage.reserved_count if usage else 0,
@@ -1119,8 +1123,10 @@ def worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
 def worker_queue_status(db: Annotated[Session, Depends(get_db)]):
     config = ensure_scheduler_config(db)
     db.commit()
+    heartbeat = db.get(WorkerHeartbeat, 1)
     return {
         "enabled": config.queue_worker_enabled,
+        "queue_state": heartbeat.queue_state if heartbeat is not None else "OFFLINE",
         "waiting": db.scalar(
             select(GenerationJob.id)
             .where(GenerationJob.status == "AWAITING_HOST_CLI", GenerationJob.approved_for_queue.is_(True))

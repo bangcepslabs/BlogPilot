@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models.article import Article
 from app.models.records import (
     AIRequestReservation,
@@ -146,6 +147,9 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": 2,
         "ai_generation_schedule_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
+        "automatic_approval_enabled": get_settings().auto_approval_enabled,
+        "automatic_publisher_queue_enabled": config.publisher_auto_queue_enabled,
+        "automatic_publication_enabled": False,
         "generation_schedule_state": (
             "SCHEDULED" if (
                 scheduler_running
@@ -168,6 +172,7 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
             ),
         )),
         "worker_status": worker_status,
+        "worker_queue_state": heartbeat.queue_state if heartbeat else "OFFLINE",
         "worker_last_seen_at": worker_last_seen,
         "queue_worker_enabled": config.queue_worker_enabled,
         "source_items": db.scalar(select(func.count(SourceItem.id))) or 0,

@@ -248,7 +248,6 @@ def create_generation_job(data: GenerationJobCreate, db: Annotated[Session, Depe
         raise HTTPException(status_code=409, detail="이 소재로 Codex 생성 요청을 이미 등록했다.")
     pending = db.scalar(select(GenerationJob.id).where(
         GenerationJob.source_item_id == data.source_item_id,
-        GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
     ).limit(1))
     if pending is not None:
         raise HTTPException(status_code=409, detail="이 소재의 생성 요청이 이미 존재한다.")
