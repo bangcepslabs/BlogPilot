@@ -56,6 +56,11 @@ class PipelineControlUpdate(BaseModel):
             raise ValueError("At least one automation control is required")
         return self
 
+
+class ReleaseApprovalRequest(BaseModel):
+    tag: str = Field(min_length=5, max_length=32, pattern=r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+    sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+
 class WorkerControlUpdate(BaseModel):
     queue_worker_enabled: bool
 

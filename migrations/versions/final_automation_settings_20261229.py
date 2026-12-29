@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "final_automation_settings_20261229"
+revision = "final_auto_settings_20261229"
 down_revision = "0013_operational_events"
 branch_labels = None
 depends_on = None

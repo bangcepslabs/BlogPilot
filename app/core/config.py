@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     stop_on_rate_limit: bool = True
     auto_approval_enabled: bool = False
     discord_webhook_url: str = ""
+    homepilot_status_token: str = ""
     auto_publish: bool = False
     image_generation: bool = False
     admin_password_hash: str = ""

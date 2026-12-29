@@ -36,17 +36,20 @@ flock -n 9 || fail "Another BlogPilot deployment is running."
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 runtime_control() {
-  local action="$1" previous="${2:-}" event_kind="${3:-}" event_severity="${4:-}"
+  local action="$1" previous="${2:-}" event_kind="${3:-}" event_severity="${4:-}" event_details="${5:-}"
   sudo docker exec -i --user 999:102 \
     -e "BLOGPILOT_DEPLOY_ACTION=$action" \
     -e "BLOGPILOT_DEPLOY_PREVIOUS_PAUSED=$previous" \
     -e "BLOGPILOT_DEPLOY_EVENT_KIND=$event_kind" \
     -e "BLOGPILOT_DEPLOY_EVENT_SEVERITY=$event_severity" \
+    -e "BLOGPILOT_DEPLOY_EVENT_DETAILS=$event_details" \
+    -e "BLOGPILOT_RELEASE_TAG=$TAG" \
+    -e "BLOGPILOT_RELEASE_SHA=$EXPECTED_SHA" \
     "$APP_CONTAINER" python - < "$ROOT/scripts/deploy_runtime_control.py"
 }
 
 record_deploy_event() {
-  runtime_control event "" "$1" "$2" >/dev/null 2>&1 || true
+  runtime_control event "" "$1" "$2" "tag=$TAG sha=$EXPECTED_SHA" >/dev/null 2>&1 || true
 }
 
 service_restore_prior_state() {
@@ -107,9 +110,13 @@ git cat-file -e "$TAG^{commit}" 2>/dev/null || fail "Requested release tag is no
 TAG_SHA="$(git rev-parse "$TAG^{commit}")"
 [[ "$TAG_SHA" == "$EXPECTED_SHA" ]] || fail "Tag target does not match BLOGPILOT_RELEASE_SHA."
 gh release view "$TAG" --repo "$REPO" >/dev/null || fail "GitHub Release is missing."
-CHECKS="$(gh api "repos/$REPO/commits/$EXPECTED_SHA/check-runs" --jq '[.check_runs[] | {name, status, conclusion}]')"
+CHECKS_JSON="$(gh api "repos/$REPO/commits/$EXPECTED_SHA/check-runs?per_page=100")"
+[[ "$(jq -r '.total_count == (.check_runs | length)' <<<"$CHECKS_JSON")" == "true" ]] || fail "GitHub returned only part of the release check-runs."
+CHECKS="$(jq '[.check_runs[] | {name, status, conclusion}]' <<<"$CHECKS_JSON")"
 [[ "$(jq 'length' <<<"$CHECKS")" -gt 0 ]] || fail "No GitHub check runs were found for the release SHA."
 jq -e 'all(.[]; .status == "completed" and .conclusion == "success")' <<<"$CHECKS" >/dev/null || fail "GitHub checks are incomplete or failed."
+APPROVAL="$(runtime_control release-approval)"
+jq -e '.approved == true' <<<"$APPROVAL" >/dev/null || fail "An administrator has not approved this exact release tag and SHA in BlogPilot."
 
 PRIOR_SHA="$(git rev-parse HEAD)"
 echo "Release $TAG ($EXPECTED_SHA), previous checkout $PRIOR_SHA"

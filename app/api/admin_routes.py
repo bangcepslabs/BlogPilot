@@ -31,6 +31,7 @@ from app.models.records import (
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
 from app.schemas.operations import (
     PipelineControlUpdate,
+    ReleaseApprovalRequest,
     SchedulerUpdate,
     WorkerControlUpdate,
     WorkerStatusUpdate,
@@ -58,6 +59,7 @@ from app.services.publishing import (
     safe_citations_html,
 )
 from app.services.publishing.verification import verify_publication
+from app.services.release_updates import ReleaseCheckError, check_latest_release
 from app.services.research.auto_approval import apply_automatic_approval, has_automatic_approval
 from app.services.research.revalidation import manuscript_hash, revalidate_edited_article
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
@@ -1103,6 +1105,53 @@ def operations_page(request: Request, db: Annotated[Session, Depends(get_db)]):
         name="operations.html",
         context={"schedule": data, "csrf_token": request.state.csrf_token},
     )
+
+
+@router.get("/api/v1/admin/releases/latest")
+def latest_github_release(db: Annotated[Session, Depends(get_db)]):
+    try:
+        release = check_latest_release(current_version=APP_VERSION)
+    except ReleaseCheckError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    now = datetime.now(UTC)
+    record_event(
+        db,
+        event_key=f"github-release-check:{release['tag']}:{release['sha']}:{int(now.timestamp())}",
+        kind="GITHUB_RELEASE_CHECKED",
+        severity="INFO" if release["checks"] == "SUCCESS" else "WARNING",
+        details=json.dumps({
+            "tag": release["tag"], "sha": release["sha"], "checks": release["checks"],
+            "update_available": release["update_available"],
+        }, separators=(",", ":")),
+        now=now,
+    )
+    db.commit()
+    return release
+
+
+@router.post("/api/v1/admin/releases/approve")
+def approve_github_release(
+    data: ReleaseApprovalRequest,
+    db: Annotated[Session, Depends(get_db)],
+):
+    try:
+        latest = check_latest_release(current_version=APP_VERSION)
+    except ReleaseCheckError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not latest["can_deploy"] or latest["tag"] != data.tag or latest["sha"] != data.sha:
+        raise HTTPException(status_code=409, detail="최신 정식 릴리스와 모든 GitHub 검사가 성공한 SHA만 승인할 수 있다.")
+    now = datetime.now(UTC)
+    details = json.dumps({"tag": data.tag, "sha": data.sha, "checks": "SUCCESS"}, separators=(",", ":"))
+    record_event(
+        db,
+        event_key=f"release-approved:{data.tag}:{data.sha}:{now.isoformat(timespec='microseconds')}",
+        kind="DEPLOY_APPROVED",
+        severity="INFO",
+        details=details,
+        now=now,
+    )
+    db.commit()
+    return {"approved": True, "tag": data.tag, "sha": data.sha, "execution": "operator_cli_required"}
 
 
 @router.get("/api/v1/admin/scheduler")

@@ -184,7 +184,7 @@ Phase 13 브랜치에서는 기존 APScheduler, Codex 호스트 Worker, 자동 �
 
 - 예약 생성은 Asia/Seoul 슬롯마다 최근 72시간의 중복 없는 적격 소재를 찾는다. 적격 소재가 없으면 `SKIPPED_NO_CANDIDATE`로 끝나며 생성 요청과 Codex 호출은 만들지 않는다.
 - 예약 생성 기본은 꺼져 있다. 활성화하려면 관리자 화면에서 생성 일정을 켜고 계정 사용 범위 확인을 기록하고, 승인된 생성 큐와 호스트 `blogpilot-worker.service`를 활성 상태로 둔다.
-- 자동 승인은 `AUTO_APPROVAL_ENABLED` 환경변수로만 설정한다. 기본값은 꺼짐이며 이 설정은 현재 DB에 저장되지 않고 관리자 화면에서 변경할 수 없다. UI는 실제 환경변수 값을 읽기 전용으로 보여준다.
+- 자동 승인은 `scheduler_config`에 저장되는 관리자 설정이며 기본값은 꺼짐이다. 구형 DB의 `AUTO_APPROVAL_ENABLED`는 최초 설정 초기화 때만 호환 입력으로 사용한다. 자동 검증은 관리자 원문 대조를 대신하지 않는다.
 - Publisher 자동 큐와 전체 자동화 중지는 `/operations`에서 저장할 수 있다. Publisher 큐는 관리자 확인이 필요한 에디터 입력 작업만 연결하며 공개 발행하지 않는다.
 - ChatGPT 인증 오류, 사용 한도, 불명확한 Worker 오류 및 콘텐츠 검증 실패는 중단한다. 작업 요청과 소재 재사용은 중복 차단되며 실패 요청은 자동 재시도하지 않는다.
 - 하루 예약 생성 1건, 전체 Codex 생성 2건, 동시 실행 1건 한도를 유지한다. 공개 발행 자동화는 비활성화 상태다.
@@ -214,5 +214,9 @@ Security checks for this follow-up passed: Linux-native Ruff including EXE002, b
 ## Current full-automation controls
 
 The final-integration branch adds persistent administrator controls for conservative automatic approval, attended Publisher queueing, global pause, source score/age, KST daily caps, and opt-in Discord event alerts. Run the new Alembic head before using this code; the migration is additive and has isolated SQLite coverage, but this branch has not been applied to NAS. Automatic approval and alerts default off. Public Tistory publication remains disabled and no code path reports a simulated result as a live publication.
+
+The operations page can check the latest GitHub stable release, resolve its immutable tag SHA, and show whether all GitHub checks completed successfully. An administrator can record approval for that exact tag/SHA; the host deployment script requires the matching approval and CI status before it proceeds. The application does not deploy itself, receive Docker access, or get sudo privileges. Optional scheduled auto-update is not implemented. The read-only HomePilot endpoint is `GET /api/v1/monitoring/homepilot` and requires a separately configured `HOMEPILOT_STATUS_TOKEN` (at least 32 random characters); it omits event details, article text, prompts, credentials, and profile paths.
+
+The release check, approval, HomePilot endpoint, and admin pages were exercised in an isolated Docker app with Playwright. The 0013-to-new-migration upgrade, SQLite online backup/restore verification, health check, and failure health state were also exercised with disposable volumes. The host deployment script and systemd failure recovery were not run end-to-end on this PC. See the final integration report before attempting a deployment.
 
 `DISCORD_WEBHOOK_URL` is optional and must be held in the protected local/host environment file. Do not put webhook URLs in Git. Discord delivery is best-effort and only starts after an operational event transaction commits.

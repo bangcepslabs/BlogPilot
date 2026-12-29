@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 
 from app.db.session import SessionLocal
 from app.models.records import GenerationJob, PublicationLog, SchedulerConfig
+from app.services.deployment_approval import release_approval_ready
 from app.services.operational_events import record_event
 
 
@@ -57,9 +58,18 @@ with SessionLocal() as session:
         result = snapshot(session)
     elif action == "state":
         result = snapshot(session)
+    elif action == "release-approval":
+        tag = os.environ.get("BLOGPILOT_RELEASE_TAG", "")
+        sha = os.environ.get("BLOGPILOT_RELEASE_SHA", "")
+        if not tag.startswith("v") or len(sha) != 40:
+            raise SystemExit("invalid release identity")
+        result = {"approved": release_approval_ready(session, tag=tag, sha=sha), "tag": tag, "sha": sha}
     elif action == "event":
         kind = os.environ.get("BLOGPILOT_DEPLOY_EVENT_KIND", "")
         severity = os.environ.get("BLOGPILOT_DEPLOY_EVENT_SEVERITY", "")
+        tag = os.environ.get("BLOGPILOT_RELEASE_TAG", "")
+        sha = os.environ.get("BLOGPILOT_RELEASE_SHA", "")
+        deployment_details = os.environ.get("BLOGPILOT_DEPLOY_EVENT_DETAILS", "")
         if kind not in {"DEPLOY_SUCCEEDED", "DEPLOY_FAILED"} or severity not in {"INFO", "ERROR"}:
             raise SystemExit("invalid deployment event")
         event_key = f"deploy:{kind.lower()}:{datetime.now(UTC).isoformat()}"
@@ -68,7 +78,12 @@ with SessionLocal() as session:
             event_key=event_key,
             kind=kind,
             severity=severity,
-            details="Release deployment completed" if kind == "DEPLOY_SUCCEEDED" else "Release deployment failed; inspect the protected host log",
+            details=json.dumps({
+                "tag": tag,
+                "sha": sha,
+                "summary": "Release deployment completed" if kind == "DEPLOY_SUCCEEDED" else "Release deployment failed; inspect the protected host log",
+                "operator_details": deployment_details[:120],
+            }, separators=(",", ":")),
         )
         session.commit()
         result = {"event": kind, "recorded": True}
