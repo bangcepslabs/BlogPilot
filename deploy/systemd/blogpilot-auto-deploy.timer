@@ -1,0 +1,12 @@
+[Unit]
+Description=Check BlogPilot stable releases every six hours
+
+[Timer]
+OnBootSec=10m
+OnUnitActiveSec=6h
+RandomizedDelaySec=5m
+Persistent=true
+Unit=blogpilot-auto-deploy.service
+
+[Install]
+WantedBy=timers.target

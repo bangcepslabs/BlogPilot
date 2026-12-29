@@ -435,3 +435,8 @@ The release update is operator-driven. Scheduled self-update, a live HomePilot c
 Commit `e80305828090290452d7969aef7509d0d05fd129` and GitHub Actions run [52477832364](https://github.com/bangcepslabs/BlogPilot/actions/runs/52477832364) passed. The full CI workflow succeeded, including whole-history Gitleaks and Trivy. Do not infer that this validates host/systemd deployment. That remains for a separate isolated Linux host or the home-PC acceptance environment.
 
 The report-only follow-up `6a051b43988b51ec0c00832440751ad0c12c4c51` also passed full CI in [run 52478218887](https://github.com/bangcepslabs/BlogPilot/actions/runs/52478218887).
+
+
+## Final unattended operations development branch
+
+The latest main baseline inspected for this work was v0.4.3 at `323fd356293148d47412435c33a920c86f3dd8a7`. Work is isolated on `feature/unattended-operations`; other linked worktrees, including the dirty Phase 11 worktree, were left untouched. This branch adds a closed-by-default root-managed GitHub release watcher and systemd installation templates. No app migration, runtime dependency, live Codex request, Tistory entry/publication, NAS action, or PublicHub/Immich change was performed. See `FINAL_AUTOMATION_REPORT.md` for actual verification and home/NAS acceptance blockers.

@@ -22,7 +22,7 @@ Scheduled AI generation, automated approval, and live Tistory publication remain
 Install Git and Docker Desktop first, then open PowerShell in the parent directory where you want the checkout:
 
 ```powershell
-git clone --branch feature/phase-3-content-generation https://github.com/bangcepslabs/BlogPilot.git BlogPilot
+git clone --branch main https://github.com/bangcepslabs/BlogPilot.git BlogPilot
 Set-Location BlogPilot
 Copy-Item .env.example .env
 docker compose config --quiet
@@ -220,3 +220,8 @@ The operations page can check the latest GitHub stable release, resolve its immu
 The release check, approval, HomePilot endpoint, and admin pages were exercised in an isolated Docker app with Playwright. The 0013-to-new-migration upgrade, SQLite online backup/restore verification, health check, and failure health state were also exercised with disposable volumes. The host deployment script and systemd failure recovery were not run end-to-end on this PC. See the final integration report before attempting a deployment.
 
 `DISCORD_WEBHOOK_URL` is optional and must be held in the protected local/host environment file. Do not put webhook URLs in Git. Discord delivery is best-effort and only starts after an operational event transaction commits.
+
+
+## Optional unattended release deployment
+
+A root-managed systemd release watcher is provided under `deploy/systemd/` and remains disabled by default. It accepts only a newer stable GitHub release in a root-owned version range, a tag that resolves to the reported full commit SHA, and complete successful check-runs. A failed or interrupted deployment stops future automatic attempts for attended recovery. The app process never receives Docker or host-service access. See [Ubuntu operations](docs/UBUNTU_OPERATIONS.md) for installation, policy activation, and recovery. Installation and all production behavior remain unverified on this Windows development PC.

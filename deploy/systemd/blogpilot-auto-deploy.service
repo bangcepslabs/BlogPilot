@@ -1,0 +1,38 @@
+[Unit]
+Description=BlogPilot preauthorized stable-release deployment check
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+StartLimitIntervalSec=1h
+StartLimitBurst=1
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=PYTHONUTF8=1
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=BLOGPILOT_DEPLOY_SCRIPT=/usr/local/libexec/blogpilot-deploy-release
+Environment=BLOGPILOT_AUTO_DEPLOY_HELPER=/usr/local/libexec/blogpilot-auto-deploy
+Environment=BLOGPILOT_AUTO_DEPLOY_PYTHON=/opt/blogpilot-runtime/venv/bin/python
+Environment=BLOGPILOT_VERIFY_RESTORE_SCRIPT=/usr/local/libexec/blogpilot-verify-restore
+Environment=BLOGPILOT_VERIFY_RESTORE_PYTHON=/opt/blogpilot-runtime/venv/bin/python
+EnvironmentFile=/etc/blogpilot/auto-deploy.env
+StateDirectory=blogpilot-auto-deploy
+StateDirectoryMode=0700
+WorkingDirectory=/opt/blogpilot
+ExecStart=/opt/blogpilot-runtime/venv/bin/python /usr/local/libexec/blogpilot-auto-deploy
+TimeoutStartSec=infinity
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/opt/blogpilot /var/lib/blogpilot-deploy /var/lib/blogpilot-auto-deploy /mnt/backup /etc/blogpilot/backup.env /run/docker.sock
+StandardOutput=journal
+StandardError=journal

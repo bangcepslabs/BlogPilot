@@ -171,3 +171,10 @@ python scripts/verify_restore.py "/tmp/blogpilot-backups/$backup" \
 ## 상태 API
 
 `/api/v1/monitoring/status`의 `backup`은 운영 DB에 기록된 마지막 성공·실패 event, 시각, 파일 크기 및 integrity를 보여준다. systemd timer를 직접 조회하지 않으므로 다음 04:30 KST는 설정 기반 계산값이며 실제 timer 동작 증거가 아니다. 파일 경로, checksum, 키 및 인증자료는 반환하지 않는다.
+
+
+## Release deployment watcher interaction
+
+The optional release watcher calls the host deployment helper only after verifying a stable release tag, full target commit SHA, configured version bounds, and complete successful GitHub check-runs. The existing deploy helper creates a fresh online SQLite backup and runs the restore verifier before replacing the app. The watcher does not copy or overwrite the live database from that restore fixture. Automatic rollback may restore the prior app image and checkout only when the current DB migration remains compatible; if the schema changed or compatibility cannot be established, automation and workers stay stopped for attended recovery. Never restore an older DB over post-deployment writes.
+
+On watcher state `FAILED` or `BLOCKED_UNCERTAIN`, preserve the backup, marker, current DB, old image, deployment log, and state JSON. Disable the timer, compare current and target Alembic revisions, verify whether the new app accepted writes, and follow the version-specific migration recovery plan before any retry. The watcher intentionally has no automatic retry or state cleanup.

@@ -291,3 +291,30 @@ The administrator operations page checks the latest stable release and records a
 The read-only HomePilot route is `GET /api/v1/monitoring/homepilot`, authenticated with `X-HomePilot-Token`. Configure a separate random token in the protected application environment as `HOMEPILOT_STATUS_TOKEN`, with at least 32 characters. The response omits event details and article content. The route has passed an isolated app test, but no HomePilot client has consumed it.
 
 The new migration is `final_auto_settings_20261229`, down from `0013_operational_events`. A v0.4.2 image cannot start on a DB that already has this revision. If deployment fails after migration, keep the database and verified backup, stop Worker and Publisher, and leave automation paused for attended recovery. Do not restore the old DB over new writes automatically. The actual host deployment script and systemd rollback were not end-to-end tested on this PC.
+
+
+## Root-managed unattended release deployment (optional, disabled by default)
+
+The release watcher is a separate host-side systemd oneshot and six-hour timer. The application container receives neither `/run/docker.sock` nor host service privileges. The service runs a root-owned copy of the watcher and deployment helper; Git commands against `/opt/blogpilot` run as the checkout owner. Docker access is confined to this root-managed host unit. The timer can be enabled while deployments remain disabled.
+
+Install from a reviewed, clean release checkout as the normal BlogPilot checkout owner (not with `sudo`):
+
+```sh
+cd /opt/blogpilot
+git status --short
+git rev-parse HEAD
+./scripts/install_auto_deploy.sh
+systemctl status blogpilot-auto-deploy.timer --no-pager
+systemctl cat blogpilot-auto-deploy.service
+sudo stat -c '%U:%G %a %n' /usr/local/libexec/blogpilot-auto-deploy /usr/local/libexec/blogpilot-deploy-release /etc/blogpilot/auto-deploy.env
+```
+
+The installer does not overwrite an existing `/etc/blogpilot/auto-deploy.env`. On first install it copies the example with mode `0600`, whose policy is `BLOGPILOT_AUTO_DEPLOY_ENABLED=false`. It verifies systemd unit syntax and enables the timer. Existing policy must be reviewed separately. To authorize unattended updates, an administrator edits that root-owned policy file and chooses an explicit supported release window, for example: `sudoedit /etc/blogpilot/auto-deploy.env`. Keep the default false until the host-specific rollback, migration, backup, and service checks have been accepted. Never enable an unbounded version range.
+
+The watcher uses GitHub's public latest-release, tag, and commit check-runs APIs. It requires a stable semantic version newer than the installed app, within both configured bounds, a tag resolving to a full commit SHA, and a non-empty complete set of successful check-runs. It does not accept arbitrary branches or user-provided URLs. The deployment helper then runs the existing host deployment procedure, including pausing automation, draining current work, verified online backup/restore, image preservation, health and safety checks, and no-overwrite DB recovery rules. Automatic public Tistory publication remains blocked.
+
+Each release gets one terminal attempt. A nonzero deployment result records `FAILED`; a service restart after a persisted `RUNNING` record changes it to `BLOCKED_UNCERTAIN`. Both states stop later unattended deployments until an administrator reviews the journal, state file, app/DB/image compatibility, and any new writes. Do not clear the state or replay a release merely to make the timer green. An administrator may disable the timer with `sudo systemctl disable --now blogpilot-auto-deploy.timer`. The state is root-owned under `/var/lib/blogpilot-auto-deploy/state.json`; do not edit it while the unit is active.
+
+The installed helpers are static root-owned copies. When a later approved release changes deployment logic, reinstall/refresh those helpers through the reviewed installer before authorizing that release. The watcher does not self-replace its root helper. The example range ends at `0.4.99`; update it deliberately before a later minor/major series.
+
+This host setup, systemd hardening, service account permissions, Docker operations, release polling, automatic deployment, and failure recovery have not been exercised on the NAS or an Ubuntu host from this Windows environment. The fixture tests validate policy decisions and at-most-once state transitions only. Keep automatic deployment disabled until the separate host acceptance procedure is completed.

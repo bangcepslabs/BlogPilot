@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 umask 077
 
-# Run as the normal /opt/blogpilot owner, never with sudo. sudo is used only for
-# the documented BlogPilot systemd units and Docker commands.
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# Manual deployments run as the checkout owner. Scheduled deployments may only
+# enter through the separately installed root-owned policy watcher and helper.
+ROOT="${BLOGPILOT_DEPLOY_REPOSITORY:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
 cd "$ROOT"
 TAG="${BLOGPILOT_RELEASE_TAG:-}"
 EXPECTED_SHA="${BLOGPILOT_RELEASE_SHA:-}"
@@ -27,8 +27,23 @@ PUBLISHER_WAS_ACTIVE=0
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ -n "$TAG" && -n "$EXPECTED_SHA" ]] || fail "Set BLOGPILOT_RELEASE_TAG and BLOGPILOT_RELEASE_SHA."
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Release SHA must be a full lowercase Git SHA."
-command -v git >/dev/null && command -v gh >/dev/null && command -v jq >/dev/null || fail "git, gh, and jq are required."
-[[ "$(id -u)" -ne 0 ]] || fail "Run as the repository owner; do not run the deployment script as root."
+command -v git >/dev/null || fail "git is required."
+if [[ "$(id -u)" -eq 0 ]]; then
+  command -v runuser >/dev/null && command -v stat >/dev/null && command -v sudo >/dev/null \
+    && command -v jq >/dev/null && command -v docker >/dev/null && command -v systemctl >/dev/null \
+    || fail "The required host deployment commands are unavailable."
+  [[ "${BLOGPILOT_DEPLOY_MODE:-}" == "scheduled-policy" ]] || fail "Root execution is reserved for the root-managed scheduled deployment service."
+  [[ "${BLOGPILOT_AUTO_DEPLOY_ENABLED:-false}" == "true" ]] || fail "Automatic deployment policy is disabled."
+  [[ "${BLOGPILOT_RELEASE_TAG:-}" == "${BLOGPILOT_AUTO_DEPLOY_VERIFIED_TAG:-}" ]] || fail "The release tag was not verified by the policy watcher."
+  [[ "${BLOGPILOT_RELEASE_SHA:-}" == "${BLOGPILOT_AUTO_DEPLOY_VERIFIED_SHA:-}" ]] || fail "The release SHA was not verified by the policy watcher."
+  REPOSITORY_OWNER="$(stat -c '%U' "$ROOT/.git")"
+  [[ -n "$REPOSITORY_OWNER" && "$REPOSITORY_OWNER" != root ]] || fail "The working tree must stay owned by its dedicated non-root service account."
+  git_cmd() { runuser -u "$REPOSITORY_OWNER" -- git -C "$ROOT" "$@"; }
+else
+  [[ "${BLOGPILOT_DEPLOY_MODE:-manual}" == "manual" ]] || fail "Scheduled-policy mode must run under the root-managed deployment service."
+  command -v gh >/dev/null && command -v jq >/dev/null || fail "gh and jq are required for attended deployment."
+  git_cmd() { git -C "$ROOT" "$@"; }
+fi
 
 sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" "$LOG_DIR"
 exec 9>"$LOCK_FILE"
@@ -87,7 +102,7 @@ on_exit() {
         runtime_control restore "$PREVIOUS_PAUSED" || true
       fi
       set_backup_sha "$PREVIOUS_BACKUP_SHA" || true
-      git checkout --detach "$PRIOR_SHA" || true
+      git_cmd checkout --detach "$PRIOR_SHA" || true
       service_restore_prior_state || true
     else
       echo "Schema revision changed or could not be read; leaving automation paused and workers stopped for attended recovery."
@@ -104,21 +119,28 @@ trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-[[ -z "$(git status --porcelain)" ]] || fail "Git working tree is not clean."
-git fetch --tags origin
-git cat-file -e "$TAG^{commit}" 2>/dev/null || fail "Requested release tag is not present locally after fetch."
-TAG_SHA="$(git rev-parse "$TAG^{commit}")"
+[[ -z "$(git_cmd status --porcelain)" ]] || fail "Git working tree is not clean."
+git_cmd fetch --tags origin
+git_cmd cat-file -e "$TAG^{commit}" 2>/dev/null || fail "Requested release tag is not present locally after fetch."
+TAG_SHA="$(git_cmd rev-parse "$TAG^{commit}")"
 [[ "$TAG_SHA" == "$EXPECTED_SHA" ]] || fail "Tag target does not match BLOGPILOT_RELEASE_SHA."
-gh release view "$TAG" --repo "$REPO" >/dev/null || fail "GitHub Release is missing."
-CHECKS_JSON="$(gh api "repos/$REPO/commits/$EXPECTED_SHA/check-runs?per_page=100")"
-[[ "$(jq -r '.total_count == (.check_runs | length)' <<<"$CHECKS_JSON")" == "true" ]] || fail "GitHub returned only part of the release check-runs."
-CHECKS="$(jq '[.check_runs[] | {name, status, conclusion}]' <<<"$CHECKS_JSON")"
-[[ "$(jq 'length' <<<"$CHECKS")" -gt 0 ]] || fail "No GitHub check runs were found for the release SHA."
-jq -e 'all(.[]; .status == "completed" and .conclusion == "success")' <<<"$CHECKS" >/dev/null || fail "GitHub checks are incomplete or failed."
-APPROVAL="$(runtime_control release-approval)"
-jq -e '.approved == true' <<<"$APPROVAL" >/dev/null || fail "An administrator has not approved this exact release tag and SHA in BlogPilot."
+if [[ "${BLOGPILOT_DEPLOY_MODE:-manual}" == "scheduled-policy" ]]; then
+  [[ "$TAG" == "$BLOGPILOT_AUTO_DEPLOY_VERIFIED_TAG" && "$EXPECTED_SHA" == "$BLOGPILOT_AUTO_DEPLOY_VERIFIED_SHA" ]] || fail "Verified release identity changed."
+  "${BLOGPILOT_AUTO_DEPLOY_PYTHON:-/opt/blogpilot-runtime/venv/bin/python}" \
+    "${BLOGPILOT_AUTO_DEPLOY_HELPER:-/usr/local/libexec/blogpilot-auto-deploy}" \
+    --verify-policy "$TAG" "$EXPECTED_SHA" || fail "Release is outside the enabled automatic deployment policy."
+else
+  gh release view "$TAG" --repo "$REPO" >/dev/null || fail "GitHub Release is missing."
+  CHECKS_JSON="$(gh api "repos/$REPO/commits/$EXPECTED_SHA/check-runs?per_page=100")"
+  [[ "$(jq -r '.total_count == (.check_runs | length)' <<<"$CHECKS_JSON")" == "true" ]] || fail "GitHub returned only part of the release check-runs."
+  CHECKS="$(jq '[.check_runs[] | {name, status, conclusion}]' <<<"$CHECKS_JSON")"
+  [[ "$(jq 'length' <<<"$CHECKS")" -gt 0 ]] || fail "No GitHub check runs were found for the release SHA."
+  jq -e 'all(.[]; .status == "completed" and .conclusion == "success")' <<<"$CHECKS" >/dev/null || fail "GitHub checks are incomplete or failed."
+  APPROVAL="$(runtime_control release-approval)"
+  jq -e '.approved == true' <<<"$APPROVAL" >/dev/null || fail "An administrator has not approved this exact release tag and SHA in BlogPilot."
+fi
 
-PRIOR_SHA="$(git rev-parse HEAD)"
+PRIOR_SHA="$(git_cmd rev-parse HEAD)"
 echo "Release $TAG ($EXPECTED_SHA), previous checkout $PRIOR_SHA"
 OLD_IMAGE="$(sudo docker inspect "$APP_CONTAINER" --format '{{.Image}}')"
 ROLLBACK_TAG="blogpilot-app:rollback-$STAMP"
@@ -157,11 +179,17 @@ MARKER="$(find /mnt/backup/blogpilot/automated -maxdepth 1 -type f -name 'blogpi
 BACKUP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["backup_file"])' "$MARKER")"
 RESTORE_DIR="$STATE_DIR/verify-$STAMP"
 sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" "$RESTORE_DIR"
-/opt/blogpilot-runtime/venv/bin/python scripts/verify_restore.py \
-  "$(dirname "$MARKER")/$BACKUP" "$MARKER" --restore-dir "$RESTORE_DIR"
+if [[ -n "${BLOGPILOT_VERIFY_RESTORE_SCRIPT:-}" ]]; then
+  "${BLOGPILOT_VERIFY_RESTORE_PYTHON:-/opt/blogpilot-runtime/venv/bin/python}" \
+    "$BLOGPILOT_VERIFY_RESTORE_SCRIPT" "$(dirname "$MARKER")/$BACKUP" "$MARKER" \
+    --restore-dir "$RESTORE_DIR"
+else
+  /opt/blogpilot-runtime/venv/bin/python scripts/verify_restore.py \
+    "$(dirname "$MARKER")/$BACKUP" "$MARKER" --restore-dir "$RESTORE_DIR"
+fi
 
 DEPLOYMENT_STARTED=1
-git checkout --detach "$EXPECTED_SHA"
+git_cmd checkout --detach "$EXPECTED_SHA"
 sudo docker compose build app
 sudo docker compose up -d --no-deps app
 
