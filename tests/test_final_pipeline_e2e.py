@@ -137,6 +137,9 @@ def test_mock_continuous_pipeline_from_feed_to_simulated_private_result(
         job = db.get(GenerationJob, job_id)
         source = db.get(SourceItem, job.source_item_id)
         provider = PipelineFixtureProvider(source.url, source.category)
+        set_worker_status(
+            db, available=True, chatgpt_authenticated=True
+        )
         generated = process_approved_job_once(db, provider)
 
         assert provider.calls == 1
