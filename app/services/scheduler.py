@@ -68,6 +68,9 @@ def run_collection_once(
     collect_fn: Callable[[Session], dict] = collect_feeds,
     recommend_fn: Callable = recommendation_data,
 ) -> dict:
+    config = db.get(SchedulerConfig, 1)
+    if config is not None and config.automation_paused:
+        return {"status": "PAUSED"}
     existing = db.scalar(
         select(ScheduledRun.id).where(ScheduledRun.idempotency_key == slot_key)
     )

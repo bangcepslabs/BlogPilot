@@ -206,3 +206,7 @@ v0.4.1 follow-up analysis is documented in docs/PHASE_13_1_REPORT.md. The 65-poi
 Latest follow-up verification: 238 Pytest passed with Playwright 1.66.0 Chromium installed; the previously skipped browser cases passed. A live isolated selector chose the CNCF signing-algorithm item at 74/100 and verified its official page, then a Mock request reached an approved queue and Worker claim with zero provider calls. No production schedule or database was changed.
 
 Security checks for this follow-up passed: Linux-native Ruff including EXE002, both lockfile audits, Gitleaks over current files and 71 commits, Compose config, Docker build, and Trivy with 0 HIGH/CRITICAL findings.
+
+## 최종 통합 및 공개 발행 경계
+
+현재 단계별 실제 구현/Mock/부분 검증/외부 제약 분류와 격리 Compose 실행 절차는 [최종 통합 점검 보고서](docs/FINAL_INTEGRATION_REPORT.md)를 확인한다. Publisher는 공식 편집기에 입력만 하며 저장·공개 발행을 수행하지 않는다. NAS 운영 배포는 `scripts/deploy_release.sh`로 사전검사, 백업 복원검증, 단일 앱 교체와 안전 rollback을 준비했지만 실제 NAS에서는 검증하지 않았다.

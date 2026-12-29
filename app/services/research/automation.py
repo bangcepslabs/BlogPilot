@@ -188,7 +188,10 @@ def run_generation_once(
     if db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     config = db.get(SchedulerConfig, 1)
-    if config is None or not config.ai_generation_enabled or not config.ai_generation_support_confirmed:
+    if config is None or config.automation_paused:
+        db.rollback()
+        return {"status": "PAUSED"}
+    if not config.ai_generation_enabled or not config.ai_generation_support_confirmed:
         db.rollback()
         return {"status": "DISABLED"}
     if db.scalar(select(ScheduledRun.id).where(ScheduledRun.idempotency_key == slot_key)):

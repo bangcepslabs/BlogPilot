@@ -1,0 +1,93 @@
+# BlogPilot 최종 통합 점검 보고서
+
+## 기준과 범위
+
+- 기준 릴리스: v0.4.2, main `9937c333fe23278da00a2d8d543e0e85319238b7`
+- 개발 브랜치: `feature/final-integration` (독립 worktree)
+- NAS 접속·배포, 실제 Codex 추론, Tistory 저장·공개 발행은 수행하지 않는다.
+- 기존 Phase11 worktree와 다른 worktree의 사용자 변경은 건드리지 않는다.
+
+## 기능 상태 분류
+
+| 단계 | 상태 | 확인 범위 및 경계 |
+| --- | --- | --- |
+| RSS 수집·중복 제거·추천 | 구현, 격리 테스트 | 공식 피드 파서와 추천 로직은 코드와 Mock HTTP fixture로 검증한다. 운영 NAS 수집은 이 작업에서 재검증하지 않았다. |
+| 일정 실행 | 부분 검증 | APScheduler와 DB 일정은 구현되어 있다. 이 환경에서 Ubuntu 재부팅 후 실제 예약 실행은 검증하지 않았다. |
+| Codex CLI 생성 | 부분 구현, 운영 의존 | 공식 Codex CLI worker와 예약 job 흐름이 있다. ChatGPT 인증 상태·무인 지속성은 이 개발 PC에서 사용하지 않았으며 실제 추론 0회다. Mock 결과는 실제 Codex 실행이 아니다. |
+| 원문 확보·자동 사실/품질 검사 | 구현, 보수적 자동 검사 | URL 접근, 저장 근거, 날짜/식별자 및 제한된 다국어 근거 정렬을 검사한다. 자동 검증은 의미적 사실 전체를 증명하지 못한다. 불확실한 항목은 검토 대기여야 한다. |
+| 자동 승인 | 옵트인, 부분 구현 | 환경 설정이 켜진 경우 보수적 게이트를 적용하고 자동 승인 이력을 별도로 기록한다. 관리자 직접 팩트체크 기록을 만들지 않는다. 사용자 승인 경계 자체는 Mock/fixture로만 통과시킬 수 있다. |
+| Publisher queue | 구현, 자동화 연결 부분 검증 | 승인 조건을 충족하면 attended editor 입력 queue로 연결된다. 미저장 편집기 감지와 단일 작업 처리 코드는 있다. |
+| Tistory 에디터 입력 | 실제 GUI가 필요한 부분 | Playwright는 별도 로그인 프로필을 이용해 공식 편집기 입력 및 구조 검증을 한다. 여기서 사용자 인증/실제 Tistory 요청은 수행하지 않았다. |
+| Tistory 저장·공개 발행 | 외부 플랫폼 제약으로 차단 | Publisher가 저장/발행 버튼을 누르지 않는다. 공식 Open API 게시 기능은 종료 공지가 있고 현재 정책에서 Playwright 공개 게시 허용을 명시적으로 확인하지 못했다. 정책 우회는 하지 않는다. |
+| 공개 URL 확인 | 독립 fixture만 검증 | SSRF 제한, 제목 확인 로직과 Mock 응답을 시험할 수 있다. 실제 공개 게시 확인은 수행하지 않았다. `SIMULATED_*`는 `PUBLISHED`가 아니다. |
+| SQLite 백업·복원 | 격리 DB fixture 검증 | SQLite online backup, 체크섬·integrity 및 isolated restore 코드가 있다. 본 작업 중 운영 DB를 백업하거나 복원하지 않았다. |
+| NAS 배포 | 스크립트 준비, 실제 미검증 | 아래 스크립트는 릴리스·CI·백업·작업중지 확인을 fail-closed로 수행하도록 준비했다. NAS에서 실행하지 않았으므로 운영 적합성은 미검증이다. |
+
+## 발견 및 수정
+
+전역 자동화 중지 설정이 `run_generation_once`, 직접 Worker claim, 승인 queue 소비 경로에 모두 적용되지 않았다. 이 경로에 서버 측 차단과 회귀 테스트를 추가했다. 전역 중지는 재개할 수 있는 일시 제어이므로 Worker heartbeat의 영속 `PAUSED` 장애 상태를 덮어쓰지 않도록 처리했다. 인증 만료, 사용량 제한, 불확실한 작업의 영속 안전 상태는 별개로 유지한다.
+
+## 독립 Linux 통합 환경
+
+`docker-compose.integration.yml`은 앱을 `127.0.0.1:18091`과 전용 `blogpilot_integration_data` volume으로 띄운다. 기본값은 외부 AI, API fallback, 자동 크레딧, 자동 공개 발행, 이미지 생성을 끈다.
+
+```bash
+cp .env.integration.example .env.integration
+# 별도 테스트 비밀번호로 scripts/create_admin_secrets.py를 실행하고
+# 출력한 3개 값을 로컬 .env.integration에만 반영한다.
+docker compose -f docker-compose.integration.yml config --quiet
+docker compose -f docker-compose.integration.yml up -d --build
+curl --fail http://127.0.0.1:18091/health
+docker compose -f docker-compose.integration.yml ps
+```
+
+`.env.integration.example`은 템플릿이며 Compose는 로컬 `.env.integration`만 읽는다. 이 파일은 Git에 올리지 않는다. 테스트용 별도 비밀번호와 임시 worker token을 구성하고 운영 인증으로 사용하지 않는다. Codex CLI나 Tistory에 실제 연결하려면 테스트용 계정/인증을 사용자가 별도 Linux 환경에서 직접 구성해야 한다. 운영 프로필·운영 DB·운영 토큰을 복제하지 않는다. Codex 및 Publisher 프로세스는 기존 host worker 방법과 동일한 독립 환경에서 별도 시작하고, 첫 Tistory 인증은 GUI로 직접 해야 한다. 자동 공개 발행은 차단되어 있으므로 실제 게시 작업을 시작하지 않는다.
+
+```bash
+docker compose -f docker-compose.integration.yml down
+```
+
+위 down은 통합 Compose project만 대상으로 한다. volume 삭제 옵션은 사용하지 않는다.
+
+## NAS 배포 자동화
+
+`scripts/deploy_release.sh`는 NAS에서 일반 `blogpilot` 소유자로 실행하도록 작성했다. GitHub CLI 인증은 NAS 사용자의 기존 권한만 사용하고 GitHub 토큰을 파일이나 command argument로 전달하지 않는다. release tag 대상 SHA와 전체 check-runs 성공을 확인하고, clean checkout/lock, 전역 pause, 작업 drain, 전용 backup service, restore verification, app-only 교체, health 및 안전 플래그를 확인한다. 사용자 설정을 읽어 이전 pause 값을 복원한다. 배포 실패 시 DB를 자동 덮어쓰거나 restore하지 않는다. migration revision이 바뀌었거나 상태를 읽지 못하면 앱 자동 rollback도 멈추고 worker를 중단 상태로 남긴다.
+
+```bash
+cd /opt/blogpilot
+export BLOGPILOT_RELEASE_TAG=v0.4.3
+export BLOGPILOT_RELEASE_SHA=<40-character-approved-main-sha>
+bash scripts/deploy_release.sh
+```
+
+스크립트 이름·설계는 준비되었지만 NAS의 sudoers 범위, 실제 Compose image naming, UID/GID, backup mount/service, GitHub CLI 인증 및 systemd 동작을 확인하지 않았다. 그러므로 운영 사용 전 테스트 NAS에서 검증해야 하고 이 보고서는 배포 승인으로 해석되지 않는다. 스크립트는 PublicHub/Immich 명령을 포함하지 않는다.
+
+롤백은 앱 이미지에 한해 지원한다. DB를 이전 파일로 자동 복원하지 않는다. migration revision이 달라지면 자동 이전 이미지 전환을 막고 수동으로 호환성을 검토하게 한다. DB 복구가 필요하면 신규 writes를 멈추고 별도 복원 절차와 데이터 유실 범위를 운영자가 승인해야 한다.
+
+## 정책 출처와 발행 경계
+
+- Tistory Open API 관련 종료 공지: <https://cs.daum.net/notice/5108?selectedCategoryId=60782>
+- Tistory 운영정책: <https://www.tistory.com/info/policy>
+
+Open API 종료 공지는 직접 편집기 관리를 안내한다. 현행 운영정책에서 Playwright를 통한 공개 발행 허용을 명시적으로 찾지 못했다. 따라서 사용자가 로그인한 공식 편집기 입력 지원까지만 두고, 최종 저장·공개발행은 비활성/미구현 상태로 유지한다. 허용 범위가 명확하지 않은 기능을 허용으로 추정하지 않는다.
+
+## 검증 기록
+
+이 보고서는 구현 범위를 기록하며 검증 결과는 실행 후 채운다. 실제 Codex 요청, 실제 Tistory editor, 실제 공개 발행, NAS 배포/복구, 재부팅, HomePilot 연동은 수행하지 않았다.
+
+## 실행한 최종 검증 (2026-12-29)
+
+- Linux Playwright Python 컨테이너의 전체 Pytest: **260 passed**. 실제 Codex 추론이나 외부 Tistory 요청은 없었다.
+- 전역 pause 회귀: 예약 feed 수집 및 generation 요청 등록이 호출되지 않고, direct Codex claim이 423으로 차단되며 Mock provider 호출도 발생하지 않는다. 재개 가능한 global pause가 영속 사용량/인증 장애 상태를 덮어쓰지 않는다.
+- Docker Compose 통합 project: 설정 검사 통과, 분리된 `blogpilot_integration_data` volume 및 `127.0.0.1:18091`에서 기동/health 통과, Alembic `0013_operational_events` 확인. 배포 runtime-control helper의 pause/restore를 그 격리 DB에 적용했고, Compose container/network만 내렸으며 volume은 보존했다.
+- Ruff 0.17.7: Linux 파일 mode 0644 사본에서 `ruff check app tests migrations scripts` 통과(EXE002 제외하지 않음).
+- pip-audit 2.10.1: 두 lockfile 모두 취약점 0건.
+- Docker Compose 기본 및 integration config: 통과. Docker image build: 통과.
+- Trivy pinned image archive scan: HIGH/CRITICAL 0건.
+- Gitleaks: 변경 중인 소스 디렉터리 무노출, GitHub 전체 mirror에서 74 commits 무노출.
+- 새 DB migration/lockfile 변경 없음.
+- NAS 배포 스크립트는 bash 문법 검증 대상이다. NAS systemd/Docker/backup/실패 롤백 실동작은 미검증이다.
+
+이 검증은 앱과 fixture 경계를 확인한다. Linux host Codex OAuth, 실제 Codex CLI 예약 요청, 사용량 제한 실제 응답, 사용자 로그인된 Chromium, Tistory 실제 editor 입력, 실제 게시 저장/URL 확인, NAS reboot 및 배포 롤백은 검증하지 않았다.
+
+The continuous fixture E2E test chains mocked RSS collection, real candidate selection and source fetch, scheduled request registration, Mock provider execution, automatic quality/evidence gate, attended Publisher queue preparation, and a loopback `SIMULATED_PRIVATE_REGISTERED` result. It does not call Codex or Tistory. Global pause additionally blocks queued Tistory Publisher claims without changing durable worker failure states. The deploy script also updates only `BLOGPILOT_GIT_COMMIT` in `/etc/blogpilot/backup.env` and verifies a post-deploy backup marker SHA; this systemd path has not been run on NAS.

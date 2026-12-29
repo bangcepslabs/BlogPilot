@@ -97,6 +97,10 @@ def claim_codex_job(
     if db.get_bind().dialect.name == "sqlite":
         # Acquire the SQLite write lock before checking the running-job invariant.
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    config = db.get(SchedulerConfig, 1)
+    if config is not None and config.automation_paused:
+        db.rollback()
+        raise WorkerBlocked("자동화가 관리자에 의해 일시 중지되었습니다.", 423)
     if not worker_is_ready(db, now=now):
         heartbeat = db.get(WorkerHeartbeat, 1)
         status_code = 429 if heartbeat and heartbeat.queue_state == "LIMIT_REACHED" else (
@@ -209,7 +213,7 @@ def approve_generation_job_for_queue(db: Session, job: GenerationJob) -> None:
 
 def claim_approved_codex_job(db: Session, *, now: datetime | None = None) -> GenerationJob | None:
     config = db.get(SchedulerConfig, 1)
-    if config is None or not config.queue_worker_enabled:
+    if config is None or config.automation_paused or not config.queue_worker_enabled:
         return None
     return claim_codex_job(db, now=now, approved_only=True)
 

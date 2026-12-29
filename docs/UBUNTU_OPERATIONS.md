@@ -235,3 +235,7 @@ sudo journalctl -u blogpilot-worker.service -n 100 --no-pager
 ```
 
 인증된 Worker API의 `GET /api/v1/worker/queue/status` 응답에는 queue enabled, 대기 여부와 영속 queue state가 포함된다. stop state `LIMIT_REACHED`, `PAUSED`, `AUTH_REQUIRED`에서는 watch Worker가 새 작업을 claim하지 않는다. 중지 상태를 해소하기 전에 계정 인증 및 사용 조건을 직접 확인한다. 이 checkout에서는 NAS 서비스나 운영 DB를 변경하지 않았다.
+
+## 검토된 릴리스 배포 스크립트
+
+`/opt/blogpilot`에서 일반 서비스 저장소 소유자로 실행한다. `BLOGPILOT_RELEASE_TAG`와 `BLOGPILOT_RELEASE_SHA`를 명시하고 `bash scripts/deploy_release.sh`를 실행한다. 스크립트는 tag와 GitHub check-runs, clean 상태 및 lock을 확인하고, 일시중지 후 현재 작업 종료를 기다린다. 전용 backup service 결과를 확인하고 `verify_restore.py`로 별도 디렉터리에 복원 검증한 후 BlogPilot 앱만 교체한다. DB는 자동 복원하지 않는다. 실패하고 Alembic revision이 그대로인 경우에만 이전 앱 이미지를 복구하며, revision이 바뀌면 worker를 중단 상태로 둔다. 실행 전 sudoers, `gh` 로그인, Docker Compose image 이름, backup mount 및 systemd 권한을 테스트 환경에서 확인해야 한다. 실제 NAS 적용은 이 변경에서 수행하지 않았다. 자세한 조건은 `FINAL_INTEGRATION_REPORT.md`를 본다.

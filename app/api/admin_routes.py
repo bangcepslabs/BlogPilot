@@ -749,6 +749,9 @@ def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
 @router.post("/api/v1/worker/tistory/claim-next")
 def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
     """Atomically hand one queued, approved article to the isolated host worker."""
+    config = ensure_scheduler_config(db)
+    if config.automation_paused:
+        return {"status": "paused"}
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is not None and heartbeat.paused:
         return {"status": "idle"}
@@ -1247,6 +1250,8 @@ def worker_queue_status(db: Annotated[Session, Depends(get_db)]):
 @router.post("/api/v1/worker/queue/claim-next")
 def worker_claim_approved_next(db: Session = Depends(get_db)):  # noqa: B008
     config = ensure_scheduler_config(db)
+    if config.automation_paused:
+        return {"status": "paused"}
     if not config.queue_worker_enabled:
         heartbeat = db.get(WorkerHeartbeat, 1)
         if heartbeat is not None:
