@@ -174,3 +174,5 @@ The independent Phase 11 worktree still contains its dirty source changes and un
 ## Final remote verification
 
 Commit `e80305828090290452d7969aef7509d0d05fd129` was pushed to `origin/feature/final-integration`; local and remote SHA matched. GitHub Actions [run 52477832364](https://github.com/bangcepslabs/BlogPilot/actions/runs/52477832364) passed the full workflow, including whole-history Gitleaks, both lockfile audits, Ruff, worker entrypoint checks, Pytest, Compose, Docker build, and Trivy. The only annotation was the existing upstream Actions Node.js 20 deprecation notice. No main merge, release, or NAS deployment was performed.
+
+The report-only follow-up is at `6a051b43988b51ec0c00832440751ad0c12c4c51`. GitHub Actions [run 52478218887](https://github.com/bangcepslabs/BlogPilot/actions/runs/52478218887) passed the same full workflow on that documentation commit.
