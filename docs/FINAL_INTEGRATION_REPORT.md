@@ -91,3 +91,16 @@ Open API 종료 공지는 직접 편집기 관리를 안내한다. 현행 운영
 이 검증은 앱과 fixture 경계를 확인한다. Linux host Codex OAuth, 실제 Codex CLI 예약 요청, 사용량 제한 실제 응답, 사용자 로그인된 Chromium, Tistory 실제 editor 입력, 실제 게시 저장/URL 확인, NAS reboot 및 배포 롤백은 검증하지 않았다.
 
 The continuous fixture E2E test chains mocked RSS collection, real candidate selection and source fetch, scheduled request registration, Mock provider execution, automatic quality/evidence gate, attended Publisher queue preparation, and a loopback `SIMULATED_PRIVATE_REGISTERED` result. It does not call Codex or Tistory. Global pause additionally blocks queued Tistory Publisher claims without changing durable worker failure states. The deploy script also updates only `BLOGPILOT_GIT_COMMIT` in `/etc/blogpilot/backup.env` and verifies a post-deploy backup marker SHA; this systemd path has not been run on NAS.
+
+## 집 PC 독립 GUI 및 인증 검증 절차
+
+이 worktree의 최종 구현 커밋은 `796f10c855acc39decaa71749624f369c4c2552d`다. 실제 GUI 검증은 아래 격리 Compose 인스턴스와 테스트 전용 계정/블로그에서만 진행한다. 운영 DB, 운영 브라우저 프로필, 운영 토큰을 복사하지 않는다.
+
+1. Linux 테스트 PC에서 `.env.integration.example`을 복사해 `.env.integration`을 만들고, 테스트 전용 관리자 비밀번호와 무작위 worker token만 설정한다. `docker compose -f docker-compose.integration.yml config --quiet` 후 `up -d --build`를 실행하고 `http://127.0.0.1:18091/health`를 확인한다.
+2. 격리 관리자 화면에서 테스트용 UTF-8 게시글을 만들고 승인된 attended editor 입력 작업으로 큐에 넣는다. 공개 발행 기능은 사용하지 않는다. 이 큐 흐름과 mock 파이프라인은 자동 테스트에서 검증됐지만, 실제 티스토리 외부 입력은 이 checkout에서 검증하지 않았다.
+3. 별도 Python 3.12 가상환경에서 `requirements-publisher.lock`을 설치하고 `python -m playwright install chromium`을 실행한다. 이 단계는 테스트 PC 전용 Playwright/Chromium을 설치한다.
+4. 같은 터미널 세션에 `BLOGPILOT_URL=http://127.0.0.1:18091`, 격리 앱의 worker token을 `BLOGPILOT_WORKER_TOKEN`, 테스트 블로그의 공식 글쓰기 URL을 `BLOGPILOT_TISTORY_EDITOR_URL`, 그리고 별도 프로필 경로를 `BLOGPILOT_TISTORY_PROFILE`로 설정한다. `BLOGPILOT_TISTORY_WATCH_ENABLED=1`은 사용자가 watch 모드를 명시적으로 시험할 때만 설정한다.
+5. `python scripts/run_tistory_publisher.py --watch`를 실행한다. 보이는 Chromium 창에서 사용자가 직접 테스트 계정으로 로그인하고 공식 편집기를 연다. 작업 입력 후 공개 발행을 누르지 말고 화면과 결과를 확인한다. CAPTCHA, 추가 인증 또는 접근 제한이 나오면 멈추고 우회하지 않는다. 프로필은 테스트 PC 전용이며 접근 권한을 제한한다.
+6. 종료는 터미널에서 `Ctrl+C`로 수행한다. 이 watch 프로세스는 종료 시 persistent context를 닫으므로, 같은 프로세스 안에서 로그인 유지 여부를 확인할 수는 있지만 프로세스 재시작 뒤 세션 유지는 별도의 관찰 항목으로 기록한다. 테스트 후 격리 Compose를 `down`으로 종료한다. 볼륨을 지우는 옵션은 사용하지 않는다.
+
+이 절차는 수동 인증이 필요한 검증 환경을 제공한다. 실제 Codex 생성 요청, 외부 티스토리 에디터 입력, 재시작 후 인증 유지 및 공개 발행은 완료된 검증으로 간주하지 않는다.
