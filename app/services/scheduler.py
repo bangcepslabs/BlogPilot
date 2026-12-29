@@ -10,8 +10,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.records import ScheduledRun, SchedulerConfig, SourceItem
+from app.services.operational_events import record_event
 from app.services.research.automation import (
     recover_interrupted_generation_runs,
     run_generation_once,
@@ -34,8 +36,16 @@ def ensure_scheduler_config(db: Session) -> SchedulerConfig:
             collection_times=DEFAULT_COLLECTION_TIMES.copy(),
             timezone="Asia/Seoul",
             ai_generation_enabled=False,
+            automatic_approval_enabled=get_settings().auto_approval_enabled,
+            automatic_approval_initialized=True,
         )
         db.add(config)
+        db.flush()
+    elif not config.automatic_approval_initialized:
+        # One-time compatibility bridge: preserve the existing environment setting,
+        # then let the database-backed administrator control own future changes.
+        config.automatic_approval_enabled = get_settings().auto_approval_enabled
+        config.automatic_approval_initialized = True
         db.flush()
     return config
 
@@ -68,6 +78,9 @@ def run_collection_once(
     collect_fn: Callable[[Session], dict] = collect_feeds,
     recommend_fn: Callable = recommendation_data,
 ) -> dict:
+    config = db.get(SchedulerConfig, 1)
+    if config is not None and config.automation_paused:
+        return {"status": "PAUSED"}
     existing = db.scalar(
         select(ScheduledRun.id).where(ScheduledRun.idempotency_key == slot_key)
     )
@@ -156,6 +169,14 @@ def run_collection_once(
         run.result_summary = "{}"
         response = {"status": "FAILED", "error": run.error_message}
     run.finished_at = datetime.now(UTC)
+    record_event(
+        db,
+        event_key=f"collection-run:{run.id}",
+        kind="FEED_COLLECTION_FAILED" if run.status in {"FAILED", "PARTIAL"} else "FEED_COLLECTION_COMPLETED",
+        severity="ERROR" if run.status in {"FAILED", "PARTIAL"} else "INFO",
+        related_job_id=run.id,
+        details=f"status={run.status}; added={summary.get('added', 0)}; failures={summary.get('failures', 0)}",
+    )
     db.commit()
     return response
 

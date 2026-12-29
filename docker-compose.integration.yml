@@ -1,0 +1,46 @@
+name: blogpilot-integration
+services:
+  app:
+    build: .
+    container_name: blogpilot_integration_app
+    init: true
+    restart: unless-stopped
+    env_file: .env.integration
+    environment:
+      APP_ENV: development
+      APP_PORT: "8000"
+      TZ: Asia/Seoul
+      DATABASE_URL: sqlite:////srv/blogpilot/data/integration.sqlite3
+      AI_PROVIDER: disabled
+      AI_EXTERNAL_REQUESTS_ENABLED: "false"
+      ALLOW_PAID_API: "false"
+      ALLOW_API_FALLBACK: "false"
+      ALLOW_AUTO_CREDIT_PURCHASE: "false"
+      AUTO_PUBLISH: "false"
+      IMAGE_GENERATION: "false"
+    ports:
+      - "127.0.0.1:18091:8000"
+    volumes:
+      - blogpilot_integration_data:/srv/blogpilot/data
+    networks: [blogpilot_integration_net]
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 100
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 15s
+networks:
+  blogpilot_integration_net:
+    name: blogpilot_integration_net
+    driver: bridge
+volumes:
+  blogpilot_integration_data:
+    name: blogpilot_integration_data

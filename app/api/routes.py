@@ -1,16 +1,18 @@
+import hmac
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models.article import Article
-from app.models.records import GenerationJob, OperationalEvent, SourceItem
+from app.models.article import Article, ArticleStatus
+from app.models.records import GenerationJob, OperationalEvent, ScheduledRun, SourceItem
 from app.schemas.system import SystemStatus
 from app.services.operations import operations_snapshot
 from app.services.research.feeds import FEEDS, seed_feeds
@@ -19,6 +21,132 @@ from app.version import APP_VERSION
 
 router = APIRouter()
 SERVICE_STARTED_AT = datetime.now(UTC)
+
+
+@router.get("/api/v1/monitoring/homepilot")
+def homepilot_status(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+    x_homepilot_token: str = Header(default="", alias="X-HomePilot-Token"),
+):
+    """Read-only, redacted status contract for a separately configured HomePilot client."""
+    configured = get_settings().homepilot_status_token
+    if len(configured) < 32:
+        raise HTTPException(status_code=503, detail="HomePilot 읽기 전용 토큰이 설정되지 않았다.")
+    if not hmac.compare_digest(configured, x_homepilot_token):
+        raise HTTPException(status_code=401, detail="인증이 필요하다.")
+    db.execute(text("SELECT 1"))
+    scheduler = getattr(request.app.state, "collection_scheduler", None)
+    operations = operations_snapshot(db, scheduler_running=bool(scheduler and scheduler.running))
+    events = list(db.scalars(
+        select(OperationalEvent)
+        .where(OperationalEvent.status == "OPEN")
+        .order_by(OperationalEvent.occurred_at.desc())
+        .limit(20)
+    ))
+    latest_release_check = db.scalar(
+        select(OperationalEvent)
+        .where(OperationalEvent.kind == "GITHUB_RELEASE_CHECKED")
+        .order_by(OperationalEvent.occurred_at.desc())
+        .limit(1)
+    )
+    release_summary = None
+    if latest_release_check:
+        try:
+            stored = json.loads(latest_release_check.details)
+            release_summary = {
+                "tag": stored.get("tag"),
+                "sha": stored.get("sha"),
+                "checks": stored.get("checks"),
+                "update_available": stored.get("update_available", False),
+                "checked_at": latest_release_check.occurred_at.isoformat(),
+            }
+        except (TypeError, ValueError, AttributeError):
+            release_summary = {"status": "UNKNOWN"}
+    latest_collection = db.scalar(
+        select(ScheduledRun)
+        .where(ScheduledRun.task_kind == "collection")
+        .order_by(ScheduledRun.started_at.desc())
+        .limit(1)
+    )
+    latest_generation = db.scalar(
+        select(GenerationJob).order_by(GenerationJob.created_at.desc()).limit(1)
+    )
+    collection_summary = {}
+    if latest_collection:
+        try:
+            raw_summary = json.loads(latest_collection.result_summary or "{}")
+            collection_summary = raw_summary if isinstance(raw_summary, dict) else {}
+        except (TypeError, ValueError):
+            collection_summary = {}
+    now_kst = datetime.now(ZoneInfo("Asia/Seoul"))
+    next_backup = now_kst.replace(hour=4, minute=30, second=0, microsecond=0)
+    if next_backup <= now_kst:
+        next_backup += timedelta(days=1)
+    return {
+        "service": "BlogPilot",
+        "version": APP_VERSION,
+        "health": "ok",
+        "database": "ok",
+        "scheduler": {
+            "state": operations["scheduler_state"],
+            "collection_enabled": operations["collection_enabled"],
+            "collection_times": operations["collection_times"],
+            "next_collection_at": operations["next_collection_at"],
+            "generation_enabled": operations["ai_generation_schedule_enabled"],
+            "next_generation_at": operations["next_generation_at"],
+        },
+        "worker": {
+            "status": operations["worker_status"],
+            "queue_state": operations["worker_queue_state"],
+            "last_seen_at": operations["worker_last_seen_at"],
+            "pending_count": operations["generation_counts"]["queued"],
+            "running_count": operations["generation_counts"]["running"],
+            "last_success_at": operations["last_generation_success_at"],
+            "last_failure_at": operations["last_generation_failure_at"],
+        },
+        "publisher": {
+            "status": operations["publisher_status"],
+            "last_seen_at": operations["publisher_last_seen_at"],
+            "pending_count": operations["publisher_pending_jobs"],
+            "uncertain_count": operations["publisher_uncertain_jobs"],
+            "last_success_at": operations["publisher_last_success_at"],
+            "last_failure_at": operations["publisher_last_failure_at"],
+        },
+        "automation_paused": operations["automation_paused"],
+        "counts": {
+            "sources": operations["source_items"],
+            "review_pending": db.scalar(select(func.count(Article.id)).where(Article.status == ArticleStatus.REVIEW_PENDING)) or 0,
+            "approved": db.scalar(select(func.count(Article.id)).where(Article.status == ArticleStatus.APPROVED)) or 0,
+            "publisher_pending": operations["publisher_pending_jobs"],
+            "publisher_failed_or_uncertain": operations["publisher_uncertain_jobs"],
+            "publisher_failed": db.scalar(select(func.count(Article.id)).where(Article.publication_status == "PUBLISH_FAILED")) or 0,
+        },
+        "last_collection_at": operations["last_collection_at"],
+        "latest_collection": {
+            "status": latest_collection.status if latest_collection else "NO_HISTORY",
+            "finished_at": latest_collection.finished_at.isoformat() if latest_collection and latest_collection.finished_at else None,
+            "new_items": int(collection_summary.get("added", 0) or 0),
+            "duplicates": int(collection_summary.get("duplicates", 0) or 0),
+            "failures": int(collection_summary.get("failures", 0) or 0),
+        },
+        "latest_generation": {
+            "status": latest_generation.status if latest_generation else "NO_HISTORY",
+            "created_at": latest_generation.created_at.isoformat() if latest_generation else None,
+        },
+        "last_generation_success_at": operations["last_generation_success_at"],
+        "backup": {
+            "last_success_at": operations["backup_last_success_at"],
+            "last_failure_at": operations["backup_last_failure_at"],
+            "next_scheduled_at": next_backup.isoformat() if os.environ.get("BLOGPILOT_BACKUP_TIMER_ENABLED") == "1" else None,
+        },
+        "recent_events": [
+            {"kind": event.kind, "severity": event.severity, "occurred_at": event.occurred_at.isoformat()}
+            for event in events
+        ],
+        "admin_action_required": bool(events) or operations["worker_status"] != "online",
+        "update": release_summary,
+    }
 
 
 def _timestamp(value: datetime) -> float:

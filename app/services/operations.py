@@ -16,6 +16,7 @@ from app.models.records import (
     TistoryPublisherHeartbeat,
     WorkerHeartbeat,
 )
+from app.services.discord_notifications import webhook_configured
 from app.services.scheduler import KST, ensure_scheduler_config, next_collection_time
 from app.services.worker_safety import local_usage_date
 
@@ -145,9 +146,15 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "last_generation_failure_at": _kst_iso(last_generation_failure),
         "generation_counts": counts,
         "today_generation_count": usage.reserved_count if usage else 0,
-        "daily_generation_limit": 2,
+        "daily_generation_limit": min(2, config.daily_generation_limit),
+        "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
+        "daily_publication_limit": min(1, config.daily_publication_limit),
+        "minimum_recommendation_score": config.minimum_recommendation_score,
+        "source_max_age_hours": config.source_max_age_hours,
         "ai_generation_schedule_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
-        "automatic_approval_enabled": get_settings().auto_approval_enabled,
+        "automatic_approval_enabled": config.automatic_approval_enabled,
+        "discord_notifications_enabled": config.discord_notifications_enabled,
+        "discord_webhook_configured": webhook_configured(get_settings().discord_webhook_url),
         "automatic_publisher_queue_enabled": config.publisher_auto_queue_enabled,
         "automatic_publication_enabled": False,
         "generation_schedule_state": (

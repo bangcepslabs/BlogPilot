@@ -22,6 +22,10 @@ def process_approved_job_once(db: Session, provider) -> dict:
             heartbeat.queue_state = "PAUSED"
             db.commit()
         return {"status": "PAUSED"}
+    if config.automation_paused:
+        # Global pause is a reversible control, not a durable worker failure.
+        # Do not overwrite AUTH_REQUIRED/LIMIT_REACHED/PAUSED safety states.
+        return {"status": "GLOBAL_PAUSED"}
     if getattr(provider, "status", "") == "mock" and get_settings().app_env != "test":
         raise RuntimeError("Mock provider is restricted to tests")
 

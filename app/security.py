@@ -89,7 +89,9 @@ class AdminSecurityMiddleware(BaseHTTPMiddleware):
         request.state.csrf_token = session["csrf"]
 
         path = request.url.path
-        public = path in {"/health", "/ready", "/login", "/api/v1/system/status"} or path.startswith("/static/")
+        public = path in {
+            "/health", "/ready", "/login", "/api/v1/system/status", "/api/v1/monitoring/homepilot"
+        } or path.startswith("/static/")
         worker_route = path.startswith("/api/v1/worker/") or path.startswith("/api/v1/generation-jobs/") and path.endswith(("/claim", "/complete", "/fail"))
         if worker_route:
             provided = request.headers.get("authorization", "").removeprefix("Bearer ")

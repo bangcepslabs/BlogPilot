@@ -42,6 +42,8 @@ def set_worker_status(
 ) -> WorkerHeartbeat:
     checked_at = now or datetime.now(UTC)
     heartbeat = db.get(WorkerHeartbeat, 1)
+    previous_queue_state = heartbeat.queue_state if heartbeat is not None else "STOPPED"
+    previous_auth_paused = heartbeat.ai_paused if heartbeat is not None else False
     if heartbeat is None:
         heartbeat = WorkerHeartbeat(id=1)
         db.add(heartbeat)
@@ -59,6 +61,29 @@ def set_worker_status(
     elif heartbeat.queue_state in {"STOPPED", "AUTH_REQUIRED"}:
         heartbeat.queue_state = "IDLE"
     heartbeat.checked_at = checked_at
+    now_auth_required = heartbeat.queue_state == "AUTH_REQUIRED" or heartbeat.ai_paused
+    if now_auth_required and (previous_queue_state != "AUTH_REQUIRED" or not previous_auth_paused):
+        from app.services.operational_events import record_event
+
+        record_event(
+            db,
+            event_key=f"codex-auth-required:{local_usage_date(checked_at)}",
+            kind="CODEX_AUTH_REQUIRED",
+            severity="ERROR",
+            details="Codex worker requires attended authentication",
+            now=checked_at,
+        )
+    elif not now_auth_required and (previous_queue_state == "AUTH_REQUIRED" or previous_auth_paused):
+        from app.services.operational_events import record_event
+
+        record_event(
+            db,
+            event_key=f"codex-auth-recovered:{local_usage_date(checked_at)}",
+            kind="CODEX_AUTH_RECOVERED",
+            severity="INFO",
+            details="Codex worker authentication is available again",
+            now=checked_at,
+        )
     db.commit()
     db.refresh(heartbeat)
     return heartbeat
@@ -97,6 +122,13 @@ def claim_codex_job(
     if db.get_bind().dialect.name == "sqlite":
         # Acquire the SQLite write lock before checking the running-job invariant.
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    config = db.get(SchedulerConfig, 1)
+    if approved_only and (config is None or not config.queue_worker_enabled):
+        db.rollback()
+        return None
+    if config is not None and config.automation_paused:
+        db.rollback()
+        raise WorkerBlocked("자동화가 관리자에 의해 일시 중지되었습니다.", 423)
     if not worker_is_ready(db, now=now):
         heartbeat = db.get(WorkerHeartbeat, 1)
         status_code = 429 if heartbeat and heartbeat.queue_state == "LIMIT_REACHED" else (
@@ -142,18 +174,38 @@ def claim_codex_job(
         .values(usage_date=usage_date, reserved_count=0, updated_at=now or datetime.now(UTC))
         .on_conflict_do_nothing(index_elements=["usage_date"])
     )
+    config = db.get(SchedulerConfig, 1)
+    configured_limit = config.daily_generation_limit if config is not None else MAX_DAILY_CODEX_REQUESTS
+    daily_limit = max(0, min(MAX_DAILY_CODEX_REQUESTS, configured_limit))
     budget = db.execute(
         update(DailyAIUsage)
         .where(
             DailyAIUsage.usage_date == usage_date,
-            DailyAIUsage.reserved_count < MAX_DAILY_CODEX_REQUESTS,
+            DailyAIUsage.reserved_count < daily_limit,
         )
         .values(reserved_count=DailyAIUsage.reserved_count + 1, updated_at=now or datetime.now(UTC))
     )
     if budget.rowcount != 1:
-        db.rollback()
-        raise WorkerBlocked("오늘 Codex 생성 한도에 도달했다.", 429)
+        heartbeat = db.get(WorkerHeartbeat, 1)
+        if heartbeat is None:
+            heartbeat = WorkerHeartbeat(id=1)
+            db.add(heartbeat)
+        heartbeat.queue_state = "LIMIT_REACHED"
+        heartbeat.checked_at = now or datetime.now(UTC)
+        heartbeat.state = "LIMIT_REACHED"
+        from app.services.operational_events import record_event
 
+        usage_day = local_usage_date(now)
+        record_event(
+            db,
+            event_key=f"codex-limit-reached:{usage_day}",
+            kind="CODEX_USAGE_LIMIT_REACHED",
+            severity="ERROR",
+            details=f"Daily request limit {daily_limit} reached",
+            now=now,
+        )
+        db.commit()
+        raise WorkerBlocked("Codex daily request limit reached", 429)
     running_job = exists(
         select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")
     )
@@ -208,9 +260,6 @@ def approve_generation_job_for_queue(db: Session, job: GenerationJob) -> None:
 
 
 def claim_approved_codex_job(db: Session, *, now: datetime | None = None) -> GenerationJob | None:
-    config = db.get(SchedulerConfig, 1)
-    if config is None or not config.queue_worker_enabled:
-        return None
     return claim_codex_job(db, now=now, approved_only=True)
 
 

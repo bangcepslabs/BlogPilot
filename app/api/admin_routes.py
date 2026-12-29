@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -30,6 +30,8 @@ from app.models.records import (
 )
 from app.schemas.admin import ArticlePreviewRequest, ArticleUpdate
 from app.schemas.operations import (
+    PipelineControlUpdate,
+    ReleaseApprovalRequest,
     SchedulerUpdate,
     WorkerControlUpdate,
     WorkerStatusUpdate,
@@ -41,7 +43,9 @@ from app.security import (
     verify_password,
 )
 from app.services.article_history import record_article_history
+from app.services.discord_notifications import webhook_configured
 from app.services.markdown_export import markdown_to_safe_html
+from app.services.operational_events import record_event
 from app.services.publishing import (
     ManualPublisher,
     PublicationBlocked,
@@ -55,6 +59,7 @@ from app.services.publishing import (
     safe_citations_html,
 )
 from app.services.publishing.verification import verify_publication
+from app.services.release_updates import ReleaseCheckError, check_latest_release
 from app.services.research.auto_approval import apply_automatic_approval, has_automatic_approval
 from app.services.research.revalidation import manuscript_hash, revalidate_edited_article
 from app.services.scheduler import ensure_scheduler_config, next_collection_time
@@ -68,6 +73,7 @@ from app.services.worker_safety import (
     local_usage_date,
     set_worker_status,
 )
+from app.version import APP_VERSION
 
 router = APIRouter()
 
@@ -158,6 +164,33 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             else:
                 worker_status = heartbeat.state
     usage = db.get(DailyAIUsage, local_usage_date(now))
+    def kst_iso(value: datetime | None) -> str | None:
+        if value is None:
+            return None
+        moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value
+        return moment.astimezone(ZoneInfo("Asia/Seoul")).isoformat()
+
+    publisher_heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    publisher_status = "OFFLINE"
+    publisher_last_seen_at = None
+    if publisher_heartbeat is not None:
+        publisher_last_seen_at = kst_iso(publisher_heartbeat.checked_at)
+        checked = publisher_heartbeat.checked_at
+        checked = checked.replace(tzinfo=UTC) if checked.tzinfo is None else checked
+        if (now - checked).total_seconds() <= 180:
+            publisher_status = "PAUSED" if publisher_heartbeat.paused else publisher_heartbeat.state
+    last_backup_success = db.scalar(
+        select(OperationalEvent)
+        .where(OperationalEvent.kind == "BACKUP_SUCCEEDED")
+        .order_by(OperationalEvent.occurred_at.desc())
+        .limit(1)
+    )
+    last_backup_failure = db.scalar(
+        select(OperationalEvent)
+        .where(OperationalEvent.kind == "BACKUP_FAILED")
+        .order_by(OperationalEvent.occurred_at.desc())
+        .limit(1)
+    )
     recent_generation_jobs = list(
         db.scalars(
             select(GenerationJob)
@@ -179,12 +212,6 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             and config.ai_generation_support_confirmed
         ),
     )
-    def kst_iso(value: datetime | None) -> str | None:
-        if value is None:
-            return None
-        moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value
-        return moment.astimezone(ZoneInfo("Asia/Seoul")).isoformat()
-
     recent_runs = []
     for run in runs:
         try:
@@ -225,6 +252,7 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "collection_enabled": config.collection_enabled,
         "collection_times": list(config.collection_times),
         "timezone": "Asia/Seoul",
+        "app_version": APP_VERSION,
         "scheduler_running": scheduler_running,
         "scheduler_state": "RUNNING" if scheduler_running else "STOPPED",
         "next_collection_at": next_run.isoformat() if next_run else None,
@@ -259,12 +287,34 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "queue_worker_enabled": config.queue_worker_enabled,
         "worker_queue_state": heartbeat.queue_state if heartbeat else "OFFLINE",
         "publisher_auto_queue_enabled": config.publisher_auto_queue_enabled,
-        "automatic_approval_enabled": get_settings().auto_approval_enabled,
+        "automatic_approval_enabled": config.automatic_approval_enabled,
+        "discord_notifications_enabled": config.discord_notifications_enabled,
+        "discord_webhook_configured": webhook_configured(get_settings().discord_webhook_url),
+        "minimum_recommendation_score": config.minimum_recommendation_score,
+        "source_max_age_hours": config.source_max_age_hours,
         "automation_paused": config.automation_paused,
         "worker_status": worker_status,
         "worker_last_seen_at": kst_iso(heartbeat.checked_at) if heartbeat else None,
+        "publisher_status": publisher_status,
+        "publisher_last_seen_at": publisher_last_seen_at,
+        "publisher_pending_jobs": db.scalar(
+            select(func.count(Article.id)).where(
+                Article.publication_status == PublicationStatus.PUBLISHING.value,
+                Article.deleted_at.is_(None),
+            )
+        ) or 0,
+        "publisher_uncertain_jobs": db.scalar(
+            select(func.count(Article.id)).where(
+                Article.publication_status == PublicationStatus.PUBLISH_UNCERTAIN.value,
+                Article.deleted_at.is_(None),
+            )
+        ) or 0,
+        "backup_last_success_at": kst_iso(last_backup_success.occurred_at) if last_backup_success else None,
+        "backup_last_failure_at": kst_iso(last_backup_failure.occurred_at) if last_backup_failure else None,
         "today_generation_count": usage.reserved_count if usage else 0,
-        "daily_generation_limit": 2,
+        "daily_generation_limit": min(2, config.daily_generation_limit),
+        "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
+        "daily_publication_limit": min(1, config.daily_publication_limit),
         "queued_generation_jobs": [
             {
                 "id": job.id,
@@ -703,6 +753,7 @@ def tistory_worker_heartbeat(data: dict, db: Session = Depends(get_db)):  # noqa
     if state not in {"ONLINE", "IDLE", "RUNNING", "PAUSED", "AUTH_REQUIRED", "OFFLINE", "READY", "LOGIN_REQUIRED", "WORKING", "ERROR"}:
         raise HTTPException(status_code=422, detail="지원하지 않는 Publisher 작업 상태다.")
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    previous_state = heartbeat.state if heartbeat is not None else "OFFLINE"
     if heartbeat is None:
         heartbeat = TistoryPublisherHeartbeat(id=1)
         db.add(heartbeat)
@@ -710,6 +761,28 @@ def tistory_worker_heartbeat(data: dict, db: Session = Depends(get_db)):  # noqa
         heartbeat.state = state
     heartbeat.headless = bool(data.get("headless", False))
     heartbeat.checked_at = datetime.now(UTC)
+    if state in {"AUTH_REQUIRED", "LOGIN_REQUIRED"} and previous_state not in {
+        "AUTH_REQUIRED", "LOGIN_REQUIRED"
+    }:
+        record_event(
+            db,
+            event_key=f"tistory-auth-required:{local_usage_date(heartbeat.checked_at)}",
+            kind="TISTORY_AUTH_REQUIRED",
+            severity="ERROR",
+            details="Tistory Publisher requires attended authentication",
+            now=heartbeat.checked_at,
+        )
+    elif state in {"READY", "ONLINE", "IDLE"} and previous_state in {
+        "AUTH_REQUIRED", "LOGIN_REQUIRED"
+    }:
+        record_event(
+            db,
+            event_key=f"tistory-auth-recovered:{local_usage_date(heartbeat.checked_at)}",
+            kind="TISTORY_AUTH_RECOVERED",
+            severity="INFO",
+            details="Tistory Publisher authentication is available again",
+            now=heartbeat.checked_at,
+        )
     db.commit()
     return {"status": "recorded", "state": state}
 
@@ -749,6 +822,9 @@ def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
 @router.post("/api/v1/worker/tistory/claim-next")
 def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
     """Atomically hand one queued, approved article to the isolated host worker."""
+    config = ensure_scheduler_config(db)
+    if config.automation_paused:
+        return {"status": "paused"}
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is not None and heartbeat.paused:
         return {"status": "idle"}
@@ -833,6 +909,14 @@ def tistory_worker_complete(
         )
         .values(details=f"PLAYWRIGHT_WORKER_REPORTED_{outcome}")
     )
+    record_event(
+        db,
+        event_key=f"publisher-editor-result:{article_id}:{outcome}",
+        kind="PUBLISHER_EDITOR_READY" if outcome == "EDITOR_READY" else "PUBLISHER_EDITOR_FAILED",
+        severity="INFO" if outcome == "EDITOR_READY" else "ERROR",
+        related_job_id=article_id,
+        details=f"attended editor outcome={outcome}; no save or publish was submitted",
+    )
     db.commit()
     return {"status": article.publication_status}
 
@@ -867,6 +951,21 @@ def save_tistory_result(
         .values(details="PLAYWRIGHT_RESOLVED_BY_ADMIN")
     )
     _history(db, article, f"TISTORY_{outcome}")
+    db.flush()
+    publication_log = db.scalar(
+        select(PublicationLog)
+        .where(PublicationLog.article_id == article.id, PublicationLog.outcome == outcome)
+        .order_by(PublicationLog.id.desc())
+        .limit(1)
+    )
+    record_event(
+        db,
+        event_key=f"publication-result:{publication_log.id if publication_log else article.id}:{outcome}",
+        kind=f"PUBLICATION_{outcome}",
+        severity="INFO" if outcome == PublicationStatus.PUBLISHED.value else "ERROR",
+        related_job_id=article.id,
+        details=f"publication outcome={outcome}",
+    )
     db.commit()
     return RedirectResponse(f"/articles/{article_id}/edit?publication_updated=1", status_code=303)
 
@@ -1008,6 +1107,53 @@ def operations_page(request: Request, db: Annotated[Session, Depends(get_db)]):
     )
 
 
+@router.get("/api/v1/admin/releases/latest")
+def latest_github_release(db: Annotated[Session, Depends(get_db)]):
+    try:
+        release = check_latest_release(current_version=APP_VERSION)
+    except ReleaseCheckError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    now = datetime.now(UTC)
+    record_event(
+        db,
+        event_key=f"github-release-check:{release['tag']}:{release['sha']}:{int(now.timestamp())}",
+        kind="GITHUB_RELEASE_CHECKED",
+        severity="INFO" if release["checks"] == "SUCCESS" else "WARNING",
+        details=json.dumps({
+            "tag": release["tag"], "sha": release["sha"], "checks": release["checks"],
+            "update_available": release["update_available"],
+        }, separators=(",", ":")),
+        now=now,
+    )
+    db.commit()
+    return release
+
+
+@router.post("/api/v1/admin/releases/approve")
+def approve_github_release(
+    data: ReleaseApprovalRequest,
+    db: Annotated[Session, Depends(get_db)],
+):
+    try:
+        latest = check_latest_release(current_version=APP_VERSION)
+    except ReleaseCheckError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not latest["can_deploy"] or latest["tag"] != data.tag or latest["sha"] != data.sha:
+        raise HTTPException(status_code=409, detail="최신 정식 릴리스와 모든 GitHub 검사가 성공한 SHA만 승인할 수 있다.")
+    now = datetime.now(UTC)
+    details = json.dumps({"tag": data.tag, "sha": data.sha, "checks": "SUCCESS"}, separators=(",", ":"))
+    record_event(
+        db,
+        event_key=f"release-approved:{data.tag}:{data.sha}:{now.isoformat(timespec='microseconds')}",
+        kind="DEPLOY_APPROVED",
+        severity="INFO",
+        details=details,
+        now=now,
+    )
+    db.commit()
+    return {"approved": True, "tag": data.tag, "sha": data.sha, "execution": "operator_cli_required"}
+
+
 @router.get("/api/v1/admin/scheduler")
 def scheduler_settings(request: Request, db: Annotated[Session, Depends(get_db)]):
     result = _scheduler_data(request, db)
@@ -1043,28 +1189,26 @@ def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
                        "validation_status": article.validation_status})
     return {"automatic_publisher_queue": config.publisher_auto_queue_enabled,
             "automation_paused": config.automation_paused, "articles": stages,
-            "automatic_approval_enabled": get_settings().auto_approval_enabled,
+            "automatic_approval_enabled": config.automatic_approval_enabled,
+            "discord_notifications_enabled": config.discord_notifications_enabled,
+            "discord_webhook_configured": webhook_configured(get_settings().discord_webhook_url),
             "automatic_publication_enabled": get_settings().auto_publish,
-            "daily_generation_limit": 2,
-            "daily_scheduled_generation_limit": 1,
-            "daily_automatic_publication_limit": 1}
+            "daily_generation_limit": min(2, config.daily_generation_limit),
+            "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
+            "daily_automatic_publication_limit": min(1, config.daily_publication_limit)}
 
 
 @router.put("/api/v1/admin/pipeline/control")
-def update_pipeline_control(data: dict, db: Session = Depends(get_db)):  # noqa: B008
-    if set(data) - {"publisher_auto_queue_enabled", "automation_paused"}:
-        raise HTTPException(status_code=422, detail="지원하지 않는 자동화 설정이다.")
-    if any(not isinstance(value, bool) for value in data.values()):
-        raise HTTPException(status_code=422, detail="자동화 설정은 true 또는 false여야 한다.")
+def update_pipeline_control(data: PipelineControlUpdate, db: Session = Depends(get_db)):  # noqa: B008
     config = ensure_scheduler_config(db)
-    if "publisher_auto_queue_enabled" in data:
-        config.publisher_auto_queue_enabled = data["publisher_auto_queue_enabled"]
-    if "automation_paused" in data:
-        config.automation_paused = data["automation_paused"]
+    values = data.model_dump(exclude_unset=True)
+    for field, value in values.items():
+        setattr(config, field, value)
     db.commit()
-    return {"publisher_auto_queue_enabled": config.publisher_auto_queue_enabled,
-            "automation_paused": config.automation_paused}
-
+    return {
+        "publisher_auto_queue_enabled": config.publisher_auto_queue_enabled,
+        "automation_paused": config.automation_paused,
+    }
 
 @router.put("/api/v1/admin/scheduler")
 def update_scheduler_settings(
@@ -1082,6 +1226,16 @@ def update_scheduler_settings(
     config.ai_generation_enabled = data.ai_generation_enabled
     config.ai_generation_times = data.ai_generation_times
     config.ai_generation_support_confirmed = data.ai_generation_support_confirmed
+    if data.minimum_recommendation_score is not None:
+        config.minimum_recommendation_score = data.minimum_recommendation_score
+    if data.source_max_age_hours is not None:
+        config.source_max_age_hours = data.source_max_age_hours
+    if data.daily_generation_limit is not None:
+        config.daily_generation_limit = data.daily_generation_limit
+    if data.daily_scheduled_generation_limit is not None:
+        config.daily_scheduled_generation_limit = data.daily_scheduled_generation_limit
+    if data.daily_publication_limit is not None:
+        config.daily_publication_limit = data.daily_publication_limit
     db.commit()
     scheduler = getattr(request.app.state, "collection_scheduler", None)
     if scheduler is not None:
@@ -1098,9 +1252,9 @@ def worker_control_status(db: Annotated[Session, Depends(get_db)]):
         "queue_worker_enabled": config.queue_worker_enabled,
         "queue_state": heartbeat.queue_state if heartbeat else "OFFLINE",
         "checked_at": heartbeat.checked_at.isoformat() if heartbeat and heartbeat.checked_at else None,
-        "daily_generation_limit": 2,
-        "daily_scheduled_generation_limit": 1,
-        "daily_automatic_publication_limit": 1,
+        "daily_generation_limit": min(2, config.daily_generation_limit),
+        "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
+        "daily_automatic_publication_limit": min(1, config.daily_publication_limit),
     }
 
 
@@ -1246,13 +1400,6 @@ def worker_queue_status(db: Annotated[Session, Depends(get_db)]):
 
 @router.post("/api/v1/worker/queue/claim-next")
 def worker_claim_approved_next(db: Session = Depends(get_db)):  # noqa: B008
-    config = ensure_scheduler_config(db)
-    if not config.queue_worker_enabled:
-        heartbeat = db.get(WorkerHeartbeat, 1)
-        if heartbeat is not None:
-            heartbeat.queue_state = "PAUSED"
-            db.commit()
-        return {"status": "paused"}
     try:
         job = claim_approved_codex_job(db)
     except WorkerBlocked as exc:

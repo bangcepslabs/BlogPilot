@@ -328,6 +328,8 @@ def test_revalidation_route_is_idempotent_and_queues_attended_publisher_once(
         ))
         config = ensure_scheduler_config(db)
         config.publisher_auto_queue_enabled = True
+        config.automatic_approval_enabled = True
+        config.automatic_approval_initialized = True
         db.commit()
         article_id = article.id
 

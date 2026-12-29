@@ -60,6 +60,14 @@ class SchedulerConfig(Base):
     queue_worker_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     publisher_auto_queue_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     automation_paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    automatic_approval_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    automatic_approval_initialized: Mapped[bool] = mapped_column(Boolean, default=False)
+    minimum_recommendation_score: Mapped[int] = mapped_column(Integer, default=65)
+    source_max_age_hours: Mapped[int] = mapped_column(Integer, default=168)
+    daily_generation_limit: Mapped[int] = mapped_column(Integer, default=2)
+    daily_scheduled_generation_limit: Mapped[int] = mapped_column(Integer, default=1)
+    daily_publication_limit: Mapped[int] = mapped_column(Integer, default=1)
+    discord_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 

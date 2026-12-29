@@ -19,6 +19,7 @@ from app.main import create_app
 from app.models.article import Article, ArticleStatus
 from app.models.records import PublicationLog, TistoryPublisherHeartbeat
 from app.services.ai.providers import DisabledAIProvider, MockAIProvider
+from app.version import APP_VERSION
 
 
 def test_application_starts():
@@ -59,7 +60,7 @@ def test_system_status_is_safe(client):
     response = client.get("/api/v1/system/status")
     assert response.status_code == 200
     assert response.json()["ai_provider"] == "disabled"
-    assert response.json()["version"] == "0.4.2"
+    assert response.json()["version"] == APP_VERSION
     assert response.json()["external_ai_enabled"] is False
     assert response.json()["auto_publish"] is False
     assert response.json()["collection_times"] == ["06:00", "18:00"]
@@ -101,7 +102,7 @@ def test_admin_dashboard_renders(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "BlogPilot" in response.text
-    assert "v0.4.2" in response.text
+    assert f"v{APP_VERSION}" in response.text
     assert "시스템 상태" in response.text
     assert "데이터베이스" in response.text and "정상" in response.text
 
@@ -229,7 +230,7 @@ def test_phase_4_rows_survive_phase_5_2_migration(tmp_path):
         assert connection.execute(text("SELECT title FROM source_items WHERE id=1")).scalar_one() == "Preserved source"
         assert connection.execute(text("SELECT status FROM generation_jobs WHERE id=1")).scalar_one() == "REVIEW_PENDING"
         assert connection.execute(text("SELECT title FROM articles WHERE id=1")).scalar_one() == "Preserved article"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0013_operational_events"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "final_auto_settings_20261229"
         assert "tistory_publisher_heartbeat" in inspect(engine).get_table_names()
         schedule = connection.execute(
             text("SELECT collection_enabled, collection_times, ai_generation_enabled, queue_worker_enabled FROM scheduler_config WHERE id=1")

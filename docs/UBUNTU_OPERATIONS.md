@@ -235,3 +235,59 @@ sudo journalctl -u blogpilot-worker.service -n 100 --no-pager
 ```
 
 인증된 Worker API의 `GET /api/v1/worker/queue/status` 응답에는 queue enabled, 대기 여부와 영속 queue state가 포함된다. stop state `LIMIT_REACHED`, `PAUSED`, `AUTH_REQUIRED`에서는 watch Worker가 새 작업을 claim하지 않는다. 중지 상태를 해소하기 전에 계정 인증 및 사용 조건을 직접 확인한다. 이 checkout에서는 NAS 서비스나 운영 DB를 변경하지 않았다.
+
+## 검토된 릴리스 배포 스크립트
+
+`/opt/blogpilot`에서 일반 서비스 저장소 소유자로 실행한다. `BLOGPILOT_RELEASE_TAG`와 `BLOGPILOT_RELEASE_SHA`를 명시하고 `bash scripts/deploy_release.sh`를 실행한다. 스크립트는 tag와 GitHub check-runs, clean 상태 및 lock을 확인하고, 일시중지 후 현재 작업 종료를 기다린다. 전용 backup service 결과를 확인하고 `verify_restore.py`로 별도 디렉터리에 복원 검증한 후 BlogPilot 앱만 교체한다. DB는 자동 복원하지 않는다. 실패하고 Alembic revision이 그대로인 경우에만 이전 앱 이미지를 복구하며, revision이 바뀌면 worker를 중단 상태로 둔다. 실행 전 sudoers, `gh` 로그인, Docker Compose image 이름, backup mount 및 systemd 권한을 테스트 환경에서 확인해야 한다. 실제 NAS 적용은 이 변경에서 수행하지 않았다. 자세한 조건은 `FINAL_INTEGRATION_REPORT.md`를 본다.
+
+## Final integration branch settings and migration
+
+`feature/final-integration` introduces Alembic revision `final_auto_settings_20261229` (28 characters) after `0013_operational_events`. It adds database-backed controls for automatic approval, score/age selection, daily generation/scheduled-generation/publication caps, and Discord notification enablement. Default values keep automatic approval and notification off. The one-time scheduler initialization copies the existing `AUTO_APPROVAL_ENABLED` value only for rows not yet initialized; subsequent changes come from the administrator UI.
+
+### HomePilot read-only status contract
+
+Configure a separate random `HOMEPILOT_STATUS_TOKEN` (32 or more characters) in the protected app environment. It is not the worker token and is never returned by the API. `GET /api/v1/monitoring/homepilot` requires `X-HomePilot-Token`; absent configuration returns 503 and an incorrect token returns 401. The JSON contains service/version/health, scheduler and next run times, worker/publisher states and counts, automation pause, recent collection/generation summaries, review/publisher counts, backup timestamps, redacted operational event kind/severity/time, and the most recent GitHub update check. It deliberately omits event details, prompts, article text, secrets, login material, and browser profile paths. Example:
+
+```json
+{
+  "service": "BlogPilot",
+  "version": "0.4.2",
+  "health": "ok",
+  "database": "ok",
+  "scheduler": {"state": "RUNNING", "collection_enabled": true, "next_collection_at": "2026-12-30T06:00:00+09:00"},
+  "worker": {"status": "offline", "queue_state": "OFFLINE", "pending_count": 0, "running_count": 0},
+  "publisher": {"status": "OFFLINE", "pending_count": 0, "uncertain_count": 0},
+  "automation_paused": false,
+  "counts": {"sources": 0, "review_pending": 0, "approved": 0, "publisher_pending": 0, "publisher_failed": 0},
+  "backup": {"last_success_at": null, "last_failure_at": null, "next_scheduled_at": null},
+  "recent_events": [],
+  "admin_action_required": true,
+  "update": null
+}
+```
+
+The endpoint is read-only and requires a dedicated token. HomePilot has not consumed it in a live integration test. `BLOGPILOT_BACKUP_TIMER_ENABLED=1` is required for the app to report the configured 04:30 KST next backup time; the application does not inspect host systemd itself.
+
+### GitHub release approval and deployment handoff
+
+The administrator operations page checks only GitHub's stable latest-release API, resolves the annotated/lightweight tag to a full commit SHA, and reads check-runs for that SHA. Missing, incomplete, failed, malformed, or non-newer releases cannot be approved. The approval is persisted as an operational event. The host-side `scripts/deploy_release.sh` requires a matching open approval event for the exact tag/SHA in addition to its existing GitHub Release and all-checks-success checks. The web app does not receive Docker or sudo access. After a successful deploy, repeating the same tag/SHA is refused by the host helper. A failed deploy is recorded with the tag/SHA; resolving the cause and retrying requires a new administrator approval event.
+
+Scheduled automatic updating remains unimplemented and disabled. An operator still invokes the release script manually after administrator approval. No GitHub token is stored by the app for public release checks; no arbitrary branch or user-supplied URL is followed.
+
+### Migration branch convergence
+
+This feature adds `final_auto_settings_20261229` with `down_revision=0013_operational_events`. The separate Phase 11 worktree has an uncommitted `0014_phase11_publication_settings`; do not edit it or copy one revision over the other. When both branches are intentionally integrated, first review both migration contents and existing data, then add an Alembic merge revision whose `down_revision` is the tuple `("final_auto_settings_20261229", "0014_phase11_publication_settings")`. Run `alembic upgrade heads` against a disposable copy of an 0013 database and verify both sets of columns/rows before any production migration. A downgrade across either branch is not an app-only rollback: stop both Workers, keep the new DB and backup, and require an attended compatibility/data-loss decision. Never auto-restore the old DB over new writes.
+
+The UI stores settings through CSRF-protected admin endpoints. Effective server limits are clamped to two total AI requests, one scheduled request, and one publication per KST day. Reaching the AI request budget persists `LIMIT_REACHED` and stops new claims until an administrator acknowledges it. The publication cap is visible for future operator planning, while live automatic publication remains blocked.
+
+`DISCORD_WEBHOOK_URL` is optional and is never stored in SQLite. The webhook allowlist accepts only Discord HTTPS webhook URLs. Notifications are emitted asynchronously after commit; failures are logged by exception type/status only and cannot fail the pipeline. Keep the URL in a protected environment file with restrictive permissions.
+
+This migration has not been applied to the NAS. Do not deploy until a reviewed branch integration resolves the separate uncommitted Phase 11 revision `0014_phase11_publication_settings`; if both histories are combined, create and verify an Alembic merge revision. No production settings, database, worker, or Publisher were changed.
+
+### Final integration follow-up
+
+The administrator operations page checks the latest stable release and records approval for one exact tag and commit SHA. The host deployment script independently verifies the public GitHub release and successful check-runs before it proceeds. The app does not have Docker or sudo access. An operator must run the script on the host.
+
+The read-only HomePilot route is `GET /api/v1/monitoring/homepilot`, authenticated with `X-HomePilot-Token`. Configure a separate random token in the protected application environment as `HOMEPILOT_STATUS_TOKEN`, with at least 32 characters. The response omits event details and article content. The route has passed an isolated app test, but no HomePilot client has consumed it.
+
+The new migration is `final_auto_settings_20261229`, down from `0013_operational_events`. A v0.4.2 image cannot start on a DB that already has this revision. If deployment fails after migration, keep the database and verified backup, stop Worker and Publisher, and leave automation paused for attended recovery. Do not restore the old DB over new writes automatically. The actual host deployment script and systemd rollback were not end-to-end tested on this PC.

@@ -20,6 +20,7 @@ from app.models.records import (
     ValidationResult,
 )
 from app.services.article_history import record_article_history
+from app.services.operational_events import record_event
 from app.services.research.auto_approval import apply_automatic_approval
 from app.services.research.content_checks import check_draft
 from app.services.research.feeds import FEEDS
@@ -381,6 +382,14 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
                     validation.details = json.dumps(details, ensure_ascii=False)
     job.status = "REVIEW_PENDING"
     job.error_message = "\n".join(errors)
+    record_event(
+        db,
+        event_key=f"generation-result:{job.id}",
+        kind="ARTICLE_AUTO_APPROVED" if auto_approved else "ARTICLE_REVIEW_REQUIRED",
+        severity="INFO" if auto_approved else "WARNING",
+        related_job_id=job.id,
+        details=f"article_id={article.id}; validation={status}; publication={article.publication_status}",
+    )
     db.commit()
     db.refresh(article)
     db.refresh(job)

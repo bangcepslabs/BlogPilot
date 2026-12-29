@@ -55,6 +55,8 @@ def test_scheduled_mock_pipeline_auto_approves_and_queues_attended_publisher(
         config.ai_generation_support_confirmed = True
         config.queue_worker_enabled = True
         config.publisher_auto_queue_enabled = True
+        config.automatic_approval_enabled = True
+        config.automatic_approval_initialized = True
         config.automation_paused = False
         source = SourceItem(
             source_name="GitHub Blog",
@@ -139,7 +141,7 @@ def test_admin_page_reports_actual_automation_settings_and_controls_publisher_qu
         page = client.get("/operations")
         assert page.status_code == 200
         assert 'id="pipeline-control-form"' in page.text
-        assert "AUTO_APPROVAL_ENABLED" in page.text
+        assert 'id="automatic-approval-enabled"' in page.text
         assert 'id="publisher-auto-queue-enabled"' in page.text
         assert "실제 공개 발행은 비활성화 상태다" in page.text
 
