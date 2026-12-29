@@ -103,6 +103,8 @@ def test_mock_continuous_pipeline_from_feed_to_simulated_private_result(
         config.ai_generation_support_confirmed = True
         config.queue_worker_enabled = True
         config.publisher_auto_queue_enabled = True
+        config.automatic_approval_enabled = True
+        config.automatic_approval_initialized = True
         config.automation_paused = False
         set_worker_status(db, available=True, chatgpt_authenticated=True, now=now)
         seed_feeds(db)

@@ -104,3 +104,41 @@ The continuous fixture E2E test chains mocked RSS collection, real candidate sel
 6. 종료는 터미널에서 `Ctrl+C`로 수행한다. 이 watch 프로세스는 종료 시 persistent context를 닫으므로, 같은 프로세스 안에서 로그인 유지 여부를 확인할 수는 있지만 프로세스 재시작 뒤 세션 유지는 별도의 관찰 항목으로 기록한다. 테스트 후 격리 Compose를 `down`으로 종료한다. 볼륨을 지우는 옵션은 사용하지 않는다.
 
 이 절차는 수동 인증이 필요한 검증 환경을 제공한다. 실제 Codex 생성 요청, 외부 티스토리 에디터 입력, 재시작 후 인증 유지 및 공개 발행은 완료된 검증으로 간주하지 않는다.
+
+## 2026-12-29 full automation completion update
+
+The `feature/final-integration` work now stores the recommendation threshold, source age window, daily generation/scheduled-generation/publication caps, conservative auto-approval toggle, and attended Publisher queue toggle in `scheduler_config`. A new Alembic revision `final_automation_settings_20261229` follows `0013_operational_events`; existing rows receive safe defaults (auto approval and Discord notifications off, generation caps 2 total / 1 scheduled, publication cap 1, score 65, source age 168 hours). The first scheduler-config initialization migrates the legacy `AUTO_APPROVAL_ENABLED` value once, then the administrator setting is authoritative.
+
+The operations screen now edits these controls with administrator session and CSRF protection and shows the real app version, Publisher heartbeat/queue state, backup event timestamps, and effective limits. Limits remain capped server-side: one scheduled request and two total Codex reservations per KST day, with one active job. A reached quota persists `LIMIT_REACHED` until an attended operator acknowledges it. Automatic approval is conservative, off by default, does not set the human `fact_checked_at`, and is independent of attended editor entry. Automatic public Tistory publishing remains blocked.
+
+Optional Discord webhook notifications are disabled by default. `DISCORD_WEBHOOK_URL` is read only from the protected environment; the configured URL must be an HTTPS Discord webhook URL. Notifications are queued only for committed operational events, sent asynchronously with a short timeout, and contain event kind/severity and an optional internal job ID without prompts, article text, tokens, or detailed errors. A notification failure does not fail the core operation.
+
+The current implementation adds a migration. It has been tested on an isolated SQLite database from the previous head and preserves existing rows. It has not been applied to NAS. Because Phase 11 has an uncommitted separate revision `0014_phase11_publication_settings` in another worktree, bringing both branches together later requires an Alembic merge revision after those changes are reviewed; that worktree was not modified here.
+
+The in-scope code does not implement live public Tistory publication or a GitHub-release self-updater. The deployment script remains an operator-invoked release deployment script, and its failure/rollback behavior still needs a separate disposable Linux host simulation. No live Codex request, Tistory write, production deployment, or external webhook delivery was performed in this update.
+
+## Final implementation and verification status (2026-12-29)
+
+| Capability | Status | Verified boundary / limitation |
+| --- | --- | --- |
+| Scheduled official feed collection, dedupe, recommendation | IMPLEMENTED_VERIFIED | Isolated real Compose service fetched the configured official feeds into its own SQLite volume: 92 new items and 0 reported failures. No operator database was read or written. |
+| Source-page fetch before generation request | IMPLEMENTED_VERIFIED | Existing source validation and isolated fixture/live feed tests pass. Provider evidence is stored before a request is claimable. |
+| Scheduled candidate selection and request registration | IMPLEMENTED_VERIFIED | KST caps, 65 score default, 168-hour age default, request/article duplicate checks and no-candidate AI skip are covered by tests. |
+| Codex CLI generation | IMPLEMENTED_UNVERIFIED | Queue reservation, one-at-a-time claim, persistence and failure-stop paths are tested. No Codex CLI inference was run on this PC. |
+| Factual/content validation and automatic approval | IMPLEMENTED_VERIFIED | Deterministic source/identifier/quality gate is exercised; auto approval is persisted, configurable, off by default, and never writes the human fact-check timestamp. Semantic entailment and complete claim extraction are not guaranteed. Unsupported claims stay in review. |
+| Publisher attended editor queue and HTML preparation | IMPLEMENTED_VERIFIED | Browser/fixture tests pass. Queue requires approval policy; no save or publish is submitted by this attended path. |
+| Live Tistory login/editor session | IMPLEMENTED_UNVERIFIED | No authenticated Tistory browser session was used in this worktree. |
+| Live automatic Tistory publication | BLOCKED_EXTERNAL | No officially confirmed supported automatic-publication method/policy. It remains disabled and there is no path that records a simulated result as live `PUBLISHED`. |
+| Public URL verification | IMPLEMENTED_VERIFIED | SSRF restrictions and mock HTTP/fixture outcomes pass. No real new post URL was checked. |
+| Persistent admin controls / daily caps / global pause | IMPLEMENTED_VERIFIED | Additive migration and protected admin API/browser tests pass. Actual isolated app settings survived a real container restart. Caps are clamped to 2 total AI requests, 1 scheduled request and 1 publication per KST day; `LIMIT_REACHED` remains durable until attended acknowledgement. |
+| Discord notifications | IMPLEMENTED_VERIFIED | Allowlist, secret URL handling, after-commit dispatch, dedupe and fail-open tests pass. No real webhook was configured or delivered. |
+| Isolated Docker integration service | IMPLEMENTED_VERIFIED | Port 18091, separate named volume, actual image build/start/health, migration to `final_automation_settings_20261229`, feed writes and container restart persistence passed. Service was later stopped without deleting its dedicated volume. |
+| One-command NAS deployment | IMPLEMENTED_UNVERIFIED | `deploy_release.sh` passed syntax and isolated command-shim failure simulations for backup, build and health failure: each failed closed, restored the previous pause state, and never restored/overwrote the DB. Build/health simulation selected the previous-image rollback branch. Real NAS/systemd/Docker deployment and real rollback remain untested. |
+| GitHub-release automatic update detector | NOT_IMPLEMENTED | Not required for the operator-invoked deployment script and not implemented in this update. |
+| Backup, host reboot recovery and live HomePilot | IMPLEMENTED_UNVERIFIED / BLOCKED_EXTERNAL | Existing backup code and fixture tests remain. This work did not run a NAS timer, reboot a host, or call HomePilot. |
+
+Final local checks: Linux Playwright Python image Pytest **266 passed**; Ruff **all checks passed** after copying into a Linux filesystem and restoring non-executable Python file modes; `pip-audit` found no known vulnerabilities in either lockfile; current-source Gitleaks scan found no leaks; default and isolated Compose configs passed; current app image Trivy scan reported **0 HIGH/CRITICAL**. `bash -n` and Python compilation checks passed. Push CI will additionally run the pinned whole-Git-history Gitleaks job and the full Linux workflow.
+
+Actual isolated service checks: Compose container `/health` returned `{"status":"ok"}` and system status reported version `0.4.2`, migrations at `final_automation_settings_20261229`, and safe defaults. The isolated collector added 92 official-feed items with 0 failures. Admin settings changed in the isolated DB survived an actual app-container restart and were then returned to safe test defaults. The dedicated test container was stopped without `down -v`; the isolated volume remains available for review.
+
+No real Codex inference, Tistory login/input/publication, Discord delivery, NAS deployment, database restore, host reboot, or external monitoring integration was performed. Existing `G:\Bang\BlogPilot` `local-artifacts` and Phase 11 worktree were left untouched. The separate Phase 11 untracked migration still exists; combining its revision and this branch's new migration will require an explicit Alembic merge revision.

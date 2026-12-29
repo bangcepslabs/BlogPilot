@@ -239,3 +239,13 @@ sudo journalctl -u blogpilot-worker.service -n 100 --no-pager
 ## 검토된 릴리스 배포 스크립트
 
 `/opt/blogpilot`에서 일반 서비스 저장소 소유자로 실행한다. `BLOGPILOT_RELEASE_TAG`와 `BLOGPILOT_RELEASE_SHA`를 명시하고 `bash scripts/deploy_release.sh`를 실행한다. 스크립트는 tag와 GitHub check-runs, clean 상태 및 lock을 확인하고, 일시중지 후 현재 작업 종료를 기다린다. 전용 backup service 결과를 확인하고 `verify_restore.py`로 별도 디렉터리에 복원 검증한 후 BlogPilot 앱만 교체한다. DB는 자동 복원하지 않는다. 실패하고 Alembic revision이 그대로인 경우에만 이전 앱 이미지를 복구하며, revision이 바뀌면 worker를 중단 상태로 둔다. 실행 전 sudoers, `gh` 로그인, Docker Compose image 이름, backup mount 및 systemd 권한을 테스트 환경에서 확인해야 한다. 실제 NAS 적용은 이 변경에서 수행하지 않았다. 자세한 조건은 `FINAL_INTEGRATION_REPORT.md`를 본다.
+
+## Final integration branch settings and migration
+
+`feature/final-integration` introduces Alembic revision `final_automation_settings_20261229` after `0013_operational_events`. It adds database-backed controls for automatic approval, score/age selection, daily generation/scheduled-generation/publication caps, and Discord notification enablement. Default values keep automatic approval and notification off. The one-time scheduler initialization copies the existing `AUTO_APPROVAL_ENABLED` value only for rows not yet initialized; subsequent changes come from the administrator UI.
+
+The UI stores settings through CSRF-protected admin endpoints. Effective server limits are clamped to two total AI requests, one scheduled request, and one publication per KST day. Reaching the AI request budget persists `LIMIT_REACHED` and stops new claims until an administrator acknowledges it. The publication cap is visible for future operator planning, while live automatic publication remains blocked.
+
+`DISCORD_WEBHOOK_URL` is optional and is never stored in SQLite. The webhook allowlist accepts only Discord HTTPS webhook URLs. Notifications are emitted asynchronously after commit; failures are logged by exception type/status only and cannot fail the pipeline. Keep the URL in a protected environment file with restrictive permissions.
+
+This migration has not been applied to the NAS. Do not deploy until a reviewed branch integration resolves the separate uncommitted Phase 11 revision `0014_phase11_publication_settings`; if both histories are combined, create and verify an Alembic merge revision. No production settings, database, worker, or Publisher were changed.

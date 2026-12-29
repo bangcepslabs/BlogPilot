@@ -36,11 +36,17 @@ flock -n 9 || fail "Another BlogPilot deployment is running."
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 runtime_control() {
-  local action="$1" previous="${2:-}"
+  local action="$1" previous="${2:-}" event_kind="${3:-}" event_severity="${4:-}"
   sudo docker exec -i --user 999:102 \
     -e "BLOGPILOT_DEPLOY_ACTION=$action" \
     -e "BLOGPILOT_DEPLOY_PREVIOUS_PAUSED=$previous" \
+    -e "BLOGPILOT_DEPLOY_EVENT_KIND=$event_kind" \
+    -e "BLOGPILOT_DEPLOY_EVENT_SEVERITY=$event_severity" \
     "$APP_CONTAINER" python - < "$ROOT/scripts/deploy_runtime_control.py"
+}
+
+record_deploy_event() {
+  runtime_control event "" "$1" "$2" >/dev/null 2>&1 || true
 }
 
 service_restore_prior_state() {
@@ -65,6 +71,7 @@ on_exit() {
   local code=$?
   trap - EXIT ERR INT TERM
   (( code == 0 )) && return 0
+  record_deploy_event DEPLOY_FAILED ERROR
   if (( DEPLOYMENT_STARTED )); then
     echo "Deployment failed. Database is preserved; no database restore is attempted."
     local current_migration=""
@@ -177,5 +184,6 @@ runtime_control restore "$PREVIOUS_PAUSED"
 service_restore_prior_state
 WORKERS_STOPPED=0
 DEPLOYMENT_STARTED=0
+record_deploy_event DEPLOY_SUCCEEDED INFO
 echo "Deployment completed. Tag=$TAG SHA=$EXPECTED_SHA rollback_image=$ROLLBACK_TAG backup=$BACKUP"
 echo "Database was not restored or overwritten. Keep the verified backup and rollback image until manual post-deployment validation."

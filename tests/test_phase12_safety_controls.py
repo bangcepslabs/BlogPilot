@@ -159,6 +159,8 @@ def test_verified_fixture_generation_auto_approves_without_human_factcheck_and_q
         )
         config = ensure_scheduler_config(db)
         config.publisher_auto_queue_enabled = True
+        config.automatic_approval_enabled = True
+        config.automatic_approval_initialized = True
         db.add(job)
         db.commit()
         output = json.dumps({

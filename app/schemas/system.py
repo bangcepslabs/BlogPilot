@@ -26,6 +26,10 @@ class SystemStatus(BaseModel):
     last_generation_failure_at: str | None = None
     today_generation_count: int = 0
     daily_generation_limit: int = 2
+    daily_scheduled_generation_limit: int = 1
+    daily_publication_limit: int = 1
+    minimum_recommendation_score: int = 65
+    source_max_age_hours: int = 168
     worker_status: str = "offline"
     worker_queue_state: str = "OFFLINE"
     worker_last_seen_at: str | None = None
@@ -33,6 +37,8 @@ class SystemStatus(BaseModel):
     generation_counts: dict[str, int] = Field(default_factory=lambda: {"queued": 0, "running": 0, "succeeded": 0, "failed": 0})
     ai_generation_schedule_enabled: bool = False
     automatic_approval_enabled: bool = False
+    discord_notifications_enabled: bool = False
+    discord_webhook_configured: bool = False
     automatic_publisher_queue_enabled: bool = False
     automatic_publication_enabled: bool = False
     automation_paused: bool = False

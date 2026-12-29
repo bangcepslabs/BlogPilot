@@ -1,18 +1,35 @@
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import event as sa_event
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session as ORMSession
 
+from app.core.config import get_settings
 from app.models.records import OperationalEvent, SchedulerConfig
+from app.services.discord_notifications import DiscordWebhookAlertSink
 
 SEVERITIES = {"INFO", "WARNING", "ERROR", "CRITICAL"}
 
 
 class AlertSink:
-    """Notification boundary. This implementation deliberately sends nothing externally."""
+    """Notification boundary; the optional webhook is strictly best effort."""
 
-    def emit(self, event: OperationalEvent) -> None:
-        return None
+    def emit(self, webhook_url: str, payload: dict) -> None:
+        DiscordWebhookAlertSink(webhook_url).emit(payload)
+
+
+@sa_event.listens_for(ORMSession, "after_commit")
+def _deliver_committed_notifications(session: ORMSession) -> None:
+    pending = session.info.pop("blogpilot_pending_notifications", [])
+    sink = AlertSink()
+    for webhook_url, payload in pending:
+        sink.emit(webhook_url, payload)
+
+
+@sa_event.listens_for(ORMSession, "after_rollback")
+def _discard_rolled_back_notifications(session: ORMSession) -> None:
+    session.info.pop("blogpilot_pending_notifications", None)
 
 
 def record_event(
@@ -39,7 +56,15 @@ def record_event(
             config = db.get(SchedulerConfig, 1)
             if config is not None:
                 config.automation_paused = True
-    AlertSink().emit(event)
+    config = db.get(SchedulerConfig, 1)
+    webhook_url = get_settings().discord_webhook_url.strip()
+    if config is not None and config.discord_notifications_enabled and webhook_url:
+        content = f"BlogPilot {severity}: {kind[:60]}"
+        if related_job_id is not None:
+            content += f" (job #{related_job_id})"
+        db.info.setdefault("blogpilot_pending_notifications", []).append(
+            (webhook_url, {"content": content[:500], "allowed_mentions": {"parse": []}})
+        )
     return event
 
 

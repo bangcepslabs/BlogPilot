@@ -19,6 +19,7 @@ from app.models.records import (
     SourceItem,
     WorkerHeartbeat,
 )
+from app.services.operational_events import record_event
 from app.services.research.generation import request_generation_job
 from app.services.research.recommendations import recommendation_data
 from app.services.worker_safety import (
@@ -171,6 +172,16 @@ def _record_terminal_run(
     run.error_message = error[:120]
     run.result_summary = json.dumps(summary or {}, ensure_ascii=False, separators=(",", ":"))
     run.finished_at = now
+    if status in {"SUCCEEDED", "FAILED", "LIMIT_REACHED", "SKIPPED_AUTH_REQUIRED", "SKIPPED_WORKER_OFFLINE"}:
+        record_event(
+            db,
+            event_key=f"generation-run:{run.id}:{status}",
+            kind="GENERATION_REQUEST_QUEUED" if status == "SUCCEEDED" else "GENERATION_STOPPED",
+            severity="INFO" if status == "SUCCEEDED" else "ERROR",
+            related_job_id=(summary or {}).get("job_id"),
+            details=f"scheduled generation status={status}",
+            now=now,
+        )
     db.commit()
     return {"status": status, **(summary or {}), **({"error": error[:120]} if error else {})}
 
@@ -271,11 +282,18 @@ def run_generation_once(
             ScheduledRun.scheduled_for < end_day,
         )
     ) or 0
-    if scheduled_used >= 1:
+    scheduled_limit = max(0, min(1, config.daily_scheduled_generation_limit))
+    if scheduled_limit == 0:
+        return _record_terminal_run(
+            db, run=run, status="SKIPPED_SCHEDULED_LIMIT_DISABLED", now=current,
+            error="Scheduled generation is disabled by its daily limit setting",
+            summary={"used": scheduled_used, "limit": scheduled_limit},
+        )
+    if scheduled_used >= scheduled_limit:
         return _record_terminal_run(
             db, run=run, status="LIMIT_REACHED", now=current,
             error="Daily scheduled generation limit has been reached",
-            summary={"used": scheduled_used, "limit": 1},
+            summary={"used": scheduled_used, "limit": scheduled_limit},
         )
     pending = db.scalar(
         select(func.count(GenerationJob.id)).where(
@@ -286,14 +304,23 @@ def run_generation_once(
         )
     ) or 0
     used = (usage.reserved_count if usage else 0) + pending
-    if used >= MAX_DAILY_CODEX_REQUESTS:
+    daily_limit = max(0, min(MAX_DAILY_CODEX_REQUESTS, config.daily_generation_limit))
+    if used >= daily_limit:
+        heartbeat.queue_state = "LIMIT_REACHED"
+        heartbeat.checked_at = current
+        heartbeat.state = "LIMIT_REACHED"
         return _record_terminal_run(
             db, run=run, status="LIMIT_REACHED", now=current,
             error="Daily Codex request limit has been reached",
-            summary={"used": used, "limit": MAX_DAILY_CODEX_REQUESTS},
+            summary={"used": used, "limit": daily_limit},
         )
 
-    item, details, diagnostics = select_recommended_source_with_diagnostics(db, now=current)
+    item, details, diagnostics = select_recommended_source_with_diagnostics(
+        db,
+        now=current,
+        max_age=timedelta(hours=max(72, min(720, config.source_max_age_hours))),
+        minimum_score=max(0, min(100, config.minimum_recommendation_score)),
+    )
     if item is None:
         return _record_terminal_run(
             db, run=run, status="SKIPPED_NO_CANDIDATE", now=current,

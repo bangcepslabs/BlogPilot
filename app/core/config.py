@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     max_posts_per_day: int = Field(default=2, ge=0)
     stop_on_rate_limit: bool = True
     auto_approval_enabled: bool = False
+    discord_webhook_url: str = ""
     auto_publish: bool = False
     image_generation: bool = False
     admin_password_hash: str = ""

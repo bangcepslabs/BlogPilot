@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 
 class SchedulerUpdate(BaseModel):
@@ -10,6 +10,11 @@ class SchedulerUpdate(BaseModel):
     ai_generation_enabled: bool = False
     ai_generation_times: list[str] = Field(default_factory=lambda: ["09:00"], max_length=4)
     ai_generation_support_confirmed: bool = False
+    minimum_recommendation_score: int | None = Field(default=None, ge=0, le=100)
+    source_max_age_hours: int | None = Field(default=None, ge=72, le=720)
+    daily_generation_limit: int | None = Field(default=None, ge=0, le=2)
+    daily_scheduled_generation_limit: int | None = Field(default=None, ge=0, le=1)
+    daily_publication_limit: int | None = Field(default=None, ge=0, le=1)
 
     @field_validator("collection_times")
     @classmethod
@@ -30,8 +35,26 @@ class SchedulerUpdate(BaseModel):
     def enabled_ai_requires_time(self):
         if self.ai_generation_enabled and not self.ai_generation_times:
             raise ValueError("At least one generation time is required when scheduled generation is enabled")
+        if (
+            self.daily_scheduled_generation_limit is not None
+            and self.daily_generation_limit is not None
+            and self.daily_scheduled_generation_limit > self.daily_generation_limit
+        ):
+            raise ValueError("Scheduled generation limit cannot exceed total daily generation limit")
         return self
 
+
+class PipelineControlUpdate(BaseModel):
+    publisher_auto_queue_enabled: StrictBool | None = None
+    automation_paused: StrictBool | None = None
+    automatic_approval_enabled: StrictBool | None = None
+    discord_notifications_enabled: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def require_control(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one automation control is required")
+        return self
 
 class WorkerControlUpdate(BaseModel):
     queue_worker_enabled: bool

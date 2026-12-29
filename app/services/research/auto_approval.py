@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.article import Article, ArticleStatus
-from app.models.records import ArticleRevision, ValidationResult
+from app.models.records import ArticleRevision, SchedulerConfig, ValidationResult
 from app.services.article_history import record_article_history
 from app.services.research.identifiers import extract_identifiers
 
@@ -261,7 +261,13 @@ def automatic_approval_checks(article: Article, details: dict) -> dict:
 
 def apply_automatic_approval(db: Session, article: Article) -> bool:
     """Approve only when enabled and every conservative machine check passes."""
-    if not get_settings().auto_approval_enabled:
+    config = db.get(SchedulerConfig, 1)
+    enabled = (
+        config.automatic_approval_enabled
+        if config is not None and config.automatic_approval_initialized
+        else get_settings().auto_approval_enabled
+    )
+    if not enabled:
         return False
     if article.status != ArticleStatus.REVIEW_PENDING or article.deleted_at is not None:
         return False

@@ -378,7 +378,8 @@ def test_worker_auth_pause_daily_budget_and_single_concurrency(client, db_sessio
     status = client.get("/api/v1/system/status").json()
     assert status["today_generation_count"] == 2
     assert status["daily_generation_limit"] == 2
-    assert status["worker_status"] == "online"
+    assert status["worker_status"] == "paused"
+    assert status["worker_queue_state"] == "LIMIT_REACHED"
 
 
 def test_generation_request_four_in_terminal_state_is_not_registered_again(client, db_session_factory):

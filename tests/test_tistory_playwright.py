@@ -156,6 +156,35 @@ def test_publisher_auth_required_heartbeat_is_displayed_safely(client):
     assert "token" not in str(status).lower()
 
 
+def test_publisher_auth_transitions_create_deduplicated_operational_events(
+    client, db_session_factory
+):
+    from sqlalchemy import select
+
+    from app.models.records import OperationalEvent
+
+    for state in ("AUTH_REQUIRED", "AUTH_REQUIRED", "IDLE"):
+        response = client.post(
+            "/api/v1/worker/tistory/heartbeat", json={"state": state, "headless": False}
+        )
+        assert response.status_code == 200
+    with db_session_factory() as db:
+        events = list(
+            db.scalars(
+                select(OperationalEvent).where(
+                    OperationalEvent.kind.in_(
+                        ["TISTORY_AUTH_REQUIRED", "TISTORY_AUTH_RECOVERED"]
+                    )
+                )
+            )
+        )
+        assert {event.kind for event in events} == {
+            "TISTORY_AUTH_REQUIRED",
+            "TISTORY_AUTH_RECOVERED",
+        }
+        assert len(events) == 2
+
+
 def test_publisher_status_reports_confirmed_publication_success_and_failure(client, db_session_factory):
     with db_session_factory() as db:
         article = _article(db)

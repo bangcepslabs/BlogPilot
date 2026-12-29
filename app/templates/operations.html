@@ -39,6 +39,14 @@
         </div>
         <p id="ai-lock-reason" class="form-text mb-0">{{ schedule.ai_generation_reason }}. 예약 생성은 기존 승인 큐와 별도 Worker가 켜져 있어야 한다. 기본값은 비활성화다.</p>
       </div>
+      <fieldset class="row g-2 mb-3">
+        <legend class="fs-6">자동 선택 및 서버 제한</legend>
+        <div class="col-sm-3"><label class="form-label" for="minimum-score">최소 추천 점수</label><input class="form-control" id="minimum-score" type="number" min="0" max="100" value="{{ schedule.minimum_recommendation_score }}"></div>
+        <div class="col-sm-3"><label class="form-label" for="source-age">소재 최대 기간(시간)</label><input class="form-control" id="source-age" type="number" min="72" max="720" value="{{ schedule.source_max_age_hours }}"></div>
+        <div class="col-sm-3"><label class="form-label" for="daily-generation-limit">하루 전체 생성 상한 (최대 2)</label><input class="form-control" id="daily-generation-limit" type="number" min="0" max="2" value="{{ schedule.daily_generation_limit }}"></div>
+        <div class="col-sm-3"><label class="form-label" for="daily-scheduled-limit">예약 생성 상한 (최대 1)</label><input class="form-control" id="daily-scheduled-limit" type="number" min="0" max="1" value="{{ schedule.daily_scheduled_generation_limit }}"></div>
+        <div class="col-sm-3"><label class="form-label" for="daily-publication-limit">자동 발행 상한 (최대 1, 현재 차단)</label><input class="form-control" id="daily-publication-limit" type="number" min="0" max="1" value="{{ schedule.daily_publication_limit }}"></div>
+      </fieldset>
       <button class="btn btn-primary" type="submit">수집 예약 저장</button>
       <div class="small text-secondary mt-2" aria-label="예약 작업 상태">
         <span>예약 엔진: {% if schedule.scheduler_state == 'RUNNING' %}실행 중{% else %}중지{% endif %}</span>
@@ -51,10 +59,13 @@
   </div></section>
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">통합 자동화 제어</h2>
-    <p>자동 승인 설정은 AUTO_APPROVAL_ENABLED 환경변수로 관리한다. 이 화면은 실제 값을 표시한다. DB에 영속하는 UI 제어는 migration이 필요하므로 후속 작업으로 남긴다.</p>
-    <p>자동 승인: <strong>{{ '활성' if schedule.automatic_approval_enabled else '비활성' }}</strong>. 관리자 검토 및 원문 대조 기록을 대신하지 않는다.</p>
+    <p>자동 검증 통과는 관리자 직접 팩트체크를 뜻하지 않는다. 실제 공개 발행은 계속 차단되어 있다.</p>
     <form id="pipeline-control-form" class="row g-2 align-items-center">
       <input type="hidden" class="csrf-token" value="{{ csrf_token }}">
+      <div class="col-12 form-check form-switch">
+        <input class="form-check-input" id="automatic-approval-enabled" type="checkbox" {% if schedule.automatic_approval_enabled %}checked{% endif %}>
+        <label class="form-check-label" for="automatic-approval-enabled">보수적 자동 승인 활성화 (기본 비활성)</label>
+      </div>
       <div class="col-12 form-check form-switch">
         <input class="form-check-input" id="publisher-auto-queue-enabled" type="checkbox" {% if schedule.publisher_auto_queue_enabled %}checked{% endif %}>
         <label class="form-check-label" for="publisher-auto-queue-enabled">자동 승인된 초안을 관리자 확인용 에디터 입력 대기열에 연결</label>
@@ -63,9 +74,15 @@
         <input class="form-check-input" id="automation-paused" type="checkbox" {% if schedule.automation_paused %}checked{% endif %}>
         <label class="form-check-label" for="automation-paused">전체 자동화 일시 중지</label>
       </div>
+      <div class="col-12 form-check form-switch">
+        <input class="form-check-input" id="discord-notifications-enabled" type="checkbox" {% if schedule.discord_notifications_enabled %}checked{% endif %} {% if not schedule.discord_webhook_configured %}disabled{% endif %}>
+        <label class="form-check-label" for="discord-notifications-enabled">Discord 운영 알림 (Webhook {{ '설정됨' if schedule.discord_webhook_configured else '환경변수 미설정' }})</label>
+      </div>
       <div class="col-12"><button class="btn btn-outline-primary btn-sm" type="submit">자동화 설정 저장</button></div>
     </form>
     <p class="form-text mb-0">실제 공개 발행은 비활성화 상태다. Publisher 대기열은 관리자 확인용 에디터 입력만 준비한다.</p>
+    <p class="small mb-0">Publisher: {{ schedule.publisher_status|status_ko }} · 마지막 heartbeat {{ schedule.publisher_last_seen_at or '기록 없음' }} · 입력 대기 {{ schedule.publisher_pending_jobs }} · 불확실 {{ schedule.publisher_uncertain_jobs }}.</p>
+    <p class="small mb-0">운영 버전 v{{ schedule.app_version }} · 마지막 백업 성공 {{ schedule.backup_last_success_at or '기록 없음' }} · 마지막 백업 실패 {{ schedule.backup_last_failure_at or '기록 없음' }}.</p>
   </div></section>
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">현재 Codex 작업</h2>
@@ -118,7 +135,12 @@ document.querySelector('#schedule-form').addEventListener('submit', async event 
         collection_times: collectionTimes,
         ai_generation_enabled: document.querySelector('#ai-generation-enabled').checked,
         ai_generation_times: [...document.querySelectorAll('.ai-schedule-time')].map(field => field.value).filter(Boolean),
-        ai_generation_support_confirmed: document.querySelector('#ai-support-confirmed').checked
+        ai_generation_support_confirmed: document.querySelector('#ai-support-confirmed').checked,
+        minimum_recommendation_score: Number(document.querySelector('#minimum-score').value),
+        source_max_age_hours: Number(document.querySelector('#source-age').value),
+        daily_generation_limit: Number(document.querySelector('#daily-generation-limit').value),
+        daily_scheduled_generation_limit: Number(document.querySelector('#daily-scheduled-limit').value),
+        daily_publication_limit: Number(document.querySelector('#daily-publication-limit').value)
       })
     });
     if (!response.ok) throw new Error((await response.json()).detail || '예약 설정을 저장하지 못했다.');
@@ -140,8 +162,10 @@ document.querySelector('#pipeline-control-form').addEventListener('submit', asyn
     const response = await fetch('/api/v1/admin/pipeline/control', {
       method: 'PUT', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
       body: JSON.stringify({
+        automatic_approval_enabled: document.querySelector('#automatic-approval-enabled').checked,
         publisher_auto_queue_enabled: document.querySelector('#publisher-auto-queue-enabled').checked,
-        automation_paused: document.querySelector('#automation-paused').checked
+        automation_paused: document.querySelector('#automation-paused').checked,
+        discord_notifications_enabled: document.querySelector('#discord-notifications-enabled').checked
       })
     });
     if (!response.ok) throw new Error('자동화 설정을 저장하지 못했다. 관리자 권한과 요청 내용을 확인한다.');

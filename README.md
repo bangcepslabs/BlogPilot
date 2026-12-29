@@ -210,3 +210,9 @@ Security checks for this follow-up passed: Linux-native Ruff including EXE002, b
 ## 최종 통합 및 공개 발행 경계
 
 현재 단계별 실제 구현/Mock/부분 검증/외부 제약 분류와 격리 Compose 실행 절차는 [최종 통합 점검 보고서](docs/FINAL_INTEGRATION_REPORT.md)를 확인한다. Publisher는 공식 편집기에 입력만 하며 저장·공개 발행을 수행하지 않는다. NAS 운영 배포는 `scripts/deploy_release.sh`로 사전검사, 백업 복원검증, 단일 앱 교체와 안전 rollback을 준비했지만 실제 NAS에서는 검증하지 않았다.
+
+## Current full-automation controls
+
+The final-integration branch adds persistent administrator controls for conservative automatic approval, attended Publisher queueing, global pause, source score/age, KST daily caps, and opt-in Discord event alerts. Run the new Alembic head before using this code; the migration is additive and has isolated SQLite coverage, but this branch has not been applied to NAS. Automatic approval and alerts default off. Public Tistory publication remains disabled and no code path reports a simulated result as a live publication.
+
+`DISCORD_WEBHOOK_URL` is optional and must be held in the protected local/host environment file. Do not put webhook URLs in Git. Discord delivery is best-effort and only starts after an operational event transaction commits.

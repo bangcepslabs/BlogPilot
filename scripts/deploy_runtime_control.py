@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
 
 from sqlalchemy import select, text
 
 from app.db.session import SessionLocal
 from app.models.records import GenerationJob, PublicationLog, SchedulerConfig
+from app.services.operational_events import record_event
 
 
 def snapshot(db):
@@ -55,6 +57,21 @@ with SessionLocal() as session:
         result = snapshot(session)
     elif action == "state":
         result = snapshot(session)
+    elif action == "event":
+        kind = os.environ.get("BLOGPILOT_DEPLOY_EVENT_KIND", "")
+        severity = os.environ.get("BLOGPILOT_DEPLOY_EVENT_SEVERITY", "")
+        if kind not in {"DEPLOY_SUCCEEDED", "DEPLOY_FAILED"} or severity not in {"INFO", "ERROR"}:
+            raise SystemExit("invalid deployment event")
+        event_key = f"deploy:{kind.lower()}:{datetime.now(UTC).isoformat()}"
+        record_event(
+            session,
+            event_key=event_key,
+            kind=kind,
+            severity=severity,
+            details="Release deployment completed" if kind == "DEPLOY_SUCCEEDED" else "Release deployment failed; inspect the protected host log",
+        )
+        session.commit()
+        result = {"event": kind, "recorded": True}
     else:
         raise SystemExit("unknown deployment action")
     print(json.dumps(result, separators=(",", ":")))
