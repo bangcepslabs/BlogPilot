@@ -9,10 +9,24 @@ cd "$ROOT"
 TAG="${BLOGPILOT_RELEASE_TAG:-}"
 EXPECTED_SHA="${BLOGPILOT_RELEASE_SHA:-}"
 REPO="bangcepslabs/BlogPilot"
-APP_CONTAINER="blogpilot_app"
-STATE_DIR="/var/lib/blogpilot-deploy"
+APP_CONTAINER="${BLOGPILOT_APP_CONTAINER:-blogpilot_app}"
+APP_IMAGE_REPOSITORY="${BLOGPILOT_APP_IMAGE_REPOSITORY:-blogpilot-app}"
+APP_UID_GID="${BLOGPILOT_APP_UID_GID:-999:102}"
+APP_HEALTH_URL="${BLOGPILOT_APP_HEALTH_URL:-http://127.0.0.1:8091/health}"
+STATE_DIR="${BLOGPILOT_DEPLOY_STATE_DIR:-/var/lib/blogpilot-deploy}"
 LOG_DIR="$STATE_DIR/logs"
 LOCK_FILE="$STATE_DIR/deploy.lock"
+BACKUP_DIRECTORY="${BLOGPILOT_BACKUP_DIRECTORY:-/mnt/backup/blogpilot/automated}"
+BACKUP_ENV_FILE="${BLOGPILOT_BACKUP_ENV_FILE:-/etc/blogpilot/backup.env}"
+BACKUP_SERVICE="${BLOGPILOT_BACKUP_SERVICE:-blogpilot-backup.service}"
+WORKER_SERVICE="${BLOGPILOT_WORKER_SERVICE:-blogpilot-worker.service}"
+PUBLISHER_SERVICE="${BLOGPILOT_PUBLISHER_SERVICE:-blogpilot-tistory-publisher.service}"
+CODEX_UNIT_GLOB="${BLOGPILOT_CODEX_UNIT_GLOB:-blogpilot-codex@*.service}"
+RUNTIME_CONTROL_SCRIPT="${BLOGPILOT_DEPLOY_RUNTIME_CONTROL_SCRIPT:-$ROOT/scripts/deploy_runtime_control.py}"
+COMPOSE_ARGS=()
+if [[ -n "${BLOGPILOT_DEPLOY_COMPOSE_FILE:-}" ]]; then
+  COMPOSE_ARGS=(-f "$BLOGPILOT_DEPLOY_COMPOSE_FILE")
+fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOG_FILE="$LOG_DIR/deploy-$STAMP.log"
 PREVIOUS_PAUSED=""
@@ -25,6 +39,12 @@ WORKER_WAS_ACTIVE=0
 PUBLISHER_WAS_ACTIVE=0
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
+host_run() {
+  if [[ "$(id -u)" -eq 0 ]]; then "$@"; else sudo "$@"; fi
+}
+docker_run() { host_run docker "$@"; }
+systemctl_run() { host_run systemctl "$@"; }
+compose_run() { docker_run compose "${COMPOSE_ARGS[@]}" "$@"; }
 [[ -n "$TAG" && -n "$EXPECTED_SHA" ]] || fail "Set BLOGPILOT_RELEASE_TAG and BLOGPILOT_RELEASE_SHA."
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Release SHA must be a full lowercase Git SHA."
 command -v git >/dev/null || fail "git is required."
@@ -45,14 +65,14 @@ else
   git_cmd() { git -C "$ROOT" "$@"; }
 fi
 
-sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" "$LOG_DIR"
+host_run install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" "$LOG_DIR"
 exec 9>"$LOCK_FILE"
 flock -n 9 || fail "Another BlogPilot deployment is running."
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 runtime_control() {
   local action="$1" previous="${2:-}" event_kind="${3:-}" event_severity="${4:-}" event_details="${5:-}"
-  sudo docker exec -i --user 999:102 \
+  docker_run exec -i --user "$APP_UID_GID" \
     -e "BLOGPILOT_DEPLOY_ACTION=$action" \
     -e "BLOGPILOT_DEPLOY_PREVIOUS_PAUSED=$previous" \
     -e "BLOGPILOT_DEPLOY_EVENT_KIND=$event_kind" \
@@ -60,7 +80,7 @@ runtime_control() {
     -e "BLOGPILOT_DEPLOY_EVENT_DETAILS=$event_details" \
     -e "BLOGPILOT_RELEASE_TAG=$TAG" \
     -e "BLOGPILOT_RELEASE_SHA=$EXPECTED_SHA" \
-    "$APP_CONTAINER" python - < "$ROOT/scripts/deploy_runtime_control.py"
+    "$APP_CONTAINER" python - < "$RUNTIME_CONTROL_SCRIPT"
 }
 
 record_deploy_event() {
@@ -68,20 +88,20 @@ record_deploy_event() {
 }
 
 service_restore_prior_state() {
-  if (( WORKER_WAS_ACTIVE )); then sudo systemctl start blogpilot-worker.service; fi
-  if (( PUBLISHER_WAS_ACTIVE )); then sudo systemctl start blogpilot-tistory-publisher.service; fi
+  if (( WORKER_WAS_ACTIVE )); then systemctl_run start "$WORKER_SERVICE"; fi
+  if (( PUBLISHER_WAS_ACTIVE )); then systemctl_run start "$PUBLISHER_SERVICE"; fi
 }
 
 set_backup_sha() {
   local value="$1"
-  if [[ -f /etc/blogpilot/backup.env ]] && sudo grep -q '^BLOGPILOT_GIT_COMMIT=' /etc/blogpilot/backup.env; then
+  if [[ -f "$BACKUP_ENV_FILE" ]] && host_run grep -q '^BLOGPILOT_GIT_COMMIT=' "$BACKUP_ENV_FILE"; then
     if [[ -n "$value" ]]; then
-      sudo sed -i "s/^BLOGPILOT_GIT_COMMIT=.*/BLOGPILOT_GIT_COMMIT=$value/" /etc/blogpilot/backup.env
+      host_run sed -i "s/^BLOGPILOT_GIT_COMMIT=.*/BLOGPILOT_GIT_COMMIT=$value/" "$BACKUP_ENV_FILE"
     else
-      sudo sed -i '/^BLOGPILOT_GIT_COMMIT=/d' /etc/blogpilot/backup.env
+      host_run sed -i '/^BLOGPILOT_GIT_COMMIT=/d' "$BACKUP_ENV_FILE"
     fi
   elif [[ -n "$value" ]]; then
-    printf 'BLOGPILOT_GIT_COMMIT=%s\n' "$value" | sudo tee -a /etc/blogpilot/backup.env >/dev/null
+    printf 'BLOGPILOT_GIT_COMMIT=%s\n' "$value" | host_run tee -a "$BACKUP_ENV_FILE" >/dev/null
   fi
 }
 
@@ -96,8 +116,8 @@ on_exit() {
     current_migration="$(runtime_control state 2>/dev/null | jq -r .migration || true)"
     if [[ -n "$OLD_IMAGE" && "$current_migration" == "$PREVIOUS_MIGRATION" ]]; then
       echo "Schema revision is unchanged; restoring the previous app image."
-      sudo docker tag "$OLD_IMAGE" blogpilot-app
-      sudo docker compose up -d --no-deps --no-build app || true
+      docker_run tag "$OLD_IMAGE" "$APP_IMAGE_REPOSITORY"
+      compose_run up -d --no-deps --no-build app || true
       if [[ -n "$PREVIOUS_PAUSED" ]]; then
         runtime_control restore "$PREVIOUS_PAUSED" || true
       fi
@@ -142,16 +162,16 @@ fi
 
 PRIOR_SHA="$(git_cmd rev-parse HEAD)"
 echo "Release $TAG ($EXPECTED_SHA), previous checkout $PRIOR_SHA"
-OLD_IMAGE="$(sudo docker inspect "$APP_CONTAINER" --format '{{.Image}}')"
-ROLLBACK_TAG="blogpilot-app:rollback-$STAMP"
-sudo docker tag "$OLD_IMAGE" "$ROLLBACK_TAG"
-systemctl is-active --quiet blogpilot-worker.service && WORKER_WAS_ACTIVE=1 || true
-systemctl is-active --quiet blogpilot-tistory-publisher.service && PUBLISHER_WAS_ACTIVE=1 || true
+OLD_IMAGE="$(docker_run inspect "$APP_CONTAINER" --format '{{.Image}}')"
+ROLLBACK_TAG="${APP_IMAGE_REPOSITORY}:rollback-$STAMP"
+docker_run tag "$OLD_IMAGE" "$ROLLBACK_TAG"
+systemctl_run is-active --quiet "$WORKER_SERVICE" && WORKER_WAS_ACTIVE=1 || true
+systemctl_run is-active --quiet "$PUBLISHER_SERVICE" && PUBLISHER_WAS_ACTIVE=1 || true
 
 PRE_STATE="$(runtime_control state)"
 PREVIOUS_PAUSED="$(jq -r '.automation_paused | if . then "1" else "0" end' <<<"$PRE_STATE")"
 PREVIOUS_MIGRATION="$(jq -r '.migration' <<<"$PRE_STATE")"
-PREVIOUS_BACKUP_SHA="$(sudo awk -F= '$1 == "BLOGPILOT_GIT_COMMIT" {print $2; exit}' /etc/blogpilot/backup.env 2>/dev/null || true)"
+PREVIOUS_BACKUP_SHA="$(host_run awk -F= '$1 == "BLOGPILOT_GIT_COMMIT" {print $2; exit}' "$BACKUP_ENV_FILE" 2>/dev/null || true)"
 [[ "$PREVIOUS_MIGRATION" != "null" && -n "$PREVIOUS_MIGRATION" ]] || fail "Current Alembic revision is unavailable."
 PAUSE_RESULT="$(runtime_control pause)"
 [[ "$(jq -r '.automation_paused' <<<"$PAUSE_RESULT")" == "true" ]] || fail "Could not pause automation."
@@ -165,15 +185,15 @@ while :; do
   sleep 5
 done
 
-sudo systemctl stop blogpilot-worker.service blogpilot-tistory-publisher.service
+systemctl_run stop "$WORKER_SERVICE" "$PUBLISHER_SERVICE"
 WORKERS_STOPPED=1
-ACTIVE="$(systemctl list-units 'blogpilot-codex@*.service' --state=active,activating,deactivating --no-legend --plain)"
+ACTIVE="$(systemctl_run list-units "$CODEX_UNIT_GLOB" --state=active,activating,deactivating --no-legend --plain)"
 [[ -z "$ACTIVE" ]] || fail "A one-shot Codex service is still active."
 
 BACKUP_STARTED="$(date +%s)"
-sudo systemctl start blogpilot-backup.service
-[[ "$(systemctl show blogpilot-backup.service -p Result --value)" == "success" ]] || fail "Verified backup service failed."
-MARKER="$(find /mnt/backup/blogpilot/automated -maxdepth 1 -type f -name 'blogpilot-*.complete.json' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)"
+systemctl_run start "$BACKUP_SERVICE"
+[[ "$(systemctl_run show "$BACKUP_SERVICE" -p Result --value)" == "success" ]] || fail "Verified backup service failed."
+MARKER="$(find "$BACKUP_DIRECTORY" -maxdepth 1 -type f -name 'blogpilot-*.complete.json' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)"
 [[ -n "$MARKER" && -f "$MARKER" ]] || fail "A completed backup marker was not found."
 [[ "$(stat -c %Y "$MARKER")" -ge "$BACKUP_STARTED" ]] || fail "Backup service did not create a fresh completion marker."
 BACKUP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["backup_file"])' "$MARKER")"
@@ -184,34 +204,34 @@ if [[ -n "${BLOGPILOT_VERIFY_RESTORE_SCRIPT:-}" ]]; then
     "$BLOGPILOT_VERIFY_RESTORE_SCRIPT" "$(dirname "$MARKER")/$BACKUP" "$MARKER" \
     --restore-dir "$RESTORE_DIR"
 else
-  /opt/blogpilot-runtime/venv/bin/python scripts/verify_restore.py \
+  "${BLOGPILOT_VERIFY_RESTORE_PYTHON:-/opt/blogpilot-runtime/venv/bin/python}" scripts/verify_restore.py \
     "$(dirname "$MARKER")/$BACKUP" "$MARKER" --restore-dir "$RESTORE_DIR"
 fi
 
 DEPLOYMENT_STARTED=1
 git_cmd checkout --detach "$EXPECTED_SHA"
-sudo docker compose build app
-sudo docker compose up -d --no-deps app
+compose_run build app
+compose_run up -d --no-deps app
 
 for _ in $(seq 1 60); do
-  if curl --fail --silent http://127.0.0.1:8091/health >/dev/null; then break; fi
+  if curl --fail --silent "$APP_HEALTH_URL" >/dev/null; then break; fi
   sleep 5
 done
-curl --fail --silent http://127.0.0.1:8091/health
+curl --fail --silent "$APP_HEALTH_URL"
 echo
 NEW_STATE="$(runtime_control state)"
 NEW_MIGRATION="$(jq -r '.migration' <<<"$NEW_STATE")"
 [[ -n "$NEW_MIGRATION" && "$NEW_MIGRATION" != "null" ]] || fail "The app did not report an Alembic revision."
 
-SAFETY="$(sudo docker exec "$APP_CONTAINER" python -c 'from app.core.config import get_settings; s=get_settings(); print("%s %s %s %s" % (s.allow_api_fallback, s.allow_auto_credit_purchase, s.auto_publish, s.image_generation))')"
+SAFETY="$(docker_run exec "$APP_CONTAINER" python -c 'from app.core.config import get_settings; s=get_settings(); print("%s %s %s %s" % (s.allow_api_fallback, s.allow_auto_credit_purchase, s.auto_publish, s.image_generation))')"
 [[ "$SAFETY" == "False False False False" ]] || fail "Paid fallback, auto-credit, public publication, or image generation is enabled: $SAFETY"
 grep -q 'chromium_sandbox=True' scripts/run_tistory_publisher.py || fail "Publisher Chromium sandbox is not explicitly enabled."
 
 set_backup_sha "$EXPECTED_SHA"
 FINAL_BACKUP_STARTED="$(date +%s)"
-sudo systemctl start blogpilot-backup.service
-[[ "$(systemctl show blogpilot-backup.service -p Result --value)" == "success" ]] || fail "Post-deployment metadata backup failed."
-FINAL_MARKER="$(find /mnt/backup/blogpilot/automated -maxdepth 1 -type f -name 'blogpilot-*.complete.json' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)"
+systemctl_run start "$BACKUP_SERVICE"
+[[ "$(systemctl_run show "$BACKUP_SERVICE" -p Result --value)" == "success" ]] || fail "Post-deployment metadata backup failed."
+FINAL_MARKER="$(find "$BACKUP_DIRECTORY" -maxdepth 1 -type f -name 'blogpilot-*.complete.json' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)"
 [[ -n "$FINAL_MARKER" ]] || fail "Post-deployment backup marker is missing."
 [[ "$(stat -c %Y "$FINAL_MARKER")" -ge "$FINAL_BACKUP_STARTED" ]] || fail "Post-deployment backup marker is not fresh."
 [[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("git_commit", ""))' "$FINAL_MARKER")" == "$EXPECTED_SHA" ]] || fail "Post-deployment backup metadata SHA does not match the deployed release."
