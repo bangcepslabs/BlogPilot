@@ -33,7 +33,10 @@ class PipelineFixtureProvider:
 
     def generate(self, _prompt: str) -> str:
         self.calls += 1
-        claim = "Operators should verify the official Linux server security release before applying updates."
+        claim = (
+            "Linux server security release validation for operators requires operators to verify the official "
+            "Linux server security release and record supported details before applying an update."
+        )
         return json.dumps(
             {
                 "title": "Linux server security release validation for operators",
@@ -41,18 +44,11 @@ class PipelineFixtureProvider:
                 "category": self.category,
                 "tags": ["Linux", "Server", "Security", "Kubernetes", "Updates"],
                 "body_markdown": (
-                    "Linux server security release validation for operators explains how to compare a source notice with a maintained environment before package changes. "
-                    "Record installed versions, service ownership, the maintenance window, and a rollback point. "
-                    "## Verify the source\n\n"
-                    + claim
-                    + "\n\n## Plan a safe update\n\n"
-                    "Review affected components separately; a host package change does not establish that every service is vulnerable. "
-                    "Apply updates in a controlled test environment, inspect logs, and verify expected health checks. "
-                    "Keep the vendor reference with the change record so another operator can repeat the review.\n\n"
-                    f"Official source: [{self.source_url}]({self.source_url})"
+                    "## Verify the source\n\n" + claim + "\n\n"
+                    f"[Official source]({self.source_url})"
                 ),
                 "official_sources": [self.source_url],
-                "fact_claims": [{"claim": claim, "source_quote": claim}],
+                "fact_claims": [{"claim": claim, "body_sentence": claim, "source_quote": claim}],
             },
             ensure_ascii=False,
         )
@@ -69,7 +65,10 @@ def test_mock_continuous_pipeline_from_feed_to_simulated_private_result(
         lambda: type("Settings", (), {"auto_approval_enabled": True})(),
     )
     now = datetime(2026, 12, 29, 9, 0, tzinfo=UTC)
-    claim = "Operators should verify the official Linux server security release before applying updates."
+    claim = (
+        "Linux server security release validation for operators requires operators to verify the official "
+        "Linux server security release and record supported details before applying an update."
+    )
     feed_origins = {str(httpx.URL(FEEDS[0].url)): 0}
 
     def transport(request: httpx.Request) -> httpx.Response:
@@ -143,7 +142,16 @@ def test_mock_continuous_pipeline_from_feed_to_simulated_private_result(
         generated = process_approved_job_once(db, provider)
 
         assert provider.calls == 1
-        assert generated["status"] == "SUCCEEDED"
+        validation_details = json.loads(db.scalar(select(ValidationResult).where(
+            ValidationResult.article_id == generated["article_id"]
+        )).details)
+        assert generated["status"] == "SUCCEEDED", (
+            generated,
+            job.error_message,
+            validation_details.get("fact_issues"),
+            validation_details.get("quality_issues"),
+            validation_details.get("automatic_approval"),
+        )
         article = db.get(Article, generated["article_id"])
         validation = db.scalar(
             select(ValidationResult).where(ValidationResult.article_id == article.id)

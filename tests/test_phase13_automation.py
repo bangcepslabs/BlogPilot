@@ -20,20 +20,22 @@ class ScheduledDraftFixture:
     def generate(self, _prompt):
         self.calls += 1
         claim = "Operators should verify official release details before changing server configuration."
+        second_claim = "Check package state and rollback guidance before applying a change."
         return json.dumps({
             "title": "Official Linux server update validation",
             "seo_description": "Check official Linux server update details before changing a managed system.",
             "category": "Server operations",
             "tags": ["Linux", "Server", "Operations", "Security", "Updates"],
             "body_markdown": (
-                "Official Linux server update validation helps operators check release details.\n\n"
-                "## Confirm the notice\n\n" + claim + "\n\n"
-                "## Apply with a rollback plan\n\nRecord the current package state, verify the official source, "
-                "and test changes before applying them to a production host.\n\n"
-                f"Official source: [{self.source_url}]({self.source_url})"
+                "## Official Linux server update validation\n\n"
+                + claim + " " + second_claim + "\n\n"
+                + f"[Official source]({self.source_url})"
             ),
             "official_sources": [self.source_url],
-            "fact_claims": [{"claim": claim, "source_quote": claim}],
+            "fact_claims": [
+                {"claim": statement, "body_sentence": statement, "source_quote": statement}
+                for statement in (claim, second_claim)
+            ],
         })
 
 

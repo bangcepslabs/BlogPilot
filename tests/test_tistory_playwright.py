@@ -21,10 +21,12 @@ from scripts.tistory_playwright import (
     _register_tags,
     _select_category,
     _table_cell_texts,
+    _visible_editor_draft_id,
     _visible_tag_chips,
     configured_editor_url,
     editor_content_diagnostics,
     editor_diagnostics,
+    editor_url_for_draft,
     is_login_or_challenge,
     missing_editor_formatting,
     wait_for_settled_editor,
@@ -340,6 +342,23 @@ def test_editor_url_must_be_blog_specific_and_safe():
         pass
     else:
         raise AssertionError("external return URLs must not be accepted")
+
+
+def test_existing_draft_resume_requires_numeric_id_from_official_editor_url():
+    class Page:
+        url = "https://bangceps.tistory.com/manage/newpost/?type=post&id=123456"
+
+    base = "https://bangceps.tistory.com/manage/newpost/?type=post&returnURL=%2Fmanage%2Fposts%2F"
+    assert _visible_editor_draft_id(Page()) == "123456"
+    assert "id=123456" in editor_url_for_draft(base, "123456")
+
+    Page.url = "https://bangceps.tistory.com/manage/newpost/?type=post"
+    assert _visible_editor_draft_id(Page()) == ""
+    with pytest.raises(Exception, match="identifier"):
+        editor_url_for_draft(base, "")
+
+    Page.url = "https://evil.example/manage/newpost/?type=post&id=123456"
+    assert _visible_editor_draft_id(Page()) == ""
 
 
 def test_editor_diagnostics_exclude_query_and_control_values():

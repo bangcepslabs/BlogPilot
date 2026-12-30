@@ -440,3 +440,7 @@ The report-only follow-up `6a051b43988b51ec0c00832440751ad0c12c4c51` also passed
 ## Final unattended operations development branch
 
 The latest main baseline inspected for this work was v0.4.3 at `323fd356293148d47412435c33a920c86f3dd8a7`. Work is isolated on `feature/unattended-operations`; other linked worktrees, including the dirty Phase 11 worktree, were left untouched. This branch adds a closed-by-default root-managed GitHub release watcher and systemd installation templates. No app migration, runtime dependency, live Codex request, Tistory entry/publication, NAS action, or PublicHub/Immich change was performed. See `FINAL_AUTOMATION_REPORT.md` for actual verification and home/NAS acceptance blockers.
+
+## 2026-12-30 independent audit remediation
+
+The unreleased `feature/unattended-operations` branch now includes the seven audited defect fixes listed in [INDEPENDENT_AUDIT_FIXES.md](INDEPENDENT_AUDIT_FIXES.md). The current release remains v0.4.3; no version bump, tag, main merge, or NAS deployment was performed. A new additive Alembic revision, `publisher_draft_identity_20261230`, follows `auto_publish_ui_20261230`. The isolated Ubuntu deployment exercise preserved `AUTO_PUBLISH=true` and `AUTO_PRIVATE` and tested rollback after backup, image-build, and health-check failures. Live Tistory UI and the NAS remain outside verification.

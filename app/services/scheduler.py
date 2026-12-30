@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -14,6 +15,7 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.records import ScheduledRun, SchedulerConfig, SourceItem
 from app.services.operational_events import record_event
+from app.services.recovery import recover_interrupted_publication_jobs
 from app.services.research.automation import (
     recover_interrupted_generation_runs,
     run_generation_once,
@@ -205,7 +207,25 @@ class CollectionScheduler:
             self.scheduler.start()
             return
         self.scheduler.start()
+        self.scheduler.add_job(
+            self._recover_interrupted_publications,
+            trigger=IntervalTrigger(seconds=30, timezone=UTC),
+            id="publisher-recovery",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(UTC),
+        )
         self.refresh()
+
+    def _recover_interrupted_publications(self) -> None:
+        try:
+            with self.session_factory() as db:
+                recovered = recover_interrupted_publication_jobs(db)
+                if recovered:
+                    db.commit()
+        except SQLAlchemyError:
+            logger.exception("Publisher recovery pass failed; no publication was replayed")
 
     def refresh(
         self,

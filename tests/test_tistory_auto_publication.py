@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.models.article import Article, ArticleStatus
-from app.models.records import SchedulerConfig
+from app.models.records import PublicationLog, ScheduledRun, SchedulerConfig
 from app.schemas.operations import SchedulerUpdate
 from app.services.publishing import PublicationMode
 from app.services.publishing.automatic import queue_scheduled_publication_once
@@ -87,6 +87,26 @@ def test_draft_mode_uses_draft_action_without_publication_submit(page):
     assert result.url == ""
 
 
+def test_draft_mode_returns_only_the_visible_official_editor_draft_id(page):
+    page.route(
+        "https://fixture.tistory.com/manage/newpost/**",
+        lambda route: route.fulfill(body="<main></main>"),
+    )
+    page.goto("https://fixture.tistory.com/manage/newpost/?type=post&id=321")
+    page.set_content(
+        """<main><button id="draft">임시저장</button>
+        <p id="saved" hidden>임시저장되었습니다</p>
+        <script>document.querySelector('#draft').onclick = () => document.querySelector('#saved').hidden = false;</script>
+        </main>"""
+    )
+    payload = type("Payload", (), {"title": "Validation article"})()
+
+    result = publish_official_editor(page, payload, PublicationMode.AUTO_DRAFT)
+
+    assert result.status == "DRAFT_SAVED"
+    assert result.draft_id == "321"
+
+
 def test_auth_expiry_stops_before_any_publish_click(page):
     page.route(
         "https://www.tistory.com/auth/login",
@@ -113,6 +133,36 @@ def test_missing_result_after_final_click_is_uncertain_and_never_retried(page):
 
     with pytest.raises(PublicationResultUncertain):
         publish_official_editor(page, payload, PublicationMode.AUTO_PUBLIC, verify_public=lambda *_: None)
+
+
+def test_final_publication_rechecks_settings_before_click_and_blocks_when_disabled(page):
+    page.set_content(
+        """<main><button>완료</button>
+        <section role="dialog" hidden><label><input type="radio" name="visibility" value="public">공개</label>
+        <button>발행</button></section>
+        <script>let submissions=0;
+        document.querySelector('main > button').onclick=()=>document.querySelector('[role=dialog]').hidden=false;
+        document.querySelector('[role=dialog] button').onclick=()=>submissions++;
+        window.submissionCount=()=>submissions;</script></main>"""
+    )
+    payload = type("Payload", (), {"title": "Validation article"})()
+    rechecks = []
+
+    def recheck():
+        rechecks.append("final")
+        raise RuntimeError("automatic publication disabled")
+
+    with pytest.raises(RuntimeError, match="automatic publication disabled"):
+        publish_official_editor(
+            page,
+            payload,
+            PublicationMode.AUTO_PUBLIC,
+            verify_public=lambda *_: None,
+            before_final_submit=recheck,
+        )
+
+    assert rechecks == ["final"]
+    assert page.evaluate("window.submissionCount()") == 0
 
 
 def test_publication_automation_settings_default_to_disabled_and_persist(db_session_factory):
@@ -214,6 +264,197 @@ def test_scheduled_publication_queues_one_eligible_article_and_enforces_daily_li
         get_settings.cache_clear()
 
 
+def test_disabling_automatic_publication_cancels_an_unclaimed_queued_item(
+    db_session_factory, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.api.admin_routes import tistory_worker_claim_next
+    from app.core.config import get_settings
+
+    monkeypatch.delenv("AUTO_PUBLISH", raising=False)
+    get_settings.cache_clear()
+    try:
+        with db_session_factory() as db:
+            config = SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=False,
+                publication_mode="MANUAL",
+            )
+            article = Article(
+                title="Approved scheduled post",
+                body="Body with enough source-backed data.",
+                status=ArticleStatus.APPROVED,
+                validation_status="PASSED",
+                publication_status="PUBLISHING",
+                fact_checked_at=datetime.now(UTC),
+            )
+            db.add_all([config, article])
+            db.flush()
+            queued = ScheduledRun(
+                idempotency_key="publication:2030-01-01:10:00",
+                task_kind="publication",
+                scheduled_for=datetime(2030, 1, 1, 1, tzinfo=UTC),
+                status="QUEUED",
+                result_summary=f'{{"article_id": {article.id}, "mode": "AUTO_PUBLIC"}}',
+            )
+            log = PublicationLog(
+                article_id=article.id,
+                outcome="PUBLISHING",
+                details="AUTO_PUBLICATION_QUEUED:AUTO_PUBLIC",
+            )
+            db.add_all([queued, log])
+            db.commit()
+            article_id = article.id
+            run_id = queued.id
+            log_id = log.id
+
+            result = tistory_worker_claim_next(db)
+
+            assert result == {"status": "idle"}
+            db.refresh(article)
+            db.refresh(queued)
+            db.refresh(log)
+            assert article.publication_status == "PUBLISH_PENDING"
+            assert queued.status == "CANCELLED"
+            assert queued.finished_at is not None
+            assert log.details.startswith("AUTO_PUBLICATION_CANCELLED:")
+            assert article.id == article_id and queued.id == run_id and log.id == log_id
+    finally:
+        get_settings.cache_clear()
+
+
+def test_scheduled_publication_resumes_only_a_draft_with_a_verified_external_id(
+    db_session_factory, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    current = datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
+    try:
+        with db_session_factory() as db:
+            db.add(SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=True,
+                publication_mode="AUTO_PRIVATE",
+                daily_publication_limit=1,
+            ))
+            unknown = Article(
+                title="Saved but unidentifiable", body="Verified body",
+                status=ArticleStatus.APPROVED, validation_status="PASSED",
+                publication_status="DRAFT_SAVED", fact_checked_at=current,
+                publisher_draft_id=None,
+            )
+            identified = Article(
+                title="Saved and identifiable", body="Verified body",
+                status=ArticleStatus.APPROVED, validation_status="PASSED",
+                publication_status="DRAFT_SAVED", fact_checked_at=current,
+                publisher_draft_id="123456",
+            )
+            db.add_all([unknown, identified])
+            db.commit()
+
+            result = queue_scheduled_publication_once(
+                db,
+                slot_key="publication:2026-12-30:10:00:resume",
+                scheduled_for=current,
+                now=current,
+            )
+
+            assert result["status"] == "QUEUED"
+            assert result["article_id"] == identified.id
+            assert db.get(Article, unknown.id).publication_status == "DRAFT_SAVED"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_worker_rechecks_publication_gate_before_editor_and_final_action(db_session_factory, monkeypatch):
+    from datetime import UTC, datetime
+
+    from app.api.admin_routes import tistory_worker_authorize_publication
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    try:
+        with db_session_factory() as db:
+            config = SchedulerConfig(
+                id=1, automatic_publication_enabled=True, publication_mode="AUTO_PRIVATE",
+                daily_publication_limit=1,
+            )
+            article = Article(
+                title="Approved article", body="Verified body", status=ArticleStatus.APPROVED,
+                validation_status="PASSED", publication_status="PUBLISHING",
+                fact_checked_at=datetime.now(UTC),
+            )
+            db.add_all([config, article])
+            db.flush()
+            db.add(PublicationLog(
+                article_id=article.id, outcome="PUBLISHING",
+                details="AUTO_PUBLICATION_CLAIMED:AUTO_PRIVATE",
+            ))
+            db.add(ScheduledRun(
+                idempotency_key="publication:gate-recheck",
+                task_kind="publication", scheduled_for=datetime.now(UTC), status="QUEUED",
+                result_summary=f'{{"article_id": {article.id}, "mode": "AUTO_PRIVATE"}}',
+            ))
+            db.commit()
+
+            assert tistory_worker_authorize_publication(
+                article.id, {"stage": "EDITOR", "mode": "AUTO_PRIVATE"}, db
+            )["authorized"] is True
+            config.automatic_publication_enabled = False
+            db.commit()
+            final = tistory_worker_authorize_publication(
+                article.id, {"stage": "FINAL_ACTION", "mode": "AUTO_PRIVATE"}, db
+            )
+            assert final["authorized"] is False
+            assert "settings changed" in final["reason"]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_second_claim_cannot_take_another_queued_publication_while_one_is_active(db_session_factory):
+    from datetime import UTC, datetime
+
+    from app.api.admin_routes import tistory_worker_claim_next
+
+    now = datetime.now(UTC)
+    with db_session_factory() as db:
+        config = SchedulerConfig(id=1)
+        first = Article(
+            title="First approved", body="body", status=ArticleStatus.APPROVED,
+            publication_status="PUBLISHING", fact_checked_at=now,
+        )
+        second = Article(
+            title="Second approved", body="body", status=ArticleStatus.APPROVED,
+            publication_status="PUBLISHING", fact_checked_at=now,
+        )
+        db.add_all([config, first, second])
+        db.flush()
+        db.add_all([
+            PublicationLog(
+                article_id=first.id, outcome="PUBLISHING",
+                details="PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish",
+            ),
+            PublicationLog(
+                article_id=second.id, outcome="PUBLISHING",
+                details="PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish",
+            ),
+        ])
+        db.commit()
+
+        first_claim = tistory_worker_claim_next(db)
+        second_claim = tistory_worker_claim_next(db)
+
+        assert first_claim["status"] == "PUBLISHING"
+        assert first_claim["article_id"] == first.id
+        assert second_claim == {"status": "idle"}
+
+
 def test_host_worker_routes_automatic_result_and_keeps_manual_path_distinct(monkeypatch):
     import scripts.run_tistory_publisher as worker
     import scripts.tistory_playwright as browser
@@ -233,6 +474,8 @@ def test_host_worker_routes_automatic_result_and_keeps_manual_path_distinct(monk
         calls.append((path, data))
         if path.endswith("claim-next"):
             return responses[0]
+        if path.endswith("authorize"):
+            return {"authorized": True}
         return {"status": "recorded"}
 
     monkeypatch.setattr(worker, "api_call", api)
@@ -244,12 +487,15 @@ def test_host_worker_routes_automatic_result_and_keeps_manual_path_distinct(monk
         "publication_submitted": False, "category_entered": True, "tags_entered": True}
     )())
     submission_calls = []
-    monkeypatch.setattr(browser, "publish_official_editor", lambda page, payload, mode, **kwargs: (
-        submission_calls.append(mode) or type(
+    def submit(page, payload, mode, **kwargs):
+        submission_calls.append(mode)
+        kwargs["before_final_submit"]()
+        return type(
             "Submitted", (), {"status": "PRIVATE_REGISTERED",
-             "url": "https://fixture.tistory.com/42", "title": "Fixture article"}
+                 "url": "https://fixture.tistory.com/42", "title": "Fixture article", "draft_id": ""}
         )()
-    ))
+
+    monkeypatch.setattr(browser, "publish_official_editor", submit)
 
     assert worker.process_queued_job(object(), headless=True) is True
     assert submission_calls == [PublicationMode.AUTO_PRIVATE]
@@ -258,17 +504,74 @@ def test_host_worker_routes_automatic_result_and_keeps_manual_path_distinct(monk
     assert complete["publication_url"] == "https://fixture.tistory.com/42"
 
 
+def test_host_worker_opens_the_same_verified_tistory_draft_before_followup_publication(monkeypatch):
+    import scripts.run_tistory_publisher as worker
+    import scripts.tistory_playwright as browser
+
+    monkeypatch.setenv(
+        "BLOGPILOT_TISTORY_EDITOR_URL",
+        "https://fixture.tistory.com/manage/newpost/?type=post&returnURL=%2Fmanage%2Fposts%2F",
+    )
+    calls = []
+    navigations = []
+
+    class Page:
+        def goto(self, url, **_kwargs):
+            navigations.append(url)
+
+    def api(path, *, method="POST", data=None):
+        calls.append((path, data))
+        if path.endswith("claim-next"):
+            return {
+                "status": "PUBLISHING", "article_id": 44, "title": "Saved draft",
+                "body_html": "<p>body</p>", "category": "Technology", "tags": ["fixture"],
+                "publication_mode": "AUTO_PRIVATE", "publisher_draft_id": "789",
+            }
+        if path.endswith("authorize"):
+            return {"authorized": True}
+        return {"status": "recorded"}
+
+    monkeypatch.setattr(worker, "api_call", api)
+    monkeypatch.setattr(worker, "report_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(browser, "editor_title_field", lambda *args, **kwargs: None)
+    monkeypatch.setattr(browser, "editor_is_blank", lambda _page: True)
+    monkeypatch.setattr(browser, "enter_official_editor", lambda *_args: type(
+        "Entry", (), {"title_entered": True, "body_entered": True,
+        "publication_submitted": False, "category_entered": True, "tags_entered": True}
+    )())
+
+    def submit(_page, _payload, _mode, **kwargs):
+        kwargs["before_final_submit"]()
+        return type("Submitted", (), {
+            "status": "PRIVATE_REGISTERED", "url": "https://fixture.tistory.com/789",
+            "title": "Saved draft", "draft_id": "",
+        })()
+
+    monkeypatch.setattr(browser, "publish_official_editor", submit)
+
+    assert worker.process_queued_job(Page(), headless=True) is True
+    assert navigations == [
+        "https://fixture.tistory.com/manage/newpost/?type=post&returnURL=%2Fmanage%2Fposts%2F&id=789"
+    ]
+
+
 def test_host_worker_marks_post_submit_exception_uncertain_without_retry(monkeypatch):
     import scripts.run_tistory_publisher as worker
     import scripts.tistory_playwright as browser
 
     calls = []
-    monkeypatch.setattr(worker, "api_call", lambda path, **kwargs: (
-        {"status": "PUBLISHING", "article_id": 43, "title": "Fixture article",
-         "body_html": "<p>body</p>", "category": "Technology", "tags": ["fixture"],
-         "publication_mode": "AUTO_PUBLIC"}
-        if path.endswith("claim-next") else calls.append((path, kwargs.get("data"))) or {"status": "recorded"}
-    ))
+
+    def api(path, **kwargs):
+        if path.endswith("claim-next"):
+            return {
+                "status": "PUBLISHING", "article_id": 43, "title": "Fixture article",
+                "body_html": "<p>body</p>", "category": "Technology", "tags": ["fixture"],
+                "publication_mode": "AUTO_PUBLIC",
+            }
+        calls.append((path, kwargs.get("data")))
+        return {"authorized": True} if path.endswith("authorize") else {"status": "recorded"}
+
+    monkeypatch.setattr(worker, "api_call", api)
     monkeypatch.setattr(worker, "report_state", lambda *args, **kwargs: None)
     monkeypatch.setattr(browser, "editor_title_field", lambda *args, **kwargs: None)
     monkeypatch.setattr(browser, "editor_is_blank", lambda page: True)
@@ -276,9 +579,11 @@ def test_host_worker_marks_post_submit_exception_uncertain_without_retry(monkeyp
         "Entry", (), {"title_entered": True, "body_entered": True,
         "publication_submitted": False, "category_entered": True, "tags_entered": True}
     )())
-    monkeypatch.setattr(browser, "publish_official_editor", lambda *args, **kwargs: (_ for _ in ()).throw(
-        PublicationResultUncertain("fixture confirmation lost")
-    ))
+    def uncertain_submit(*args, **kwargs):
+        kwargs["before_final_submit"]()
+        raise PublicationResultUncertain("fixture confirmation lost")
+
+    monkeypatch.setattr(browser, "publish_official_editor", uncertain_submit)
 
     with pytest.raises(PublicationResultUncertain):
         worker.process_queued_job(object(), headless=True)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, time, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -64,9 +64,22 @@ def queue_scheduled_publication_once(
     together. Startup recovery moves an interrupted claim to PUBLISH_UNCERTAIN.
     """
     current = now or datetime.now(UTC)
-    config = db.get(SchedulerConfig, 1)
+    config = db.scalar(
+        select(SchedulerConfig).where(SchedulerConfig.id == 1).with_for_update()
+    )
     if config is None or config.automation_paused:
         return {"status": "PAUSED" if config else "DISABLED"}
+    # SQLite has no row-level SELECT FOR UPDATE; this no-op write serializes
+    # independent scheduler calls on its singleton control row.
+    db.execute(
+        update(SchedulerConfig)
+        .where(SchedulerConfig.id == config.id)
+        .values(automation_paused=SchedulerConfig.automation_paused)
+    )
+    db.refresh(config)
+    if config.automation_paused:
+        db.rollback()
+        return {"status": "PAUSED"}
     if not automatic_publication_available(config):
         return {"status": "DISABLED"}
     if slot_key in set(db.scalars(select(ScheduledRun.idempotency_key).where(
@@ -110,8 +123,12 @@ def queue_scheduled_publication_once(
         select(Article)
         .where(
             Article.status == ArticleStatus.APPROVED,
-            Article.publication_status.in_(
-                [PublicationStatus.NOT_PUBLISHED.value, PublicationStatus.PUBLISH_PENDING.value]
+            or_(
+                Article.publication_status.in_(
+                    [PublicationStatus.NOT_PUBLISHED.value, PublicationStatus.PUBLISH_PENDING.value]
+                ),
+                (Article.publication_status == PublicationStatus.DRAFT_SAVED.value)
+                & Article.publisher_draft_id.is_not(None),
             ),
             Article.deleted_at.is_(None),
             Article.validation_status.notin_(["NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"]),

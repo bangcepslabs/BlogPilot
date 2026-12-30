@@ -91,6 +91,7 @@ def _claim_details(*, claim, translation, sentence, quote):
         "fact_issues": [],
         "fact_claims": [{
             "claim": claim,
+            "body_sentence": claim,
             "claim_translation": translation,
             "source_sentence": sentence,
             "source_quote": quote,
@@ -107,7 +108,7 @@ def test_cross_language_claim_requires_exact_quote_and_aligned_translation():
         quote=sentence,
     )
     result = automatic_approval_checks(
-        SimpleNamespace(title="SPIRE 기술 검증", body="SPIRE 기술 검증에 관한 설명이다."), details,
+        SimpleNamespace(title="SPIRE 1.17.0", body=details["fact_claims"][0]["claim"]), details,
     )
     assert result["status"] == "PASSED"
     assert result["claim_results"][0]["source_quote_present"] is True
@@ -124,7 +125,7 @@ def test_cross_language_claim_blocks_scope_overstatement_missing_from_english_ev
         quote=sentence,
     )
     result = automatic_approval_checks(
-        SimpleNamespace(title="SPIRE 기술 검증", body="SPIRE 기술 검증에 관한 설명이다."), details,
+        SimpleNamespace(title="SPIRE 1.17.0", body=details["fact_claims"][0]["claim"]), details,
     )
     assert result["status"] == "BLOCKED"
     assert "bilingual_concept_alignment_failed" in result["claim_results"][0]["failure_codes"]
@@ -282,6 +283,7 @@ def test_revalidation_route_is_idempotent_and_queues_attended_publisher_once(
     body = f"## {title}\n\nSPIRE 1.17.0은 서명 알고리즘을 폐기할 수 있다."
     claims = [{
         "claim": "SPIRE 1.17.0은 서명 알고리즘을 폐기할 수 있다.",
+        "body_sentence": "SPIRE 1.17.0은 서명 알고리즘을 폐기할 수 있다.",
         "claim_translation": sentence,
         "source_sentence": sentence,
         "source_quote": sentence,

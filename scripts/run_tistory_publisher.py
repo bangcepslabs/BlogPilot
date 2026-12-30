@@ -11,6 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from threading import Event, Thread
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -116,6 +117,19 @@ def report_state(state: str, *, headless: bool) -> None:
         print(f"Publisher heartbeat was not recorded ({type(exc).__name__}).", file=sys.stderr)
 
 
+def start_task_heartbeat(*, headless: bool, interval_seconds: float = 20.0) -> tuple[Event, Thread]:
+    """Keep a claimed Publisher lease fresh while Playwright is waiting on the UI."""
+    stop = Event()
+
+    def pump() -> None:
+        while not stop.wait(interval_seconds):
+            report_state("RUNNING", headless=headless)
+
+    thread = Thread(target=pump, name="blogpilot-publisher-heartbeat", daemon=True)
+    thread.start()
+    return stop, thread
+
+
 def process_queued_job(page, *, headless: bool) -> bool:
     from scripts.tistory_playwright import (
         PublicationResultUncertain,
@@ -124,6 +138,7 @@ def process_queued_job(page, *, headless: bool) -> bool:
         configured_editor_url,
         editor_is_blank,
         editor_title_field,
+        editor_url_for_draft,
         enter_official_editor,
         publish_official_editor,
     )
@@ -138,6 +153,11 @@ def process_queued_job(page, *, headless: bool) -> bool:
     article_id = int(result["article_id"])
     mode = result.get("publication_mode", "MANUAL")
     automatic_submission_started = False
+    heartbeat_stop, heartbeat_thread = start_task_heartbeat(headless=headless)
+
+    class PublicationNotAuthorized(RuntimeError):
+        pass
+
     try:
         payload = type(
             "PublisherPayload",
@@ -149,6 +169,18 @@ def process_queued_job(page, *, headless: bool) -> bool:
                 "tags": tuple(result["tags"]),
             },
         )()
+        editor_authorization = api_call(
+            f"/api/v1/worker/tistory/{article_id}/authorize",
+            data={"stage": "EDITOR", "mode": mode},
+        )
+        if not editor_authorization.get("authorized"):
+            raise PublicationNotAuthorized(str(editor_authorization.get("reason") or "editor entry is no longer authorized"))
+        draft_id = str(result.get("publisher_draft_id") or "")
+        if draft_id:
+            draft_url = editor_url_for_draft(
+                os.environ.get("BLOGPILOT_TISTORY_EDITOR_URL", ""), draft_id
+            )
+            page.goto(draft_url, wait_until="domcontentloaded", timeout=45_000)
         editor_title_field(page, wait_seconds=20)
         report_state("RUNNING", headless=headless)
         entry = enter_official_editor(page, payload)
@@ -167,12 +199,25 @@ def process_queued_job(page, *, headless: bool) -> bool:
         from app.services.publishing import PublicationMode
         from app.services.publishing.verification import verify_publication
 
-        automatic_submission_started = True
+        def authorize_final_action() -> None:
+            nonlocal automatic_submission_started
+            automatic_submission_started = True
+            authorization = api_call(
+                f"/api/v1/worker/tistory/{article_id}/authorize",
+                data={"stage": "FINAL_ACTION", "mode": mode},
+            )
+            if not authorization.get("authorized"):
+                automatic_submission_started = False
+                raise PublicationNotAuthorized(
+                    str(authorization.get("reason") or "final publication action is no longer authorized")
+                )
+
         submission = publish_official_editor(
             page,
             payload,
             PublicationMode(mode),
             verify_public=verify_publication if mode == "AUTO_PUBLIC" else None,
+            before_final_submit=authorize_final_action,
         )
         api_call(
             f"/api/v1/worker/tistory/{article_id}/complete",
@@ -180,6 +225,7 @@ def process_queued_job(page, *, headless: bool) -> bool:
                 "outcome": submission.status,
                 "publication_url": submission.url,
                 "published_title": submission.title,
+                "draft_id": submission.draft_id,
                 "details": "Visible official-editor controls submitted once; result confirmed.",
             },
         )
@@ -189,6 +235,7 @@ def process_queued_job(page, *, headless: bool) -> bool:
             page.goto(target, wait_until="domcontentloaded", timeout=45_000)
         return True
     except Exception as exc:
+        heartbeat_stop.set()
         error_name = type(exc).__name__
         auth_expired = isinstance(exc, TistorySessionRequired)
         uncertain = isinstance(exc, PublicationResultUncertain) or automatic_submission_started
@@ -198,7 +245,7 @@ def process_queued_job(page, *, headless: bool) -> bool:
             detail = "Tistory authentication is required; sign in manually before a new job is claimed."
         elif isinstance(exc, TistoryEditorChanged):
             detail = f"Editor validation stopped before a final submit ({error_name})."
-        elif uncertain:
+        elif isinstance(exc, PublicationNotAuthorized) and not uncertain or uncertain:
             detail = str(exc)[:900]
         else:
             detail = f"Publisher stopped with {error_name}; automatic retry is disabled."
@@ -210,6 +257,9 @@ def process_queued_job(page, *, headless: bool) -> bool:
         except (OSError, RuntimeError, ValueError) as report_exc:
             print(f"Could not record stopped result ({type(report_exc).__name__}).", file=sys.stderr)
         raise
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2)
 
 
 def watch_loop(
@@ -260,14 +310,14 @@ def watch_loop(
         editor_wait_reported = False
         try:
             process_queued_job(page, headless=headless)
-        except Exception as exc:  # noqa: BLE001 - claimed jobs are terminal; never auto-retry
+        except Exception as exc:
             if type(exc).__name__ == "TistorySessionRequired" or is_login_or_challenge(page):
                 report_state("AUTH_REQUIRED", headless=headless)
                 wait_for_next_poll()
                 continue
             report_state("ERROR", headless=headless)
             print(f"Publisher stopped after a claimed job ({type(exc).__name__}).", file=sys.stderr)
-            return
+            raise
         report_state("IDLE", headless=headless)
         wait_for_next_poll()
 

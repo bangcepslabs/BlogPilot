@@ -1,5 +1,9 @@
 # Ubuntu operations guide
 
+## 2026-12-30 unreleased audit-fix branch note
+
+`feature/unattended-operations` is not yet a release. It adds `publisher_draft_identity_20261230` after `auto_publish_ui_20261230`; review and upgrade a backup copy before applying it to any host. The updated release script snapshots both the host `AUTO_PUBLISH` gate and persisted admin publication mode, pauses scheduling, waits for active work, and restores the prior automation state only after health and safety checks. Isolation verification on Ubuntu WSL2 exercised a successful deployment with `AUTO_PUBLISH=true` and `AUTO_PRIVATE`, plus backup, image-build, and health-check failure rollback. No NAS was accessed. Do not treat this exercise as live Tistory UI validation or production deployment approval. Details: [INDEPENDENT_AUDIT_FIXES.md](INDEPENDENT_AUDIT_FIXES.md).
+
 ## Phase 8-3 Publisher service hardening
 
 The Publisher uses its own `blogpilot-publisher` account, `/opt/blogpilot-publisher/venv`, and `/var/lib/blogpilot-publisher` profile/state directory. It does not receive access to the Codex worker's authentication directory or the app's SQLite volume. Grant ACL read/execute only on `/opt/blogpilot/app` and `/opt/blogpilot/scripts`; never grant access to `/opt/blogpilot/.env` or `/srv/blogpilot/data`. The systemd unit sets `PYTHONPATH=/opt/blogpilot` explicitly.

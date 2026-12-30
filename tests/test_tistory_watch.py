@@ -246,6 +246,48 @@ def test_watch_waits_without_claim_when_login_landed_outside_editor(monkeypatch)
 
     assert states == ["IDLE"]
     assert not page.navigations
+
+
+def test_watch_propagates_claimed_job_failure_to_systemd_process(monkeypatch):
+    page = FakePage()
+    monkeypatch.setattr(tistory_playwright, "is_login_or_challenge", lambda _page: False)
+    monkeypatch.setattr(tistory_playwright, "editor_title_field", lambda *_a, **_kw: object())
+    monkeypatch.setattr(worker, "report_state", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        worker,
+        "process_queued_job",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("fixture completion API failure")),
+    )
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="fixture completion API failure"):
+        worker.watch_loop(
+            page,
+            "https://example.tistory.com/manage/newpost",
+            headless=False,
+            api=lambda _path, **_kw: {"paused": False},
+            sleep=lambda _seconds: None,
+            max_polls=1,
+        )
+
+
+def test_long_running_publisher_task_refreshes_running_heartbeat(monkeypatch):
+    reports = []
+    monkeypatch.setattr(
+        worker,
+        "report_state",
+        lambda state, **kwargs: reports.append((state, kwargs.get("headless"))),
+    )
+
+    stop, thread = worker.start_task_heartbeat(headless=True, interval_seconds=0.01)
+    time.sleep(0.045)
+    stop.set()
+    thread.join(timeout=1)
+
+    assert not thread.is_alive()
+    assert reports
+    assert all(item == ("RUNNING", True) for item in reports)
 def test_watch_mode_is_disabled_without_explicit_opt_in(monkeypatch):
     monkeypatch.delenv("BLOGPILOT_TISTORY_WATCH_ENABLED", raising=False)
     monkeypatch.setattr(sys, "argv", ["run_tistory_publisher.py", "--watch"])

@@ -1,5 +1,9 @@
 # Roadmap
 
+## Current released baseline and unreleased audit fixes
+
+The current released baseline remains v0.4.3. The `feature/unattended-operations` branch contains unreleased changes addressing the independent audit findings; it is not a release candidate until its branch CI and real-platform checks are reviewed. The branch adds the `publisher_draft_identity_20261230` migration after `auto_publish_ui_20261230`. Tistory UI compatibility and real NAS operation remain unverified. See [INDEPENDENT_AUDIT_FIXES.md](INDEPENDENT_AUDIT_FIXES.md).
+
 ## v0.4.2 local validation patch candidate
 
 - [x] Normalize English/Korean/ISO-style dates and keep Markdown link URL paths out of prose identifier checks while retaining link labels.

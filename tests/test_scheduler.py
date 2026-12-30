@@ -274,15 +274,15 @@ def test_scheduler_registers_unique_kst_jobs_and_removes_them_when_disabled(db_s
     async def verify():
         scheduler = CollectionScheduler(session_factory=db_session_factory)
         scheduler.start()
-        assert scheduler.scheduler.get_jobs() == []
+        assert [job.id for job in scheduler.scheduler.get_jobs()] == ["publisher-recovery"]
         scheduler.refresh(enabled=True, collection_times=["06:00", "18:00"])
-        jobs = scheduler.scheduler.get_jobs()
+        jobs = [job for job in scheduler.scheduler.get_jobs() if job.id != "publisher-recovery"]
         assert len(jobs) == 2
         assert len({job.id for job in jobs}) == 2
         assert all(job.max_instances == 1 and job.coalesce for job in jobs)
         assert all(job.trigger.timezone.key == "Asia/Seoul" for job in jobs)
         scheduler.refresh(enabled=False, collection_times=["06:00", "18:00"])
-        assert scheduler.scheduler.get_jobs() == []
+        assert [job.id for job in scheduler.scheduler.get_jobs()] == ["publisher-recovery"]
         scheduler.shutdown()
 
     asyncio.run(verify())
@@ -298,12 +298,16 @@ def test_scheduler_restores_persisted_times_after_restart(db_session_factory):
     async def verify():
         first = CollectionScheduler(session_factory=db_session_factory)
         first.start()
-        assert {job.id for job in first.scheduler.get_jobs()} == {"collection-0545", "collection-1730"}
+        assert {job.id for job in first.scheduler.get_jobs()} == {
+            "collection-0545", "collection-1730", "publisher-recovery"
+        }
         first.shutdown()
 
         second = CollectionScheduler(session_factory=db_session_factory)
         second.start()
-        assert {job.id for job in second.scheduler.get_jobs()} == {"collection-0545", "collection-1730"}
+        assert {job.id for job in second.scheduler.get_jobs()} == {
+            "collection-0545", "collection-1730", "publisher-recovery"
+        }
         second.shutdown()
 
     asyncio.run(verify())

@@ -8,6 +8,8 @@
   <form method="post" action="/articles/{{ article.id }}/tistory/prepare"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary" type="submit">티스토리 작성 준비</button></form>
   {% elif article.publication_status in ['PUBLISH_PENDING', 'PUBLISHING', 'PUBLISH_UNCERTAIN', 'PUBLISH_FAILED'] %}
   <a class="btn btn-primary" href="/articles/{{ article.id }}/tistory">티스토리 발행 관리</a>
+  {% elif article.publication_status == 'DRAFT_SAVED' %}
+  <span class="small text-secondary">{% if article.publisher_draft_id %}티스토리 임시글을 확인했다. 다음 발행 예약은 이 임시글을 이어서 연다.{% else %}임시글 식별자를 확인하지 못했다. 중복 초안 방지를 위해 자동 이어쓰기를 차단했다.{% endif %}</span>
   {% else %}
   <span class="align-self-center small text-secondary">편집 승인 및 공식 원문 대조 후 티스토리 작성 준비를 할 수 있다.</span>
   {% endif %}

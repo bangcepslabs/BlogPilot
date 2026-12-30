@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from typing import Any, ClassVar, Protocol
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 try:
     from playwright.sync_api import Error as PlaywrightError
@@ -40,8 +40,9 @@ def configured_editor_url(value: str) -> str:
     parsed = urlsplit(value.strip())
     host = parsed.hostname or ""
     query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    valid_query = set(query) <= {"type", "returnURL"}
+    valid_query = set(query) <= {"type", "returnURL", "id"}
     valid_query = valid_query and query.get("type", "post") == "post"
+    valid_query = valid_query and ("id" not in query or bool(re.fullmatch(r"\d{1,30}", query["id"])))
     valid_query = valid_query and (
         "returnURL" not in query or query["returnURL"].startswith("/manage/")
     )
@@ -61,6 +62,16 @@ def configured_editor_url(value: str) -> str:
     return value.strip()
 
 
+def editor_url_for_draft(editor_url: str, draft_id: str) -> str:
+    """Reuse a draft only by a numeric ID previously captured from the visible editor."""
+    base = urlsplit(configured_editor_url(editor_url))
+    if not re.fullmatch(r"\d{1,30}", str(draft_id)):
+        raise TistoryEditorChanged("A verified Tistory draft identifier is required to resume")
+    query = dict(parse_qsl(base.query, keep_blank_values=True))
+    query["id"] = str(draft_id)
+    return urlunsplit((base.scheme, base.netloc, base.path, urlencode(query), ""))
+
+
 @dataclass(frozen=True)
 class EditorEntryResult:
     title_entered: bool
@@ -75,6 +86,26 @@ class PublicationSubmitResult:
     status: str
     url: str
     title: str
+    draft_id: str = ""
+
+
+def _visible_editor_draft_id(page: Any) -> str:
+    """Accept only an ID in the official blog's visible /manage/newpost URL."""
+    try:
+        current = urlsplit(str(page.url))
+        host = (current.hostname or "").lower()
+        query = dict(parse_qsl(current.query, keep_blank_values=True))
+    except (AttributeError, ValueError):
+        return ""
+    draft_id = query.get("id", "")
+    if (
+        current.scheme == "https"
+        and host.endswith(".tistory.com")
+        and current.path.rstrip("/") == "/manage/newpost"
+        and re.fullmatch(r"\d{1,30}", draft_id)
+    ):
+        return draft_id
+    return ""
 
 
 class PublicationResultUncertain(RuntimeError):
@@ -670,6 +701,7 @@ def publish_official_editor(
     mode: Any,
     *,
     verify_public: Any | None = None,
+    before_final_submit: Any | None = None,
     click_timeout_ms: int = 5_000,
     result_timeout_seconds: float = 10,
 ) -> PublicationSubmitResult:
@@ -689,6 +721,8 @@ def publish_official_editor(
         button = _exact_visible_button(page, "임시저장")
         if button is None:
             raise TistoryEditorChanged("The visible temporary-save control was not found")
+        if before_final_submit is not None:
+            before_final_submit()
         try:
             button.click(timeout=click_timeout_ms)
         except PlaywrightError as exc:
@@ -697,7 +731,9 @@ def publish_official_editor(
         while time.monotonic() < deadline:
             try:
                 if page.get_by_text(re.compile(r"임시저장.*(?:완료|되었습니다|저장)")).first.is_visible(timeout=250):
-                    return PublicationSubmitResult("DRAFT_SAVED", "", payload.title)
+                    return PublicationSubmitResult(
+                        "DRAFT_SAVED", "", payload.title, _visible_editor_draft_id(page)
+                    )
             except PlaywrightError:
                 pass
             page.wait_for_timeout(100)
@@ -730,6 +766,8 @@ def publish_official_editor(
     submit = _exact_visible_button(dialog, "발행")
     if submit is None:
         raise TistoryEditorChanged("The visible final publication control was not found")
+    if before_final_submit is not None:
+        before_final_submit()
     try:
         submit.click(timeout=click_timeout_ms)
     except PlaywrightError as exc:

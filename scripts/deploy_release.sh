@@ -174,8 +174,12 @@ systemctl_run is-active --quiet "$PUBLISHER_SERVICE" && PUBLISHER_WAS_ACTIVE=1 |
 PRE_STATE="$(runtime_control state)"
 PREVIOUS_PAUSED="$(jq -r '.automation_paused | if . then "1" else "0" end' <<<"$PRE_STATE")"
 PREVIOUS_MIGRATION="$(jq -r '.migration' <<<"$PRE_STATE")"
+PREVIOUS_AUTO_PUBLISH="$(jq -r '.host_auto_publish | if . then "True" else "False" end' <<<"$PRE_STATE")"
+PREVIOUS_AUTO_PUBLICATION_CONFIGURED="$(jq -r '.automatic_publication_enabled | if . then "true" else "false" end' <<<"$PRE_STATE")"
+PREVIOUS_PUBLICATION_MODE="$(jq -r '.publication_mode' <<<"$PRE_STATE")"
 PREVIOUS_BACKUP_SHA="$(host_run awk -F= '$1 == "BLOGPILOT_GIT_COMMIT" {print $2; exit}' "$BACKUP_ENV_FILE" 2>/dev/null || true)"
 [[ "$PREVIOUS_MIGRATION" != "null" && -n "$PREVIOUS_MIGRATION" ]] || fail "Current Alembic revision is unavailable."
+[[ "$PREVIOUS_AUTO_PUBLISH" != "null" && "$PREVIOUS_PUBLICATION_MODE" != "null" ]] || fail "Current publication safety settings are unavailable."
 PAUSE_RESULT="$(runtime_control pause)"
 [[ "$(jq -r '.automation_paused' <<<"$PAUSE_RESULT")" == "true" ]] || fail "Could not pause automation."
 
@@ -225,9 +229,14 @@ echo
 NEW_STATE="$(runtime_control state)"
 NEW_MIGRATION="$(jq -r '.migration' <<<"$NEW_STATE")"
 [[ -n "$NEW_MIGRATION" && "$NEW_MIGRATION" != "null" ]] || fail "The app did not report an Alembic revision."
+[[ "$(jq -r '.host_auto_publish | if . then "True" else "False" end' <<<"$NEW_STATE")" == "$PREVIOUS_AUTO_PUBLISH" ]] || fail "Host AUTO_PUBLISH changed during deployment."
+[[ "$(jq -r '.automatic_publication_enabled | if . then "true" else "false" end' <<<"$NEW_STATE")" == "$PREVIOUS_AUTO_PUBLICATION_CONFIGURED" ]] || fail "The administrator's automatic-publication setting changed during deployment."
+[[ "$(jq -r '.publication_mode' <<<"$NEW_STATE")" == "$PREVIOUS_PUBLICATION_MODE" ]] || fail "The configured publication mode changed during deployment."
 
 SAFETY="$(docker_run exec "$APP_CONTAINER" python -c 'from app.core.config import get_settings; s=get_settings(); print("%s %s %s %s" % (s.allow_api_fallback, s.allow_auto_credit_purchase, s.auto_publish, s.image_generation))')"
-[[ "$SAFETY" == "False False False False" ]] || fail "Paid fallback, auto-credit, public publication, or image generation is enabled: $SAFETY"
+read -r API_FALLBACK AUTO_CREDIT AUTO_PUBLISH IMAGE_GENERATION <<<"$SAFETY"
+[[ "$API_FALLBACK" == "False" && "$AUTO_CREDIT" == "False" && "$IMAGE_GENERATION" == "False" ]] || fail "Paid fallback, auto-credit, or image generation is enabled: $SAFETY"
+[[ "$AUTO_PUBLISH" == "$PREVIOUS_AUTO_PUBLISH" ]] || fail "Host AUTO_PUBLISH changed inside the replacement app: $SAFETY"
 grep -q 'chromium_sandbox=True' scripts/run_tistory_publisher.py || fail "Publisher Chromium sandbox is not explicitly enabled."
 
 set_backup_sha "$EXPECTED_SHA"

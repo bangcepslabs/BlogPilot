@@ -167,7 +167,7 @@ run_as_test_owner git -C "$REPOSITORY" add app/version.py
 run_as_test_owner git -C "$REPOSITORY" commit --quiet -m "Disposable health failure fixture v0.4.6"
 run_as_test_owner git -C "$REPOSITORY" tag -a v0.4.6 -m "Disposable integration fixture only"
 HEALTH_FAILURE_SHA="$(run_as_test_owner git -C "$REPOSITORY" rev-parse HEAD)"
-run_as_test_owner git -C "$REPOSITORY" checkout --quiet --detach v0.4.3
+run_as_test_owner git -C "$REPOSITORY" checkout --quiet --detach "$SOURCE_SHA"
 BASE_SHA="$(run_as_test_owner git -C "$REPOSITORY" rev-parse HEAD)"
 
 run_as_test_owner python3 - "$REPOSITORY/.env.example" "$REPOSITORY/.env" <<'PY'
@@ -188,7 +188,7 @@ values = {
     "ALLOW_API_FALLBACK": "false",
     "ALLOW_AUTO_CREDIT_PURCHASE": "false",
     "AUTO_APPROVAL_ENABLED": "false",
-    "AUTO_PUBLISH": "false",
+    "AUTO_PUBLISH": "true",
     "IMAGE_GENERATION": "false",
 }
 lines = source.read_text(encoding="utf-8").splitlines()
@@ -276,6 +276,8 @@ with SessionLocal() as db:
     config.collection_enabled = True
     config.collection_times = ["03:17", "18:42"]
     config.automation_paused = False
+    config.automatic_publication_enabled = True
+    config.publication_mode = "AUTO_PRIVATE"
     db.add(Article(title="Disposable deployment preservation fixture", body="test-only data"))
     db.commit()
 PY
@@ -399,13 +401,15 @@ run_deployment() {
 
 run_deployment "$PREFIX-deploy-success.service"
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.version import APP_VERSION; print(APP_VERSION)')" == 0.4.4 ]]
-[[ "$(docker exec "$APP_CONTAINER" python -c 'import sqlite3; c=sqlite3.connect("/srv/blogpilot/data/blogpilot.db"); print(c.execute("select version_num from alembic_version").fetchone()[0])')" == "final_auto_settings_20261229" ]]
+[[ "$(docker exec "$APP_CONTAINER" python -c 'import sqlite3; c=sqlite3.connect("/srv/blogpilot/data/blogpilot.db"); print(c.execute("select version_num from alembic_version").fetchone()[0])')" == "auto_publish_ui_20261230" ]]
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(",".join(c.collection_times), c.automation_paused); d.close()')" == "03:17,18:42 False" ]]
+[[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automatic_publication_enabled, c.publication_mode); d.close()')" == "True AUTO_PRIVATE" ]]
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.article import Article; d=SessionLocal(); print(d.query(Article).filter_by(title="Disposable deployment preservation fixture").count()); d.close()')" == 1 ]]
 systemctl is-active --quiet "$WORKER_UNIT"
 systemctl is-active --quiet "$PUBLISHER_UNIT"
 [[ "$(grep '^BLOGPILOT_GIT_COMMIT=' "$BACKUP_ENV" | cut -d= -f2)" == "$SUCCESS_SHA" ]]
-echo "SUCCESS_DEPLOYMENT=verified app=0.4.4 preserved_article=1 scheduling_settings=preserved workers=active publisher=active"
+[[ "$(docker exec "$APP_CONTAINER" python -c 'from app.core.config import get_settings; print(get_settings().auto_publish)')" == True ]]
+echo "SUCCESS_DEPLOYMENT=verified app=0.4.4 preserved_article=1 scheduling_settings=preserved auto_publish=true mode=AUTO_PRIVATE workers=active publisher=active"
 
 # Failure before image replacement: the old image, DB, pause state and workers must return.
 export BLOGPILOT_RELEASE_TAG=v0.4.5
@@ -423,6 +427,7 @@ fi
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.version import APP_VERSION; print(APP_VERSION)')" == 0.4.4 ]]
 [[ "$(systemctl show "$BACKUP_UNIT" -p Result --value)" == exit-code ]]
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automation_paused); d.close()')" == False ]]
+[[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automatic_publication_enabled, c.publication_mode); d.close()')" == "True AUTO_PRIVATE" ]]
 systemctl is-active --quiet "$WORKER_UNIT"
 systemctl is-active --quiet "$PUBLISHER_UNIT"
 echo "BACKUP_FAILURE=blocked_before_deploy automation_restored=true worker_restored=true publisher_restored=true"
@@ -439,6 +444,7 @@ fi
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.version import APP_VERSION; print(APP_VERSION)')" == 0.4.4 ]]
 [[ "$(run_as_test_owner git -C "$REPOSITORY" rev-parse HEAD)" == "$SUCCESS_SHA" ]]
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automation_paused); d.close()')" == False ]]
+[[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automatic_publication_enabled, c.publication_mode); d.close()')" == "True AUTO_PRIVATE" ]]
 systemctl is-active --quiet "$WORKER_UNIT"
 systemctl is-active --quiet "$PUBLISHER_UNIT"
 curl --fail --silent "$APP_HEALTH_URL" >/dev/null
@@ -460,6 +466,7 @@ fi
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.version import APP_VERSION; print(APP_VERSION)')" == 0.4.4 ]]
 [[ "$(run_as_test_owner git -C "$REPOSITORY" rev-parse HEAD)" == "$SUCCESS_SHA" ]]
 [[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automation_paused); d.close()')" == False ]]
+[[ "$(docker exec "$APP_CONTAINER" python -c 'from app.db.session import SessionLocal; from app.models.records import SchedulerConfig; d=SessionLocal(); c=d.get(SchedulerConfig,1); print(c.automatic_publication_enabled, c.publication_mode); d.close()')" == "True AUTO_PRIVATE" ]]
 systemctl is-active --quiet "$WORKER_UNIT"
 systemctl is-active --quiet "$PUBLISHER_UNIT"
 curl --fail --silent "$BLOGPILOT_APP_HEALTH_URL" >/dev/null

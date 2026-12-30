@@ -226,6 +226,82 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
     return results, bool(results) and all(item["supported"] for item in results)
 
 
+_STATEMENT_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_STATEMENT_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+_STATEMENT_INLINE_CODE = re.compile(r"`+([^`]+)`+")
+_STATEMENT_SENTENCE_END = re.compile(r"(?<=[.!?。！？])(?:[ \t]+|(?=[가-힣]))")
+
+
+def _article_statement_units(markdown: str) -> list[str]:
+    """Extract visible prose/data units conservatively for coverage mapping.
+
+    Headings and source-only link lines are structural. Tables and lists are
+    retained as claims. Fenced code is deliberately represented as a unit so
+    it cannot silently bypass the automatic gate without explicit evidence.
+    """
+    units: list[str] = []
+    in_code = False
+    code_lines: list[str] = []
+    for raw_line in (markdown or "").splitlines():
+        line = raw_line.strip()
+        if line.startswith(("```", "~~~")):
+            if in_code:
+                if code_lines:
+                    units.append("CODE: " + "\n".join(code_lines))
+                code_lines = []
+            in_code = not in_code
+            continue
+        if in_code:
+            if line:
+                code_lines.append(line)
+            continue
+        if not line or re.match(r"^#{1,6}\s", line) or re.fullmatch(r"[-*_]{3,}", line):
+            continue
+        if re.match(r"^\[?공식 출처\]?$", line, re.IGNORECASE):
+            continue
+        if re.fullmatch(r"(?:[-*+]\s*)?(?:https?://\S+|\[[^\]]+\]\(https?://[^)]+\))", line):
+            continue
+        if line.startswith("|") and re.fullmatch(r"\|?[\s:|\-]+\|?", line):
+            continue
+        line = re.sub(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)", "", line)
+        line = _STATEMENT_LINK.sub(r"\1", line)
+        line = _STATEMENT_URL.sub(" ", line)
+        line = _STATEMENT_INLINE_CODE.sub(r"\1", line)
+        line = re.sub(r"[*_~]", "", line)
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line:
+            continue
+        if raw_line.lstrip().startswith("|"):
+            cells = [cell.strip() for cell in line.strip("|").split("|") if cell.strip()]
+            if cells:
+                units.append(" | ".join(cells))
+            continue
+        units.extend(
+            sentence.strip()
+            for sentence in _STATEMENT_SENTENCE_END.split(line)
+            if sentence.strip()
+        )
+    if in_code and code_lines:
+        units.append("CODE: " + "\n".join(code_lines))
+    return units
+
+
+def article_statement_coverage(body: str, claims: object) -> tuple[bool, list[str]]:
+    """Require an explicit source-evaluated claim for every visible body unit."""
+    units = _article_statement_units(body)
+    mapped: set[str] = set()
+    if isinstance(claims, list):
+        for value in claims:
+            if not isinstance(value, dict):
+                continue
+            statement = str(value.get("body_sentence", "")).strip()
+            claim = str(value.get("claim", "")).strip()
+            if statement and _normalized_text(statement) == _normalized_text(claim):
+                mapped.add(_normalized_text(statement))
+    missing = [unit for unit in units if _normalized_text(unit) not in mapped]
+    return bool(units) and not missing, missing
+
+
 def automatic_approval_checks(article: Article, details: dict) -> dict:
     """Check machine evidence conservatively; never claim full semantic fact-check."""
     excerpt = details.get("source_excerpt")
@@ -237,6 +313,7 @@ def automatic_approval_checks(article: Article, details: dict) -> dict:
         r"\s+", " ", article.title.casefold()
     ) in re.sub(r"\s+", " ", article.body.casefold())
     claim_results, claims_supported = evaluate_fact_claims(claims, excerpt or "")
+    statement_coverage_passed, unmapped_statements = article_statement_coverage(article.body, claims)
 
     checks = {
         "official_source_accessed": bool(source_url and excerpt and len(excerpt.strip()) >= 80),
@@ -247,12 +324,14 @@ def automatic_approval_checks(article: Article, details: dict) -> dict:
         and not base_check.get("fact_issues"),
         "fact_claims_present": bool(claim_results),
         "all_fact_claims_supported_by_structured_source_evidence": claims_supported,
+        "article_statement_coverage_passed": statement_coverage_passed,
     }
     return {
         "method": "structured_bilingual_source_evidence_v2",
         "status": "PASSED" if all(checks.values()) else "BLOCKED",
         "checks": checks,
         "claim_results": claim_results,
+        "unmapped_article_statements": unmapped_statements,
         "checked_at": datetime.now(UTC).isoformat(),
         "human_fact_check_recorded": False,
         "limitations": "Deterministic lexical and identifier checks are not semantic entailment or a human fact-check; unsupported translations remain for review and claim-list completeness is not guaranteed.",

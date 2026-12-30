@@ -1,5 +1,7 @@
 # BlogPilot 통합 자동화 검증 보고서
 
+> 릴리스 상태: 현재 정식 릴리스는 v0.4.3이다. 독립 감사 결함 수정은 `feature/unattended-operations` 브랜치의 미릴리스 변경이며, 아래 과거 섹션은 작성 시점의 기록이다. 최신 결과는 [INDEPENDENT_AUDIT_FIXES.md](INDEPENDENT_AUDIT_FIXES.md)에 정리한다.
+
 작성일: 2026-12-30 (KST)
 
 ## 기준 및 범위

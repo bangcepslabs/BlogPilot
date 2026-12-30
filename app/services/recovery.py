@@ -1,10 +1,17 @@
+import json
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.article import Article
-from app.models.records import AIRequestReservation, GenerationJob, PublicationLog
+from app.models.records import (
+    AIRequestReservation,
+    GenerationJob,
+    PublicationLog,
+    ScheduledRun,
+    TistoryPublisherHeartbeat,
+)
 from app.services.publishing import PublicationStatus
 
 
@@ -21,13 +28,67 @@ def mark_interrupted_work(db: Session, *, now: datetime | None = None) -> dict[s
         if reservation is not None and reservation.status == "RESERVED":
             reservation.status = "FAILED_NO_RETRY"
             reservation.finished_at = current
+    publishing = recover_interrupted_publication_jobs(db, now=current)
+    db.commit()
+    return {"ai_jobs_marked_no_retry": len(ai_jobs), "publisher_jobs_marked_uncertain": publishing}
+
+
+def recover_interrupted_publication_jobs(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    heartbeat_timeout_seconds: int = 180,
+) -> int:
+    """Mark only claims without a fresh RUNNING Publisher heartbeat uncertain."""
+    current = now or datetime.now(UTC)
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    if heartbeat is not None and heartbeat.state == "RUNNING" and heartbeat.checked_at is not None:
+        checked_at = heartbeat.checked_at
+        if checked_at.tzinfo is None:
+            checked_at = checked_at.replace(tzinfo=UTC)
+        if 0 <= (current - checked_at).total_seconds() <= heartbeat_timeout_seconds:
+            return 0
+
     publishing = list(db.scalars(select(Article).where(
         Article.publication_status == PublicationStatus.PUBLISHING.value,
         Article.deleted_at.is_(None),
     )))
     for article in publishing:
         article.publication_status = PublicationStatus.PUBLISH_UNCERTAIN.value
-        db.add(PublicationLog(article_id=article.id, outcome=PublicationStatus.PUBLISH_UNCERTAIN.value,
-                              details="앱 재시작 후 Publisher 결과가 불명확하다. 관리자 확인 전 재시도하지 않는다."))
-    db.commit()
-    return {"ai_jobs_marked_no_retry": len(ai_jobs), "publisher_jobs_marked_uncertain": len(publishing)}
+        detail = "Publisher heartbeat expired while a claim was active; result is uncertain and must not be replayed."
+        active_log = db.scalar(
+            select(PublicationLog)
+            .where(
+                PublicationLog.article_id == article.id,
+                PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+            )
+            .order_by(PublicationLog.id.desc())
+            .limit(1)
+        )
+        if active_log is None:
+            db.add(PublicationLog(
+                article_id=article.id,
+                outcome=PublicationStatus.PUBLISH_UNCERTAIN.value,
+                details=detail,
+            ))
+        else:
+            active_log.outcome = PublicationStatus.PUBLISH_UNCERTAIN.value
+            active_log.details = f"{active_log.details}; {detail}"[:1000]
+
+        for run in db.scalars(
+            select(ScheduledRun).where(
+                ScheduledRun.task_kind == "publication",
+                ScheduledRun.status.in_(["QUEUED", "RUNNING"]),
+            )
+        ):
+            try:
+                result = json.loads(run.result_summary or "{}")
+            except (TypeError, ValueError):
+                continue
+            if result.get("article_id") == article.id:
+                run.status = "PUBLISH_UNCERTAIN"
+                run.error_message = detail[:120]
+                run.finished_at = current
+    if publishing:
+        db.flush()
+    return len(publishing)

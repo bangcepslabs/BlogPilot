@@ -5,7 +5,11 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from app.api.admin_routes import tistory_worker_claim_next, tistory_worker_queue_status
+from app.api.admin_routes import (
+    tistory_worker_claim_next,
+    tistory_worker_queue_status,
+    update_pipeline_control,
+)
 from app.models.article import Article, ArticleStatus
 from app.models.records import (
     ArticleRevision,
@@ -15,11 +19,16 @@ from app.models.records import (
     ValidationResult,
     WorkerHeartbeat,
 )
+from app.schemas.operations import PipelineControlUpdate, SchedulerUpdate
 from app.services.ai.providers import CodexExecutionError, classify_codex_failure
 from app.services.auto_queue import process_approved_job_once
 from app.services.publishing import PublicationBlocked, PublicationMode, PublicationStatus
 from app.services.publishing.mock_publication import record_mock_result
-from app.services.research.auto_approval import apply_automatic_approval, has_automatic_approval
+from app.services.research.auto_approval import (
+    apply_automatic_approval,
+    automatic_approval_checks,
+    has_automatic_approval,
+)
 from app.services.research.generation import complete_generation_job
 from app.services.scheduler import ensure_scheduler_config
 from app.services.worker_safety import acknowledge_worker_stop, set_worker_status
@@ -84,7 +93,10 @@ def _auto_approval_article(db):
     )
     db.add(article)
     db.flush()
-    excerpt = "공식 서버 보안 운영 점검 방법과 서버 설정을 확인한다. " + ("운영 기준을 설명한다. " * 8)
+    excerpt = (
+        "공식 서버 보안 운영 점검 방법을 정리한다. "
+        "출처에 기록된 서버 설정을 확인한다. " + ("운영 기준을 설명한다. " * 8)
+    )
     details = {
         "source_url": "https://example.com/official",
         "source_excerpt": excerpt,
@@ -95,8 +107,18 @@ def _auto_approval_article(db):
         "fact_claims": [{
             "claim": "서버 설정을 확인한다",
             "source_quote": "공식 서버 보안 운영 점검 방법과 서버 설정을 확인한다.",
+            "body_sentence": "출처에 기록된 서버 설정을 확인한다.",
         }],
     }
+    statements = [
+        "공식 서버 보안 운영 점검 방법을 정리한다.",
+        "출처에 기록된 서버 설정을 확인한다.",
+    ]
+    details["source_excerpt"] += " " + " ".join(statements)
+    details["fact_claims"] = [
+        {"claim": statement, "body_sentence": statement, "source_quote": statement}
+        for statement in statements
+    ]
     db.add(ValidationResult(
         article_id=article.id, result="AUTOMATED_CHECKS_PASSED",
         details=json.dumps(details, ensure_ascii=False),
@@ -138,6 +160,64 @@ def test_automatic_approval_blocks_missing_or_mismatched_evidence(db_session_fac
         assert json.loads(validation.details)["automatic_approval"]["status"] == "BLOCKED"
 
 
+def test_automatic_approval_blocks_a_factual_sentence_omitted_from_fact_claims(db_session_factory):
+    with db_session_factory() as db:
+        article = _auto_approval_article(db)
+        article.body += "\n\n이 설정은 모든 서버에서 처리량을 42% 향상한다."
+        validation = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id))
+        details = json.loads(validation.details)
+
+        result = automatic_approval_checks(article, details)
+
+        assert result["status"] == "BLOCKED"
+        assert result["checks"]["article_statement_coverage_passed"] is False
+        assert any("42%" in sentence for sentence in result["unmapped_article_statements"])
+
+
+def test_admin_cannot_change_publication_controls_after_final_submit_intent(db_session_factory):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.admin_routes import update_scheduler_settings
+
+    with db_session_factory() as db:
+        config = ensure_scheduler_config(db)
+        config.automatic_publication_enabled = True
+        config.publication_mode = "AUTO_PUBLIC"
+        article = Article(
+            title="In-flight publication", status=ArticleStatus.APPROVED,
+            publication_status=PublicationStatus.PUBLISHING.value,
+        )
+        db.add(article)
+        db.flush()
+        db.add(PublicationLog(
+            article_id=article.id,
+            outcome=PublicationStatus.PUBLISHING.value,
+            details="AUTO_PUBLICATION_SUBMIT_INTENT:AUTO_PUBLIC",
+        ))
+        db.commit()
+
+        with pytest.raises(HTTPException) as error:
+            update_pipeline_control(PipelineControlUpdate(automation_paused=True), db)
+
+        assert error.value.status_code == 409
+        assert config.automation_paused is False
+        with pytest.raises(HTTPException) as scheduler_error:
+            update_scheduler_settings(
+                SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+                SchedulerUpdate(
+                    collection_enabled=False,
+                    collection_times=["06:00"],
+                    automatic_publication_enabled=False,
+                    publication_mode="MANUAL",
+                ),
+                db,
+            )
+        assert scheduler_error.value.status_code == 409
+        assert config.automatic_publication_enabled is True
+
+
 def test_verified_fixture_generation_auto_approves_without_human_factcheck_and_queues_editor(
     db_session_factory, monkeypatch
 ):
@@ -151,7 +231,13 @@ def test_verified_fixture_generation_auto_approves_without_human_factcheck_and_q
         )
         db.add(source)
         db.flush()
+        body_sentence = (
+            "공식 서버 보안 운영 점검 방법은 제공된 공식 자료에서 서버 설정과 운영 상태를 확인하고 "
+            "변경 전후 영향을 검토하는 절차를 개발자가 재현 가능하게 적용하도록 설명하며 "
+            "확인되지 않은 수치나 지원 범위는 추가하지 않는다."
+        )
         excerpt = "공식 서버 보안 운영 점검 방법과 서버 설정을 확인한다. " + ("공식 운영 기준을 설명한다. " * 10)
+        excerpt += " " + body_sentence
         job = GenerationJob(
             status="HOST_CLI_RUNNING", source_item_id=source.id,
             evidence_snapshot=json.dumps({"official_url": source.url, "page_excerpt": excerpt}),
@@ -176,10 +262,21 @@ def test_verified_fixture_generation_auto_approves_without_human_factcheck_and_q
             ),
             "official_sources": [source.url],
             "fact_claims": [{
-                "claim": "서버 설정을 확인한다",
-                "source_quote": "공식 서버 보안 운영 점검 방법과 서버 설정을 확인한다.",
+            "claim": "서버 설정을 확인한다",
+            "source_quote": "공식 서버 보안 운영 점검 방법과 서버 설정을 확인한다.",
+            "body_sentence": "출처에 기록된 서버 설정을 확인한다.",
             }],
         }, ensure_ascii=False)
+        output_data = json.loads(output)
+        output_data["body_markdown"] = "## 점검 항목\n\n" + body_sentence
+        output_data["fact_claims"] = [{
+            "claim": body_sentence,
+            "body_sentence": body_sentence,
+            "source_quote": body_sentence,
+        }]
+        output = json.dumps(output_data, ensure_ascii=False)
+        from app.services.research.generation import DraftPayload
+        DraftPayload.model_validate_json(output)
         completed, article = complete_generation_job(db, job.id, output)
         assert completed.status == "SUCCEEDED", completed.error_message
         validation = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id))

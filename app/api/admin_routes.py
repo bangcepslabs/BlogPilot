@@ -24,6 +24,7 @@ from app.models.records import (
     OperationalEvent,
     PublicationLog,
     ScheduledRun,
+    SchedulerConfig,
     TistoryPublisherHeartbeat,
     ValidationResult,
     WorkerHeartbeat,
@@ -83,6 +84,13 @@ router = APIRouter()
 
 def _history(db: Session, article: Article, action: str) -> None:
     record_article_history(db, article, action)
+
+
+def _publication_submit_in_flight(db: Session) -> bool:
+    return db.scalar(select(PublicationLog.id).where(
+        PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+        PublicationLog.details.like("AUTO_PUBLICATION_SUBMIT_INTENT:%"),
+    ).limit(1)) is not None
 
 
 def _get_article(db: Session, article_id: int, *, include_deleted: bool = False) -> Article:
@@ -858,10 +866,29 @@ def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
 def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
     """Atomically hand one queued, approved article to the isolated host worker."""
     config = ensure_scheduler_config(db)
+    db.execute(
+        update(SchedulerConfig)
+        .where(SchedulerConfig.id == config.id)
+        .values(automation_paused=SchedulerConfig.automation_paused)
+    )
+    db.refresh(config)
     if config.automation_paused:
         return {"status": "paused"}
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is not None and heartbeat.paused:
+        return {"status": "idle"}
+    # The no-op update above serializes claims on SQLite; the config-row update
+    # serializes them on databases with row locks as well.
+    already_claimed = db.scalar(select(PublicationLog.id).where(
+        PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+        or_(
+            PublicationLog.details == ATTENDED_CLAIMED_MARKER,
+            PublicationLog.details.like("AUTO_PUBLICATION_CLAIMED:%"),
+            PublicationLog.details.like("AUTO_PUBLICATION_SUBMIT_INTENT:%"),
+        ),
+    ).limit(1))
+    if already_claimed is not None:
+        db.commit()
         return {"status": "idle"}
     for log in db.scalars(
         select(PublicationLog)
@@ -885,6 +912,59 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
             if log.details.startswith(AUTOMATIC_QUEUE_PREFIX)
             else "MANUAL"
         )
+        if automatic_mode != "MANUAL":
+            from app.services.publishing.automatic import (
+                _daily_automatic_slots,
+                automatic_publication_available,
+            )
+
+            reason = ""
+            if not automatic_publication_available(config):
+                reason = "automatic publication is disabled"
+            elif automatic_mode != config.publication_mode:
+                reason = "publication mode changed after queueing"
+            elif article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}:
+                reason = "article validation is no longer eligible"
+            elif article.fact_checked_at is None and not has_automatic_approval(db, article):
+                reason = "article approval is no longer eligible"
+            elif published_title_duplicates(db, article):
+                reason = "a matching published article now exists"
+
+            queued_run = None
+            for candidate_run in db.scalars(select(ScheduledRun).where(
+                ScheduledRun.task_kind == "publication",
+                ScheduledRun.status == "QUEUED",
+            ).order_by(ScheduledRun.id.desc()).limit(50)):
+                try:
+                    run_result = json.loads(candidate_run.result_summary or "{}")
+                except (TypeError, ValueError):
+                    continue
+                if run_result.get("article_id") == article.id:
+                    queued_run = candidate_run
+                    break
+            if not reason and queued_run is None:
+                reason = "the scheduled publication run is missing"
+            if not reason and _daily_automatic_slots(db, datetime.now(UTC)) > max(
+                0, min(1, config.daily_publication_limit)
+            ):
+                reason = "the daily publication limit was reduced after queueing"
+            if reason:
+                article.publication_status = PublicationStatus.PUBLISH_PENDING.value
+                log.details = f"AUTO_PUBLICATION_CANCELLED:{reason}"[:500]
+                if queued_run is not None:
+                    queued_run.status = "CANCELLED"
+                    queued_run.error_message = reason[:120]
+                    queued_run.finished_at = datetime.now(UTC)
+                record_event(
+                    db,
+                    event_key=f"automatic-publication-cancelled:{log.id}",
+                    kind="AUTOMATIC_PUBLICATION_CANCELLED",
+                    severity="WARNING",
+                    related_job_id=article.id,
+                    details=reason,
+                )
+                db.commit()
+                continue
         claimed_details = (
             f"AUTO_PUBLICATION_CLAIMED:{automatic_mode}"
             if automatic_mode != "MANUAL"
@@ -910,9 +990,93 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
             "category": payload.category,
             "tags": list(payload.tags),
             "publication_mode": automatic_mode,
+            "publisher_draft_id": article.publisher_draft_id or "",
         }
     db.commit()
     return {"status": "idle"}
+
+
+@router.post("/api/v1/worker/tistory/{article_id}/authorize")
+def tistory_worker_authorize_publication(
+    article_id: int,
+    data: dict,
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """Recheck live server controls before editor entry and the irreversible UI action."""
+    config = ensure_scheduler_config(db)
+    db.execute(
+        update(SchedulerConfig)
+        .where(SchedulerConfig.id == config.id)
+        .values(automation_paused=SchedulerConfig.automation_paused)
+    )
+    db.refresh(config)
+    article = db.get(Article, article_id)
+    if article is None or article.publication_status != PublicationStatus.PUBLISHING.value:
+        raise HTTPException(status_code=409, detail="No active Tistory publication job exists.")
+    claimed_log = db.scalar(select(PublicationLog).where(
+        PublicationLog.article_id == article_id,
+        PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+        or_(
+            PublicationLog.details == ATTENDED_CLAIMED_MARKER,
+            PublicationLog.details.like("AUTO_PUBLICATION_CLAIMED:%"),
+            PublicationLog.details.like("AUTO_PUBLICATION_SUBMIT_INTENT:%"),
+        ),
+    ).order_by(PublicationLog.id.desc()).limit(1))
+    if claimed_log is None:
+        raise HTTPException(status_code=409, detail="This worker did not claim the article.")
+
+    automatic_mode = "MANUAL"
+    if claimed_log.details.startswith("AUTO_PUBLICATION_CLAIMED:") or claimed_log.details.startswith("AUTO_PUBLICATION_SUBMIT_INTENT:"):
+        automatic_mode = claimed_log.details.partition(":")[2]
+    requested_mode = str(data.get("mode", ""))
+    stage = str(data.get("stage", ""))
+    if requested_mode != automatic_mode or stage not in {"EDITOR", "FINAL_ACTION"}:
+        raise HTTPException(status_code=409, detail="The requested publication mode or stage does not match the claim.")
+
+    if config.automation_paused:
+        return {"authorized": False, "reason": "automation is paused"}
+    heartbeat = db.get(TistoryPublisherHeartbeat, 1)
+    if heartbeat is not None and heartbeat.paused:
+        return {"authorized": False, "reason": "publisher is paused"}
+    if (
+        article.deleted_at is not None
+        or article.status != ArticleStatus.APPROVED
+        or article.validation_status in {"NEEDS_REVIEW", "SOURCE_UNAVAILABLE", "VALIDATION_FAILED"}
+        or (article.fact_checked_at is None and not has_automatic_approval(db, article))
+    ):
+        return {"authorized": False, "reason": "article approval or validation is no longer eligible"}
+
+    if automatic_mode != "MANUAL":
+        from app.services.publishing.automatic import (
+            _daily_automatic_slots,
+            automatic_publication_available,
+        )
+
+        if not automatic_publication_available(config) or automatic_mode != config.publication_mode:
+            return {"authorized": False, "reason": "automatic publication settings changed"}
+        if published_title_duplicates(db, article):
+            return {"authorized": False, "reason": "a matching published article exists"}
+        if _daily_automatic_slots(db, datetime.now(UTC)) > max(
+            0, min(1, config.daily_publication_limit)
+        ):
+            return {"authorized": False, "reason": "daily publication limit reached"}
+
+    if stage == "FINAL_ACTION" and automatic_mode != "MANUAL":
+        if not claimed_log.details.startswith("AUTO_PUBLICATION_SUBMIT_INTENT:"):
+            claimed = db.execute(
+                update(PublicationLog)
+                .where(
+                    PublicationLog.id == claimed_log.id,
+                    PublicationLog.details == claimed_log.details,
+                )
+                .values(details=f"AUTO_PUBLICATION_SUBMIT_INTENT:{automatic_mode}")
+            )
+            if claimed.rowcount != 1:
+                db.rollback()
+                return {"authorized": False, "reason": "claim changed before final action"}
+            db.commit()
+        return {"authorized": True, "final_action_may_proceed": True}
+    return {"authorized": True}
 
 
 @router.post("/api/v1/worker/tistory/{article_id}/complete")
@@ -930,6 +1094,7 @@ def tistory_worker_complete(
         or_(
             PublicationLog.details == ATTENDED_CLAIMED_MARKER,
             PublicationLog.details.like("AUTO_PUBLICATION_CLAIMED:%"),
+            PublicationLog.details.like("AUTO_PUBLICATION_SUBMIT_INTENT:%"),
         ),
     ).order_by(PublicationLog.id.desc()).limit(1))
     if claimed_log is None:
@@ -939,7 +1104,10 @@ def tistory_worker_complete(
     details = str(data.get("details", ""))[:1000]
     automatic_mode = (
         claimed_log.details.partition(":")[2]
-        if claimed_log.details.startswith("AUTO_PUBLICATION_CLAIMED:")
+        if claimed_log.details.startswith((
+            "AUTO_PUBLICATION_CLAIMED:",
+            "AUTO_PUBLICATION_SUBMIT_INTENT:",
+        ))
         else "MANUAL"
     )
     if automatic_mode == "MANUAL" and outcome == "EDITOR_READY":
@@ -959,6 +1127,13 @@ def tistory_worker_complete(
             raise HTTPException(status_code=422, detail="Unsupported automatic publication result.")
         publication_url = str(data.get("publication_url", ""))[:2000]
         published_title = str(data.get("published_title", ""))[:500]
+        draft_id = str(data.get("draft_id", ""))[:64]
+        if outcome == "DRAFT_SAVED":
+            article.publisher_draft_id = (
+                draft_id if draft_id.isascii() and draft_id.isdigit() and len(draft_id) <= 30 else None
+            )
+        else:
+            article.publisher_draft_id = None
         if outcome == "PUBLISHED":
             try:
                 verified = verify_publication(publication_url, article.title)
@@ -1314,7 +1489,26 @@ def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
 @router.put("/api/v1/admin/pipeline/control")
 def update_pipeline_control(data: PipelineControlUpdate, db: Session = Depends(get_db)):  # noqa: B008
     config = ensure_scheduler_config(db)
+    db.execute(
+        update(SchedulerConfig)
+        .where(SchedulerConfig.id == config.id)
+        .values(automation_paused=SchedulerConfig.automation_paused)
+    )
+    db.refresh(config)
     values = data.model_dump(exclude_unset=True)
+    publication_controls = {
+        "automation_paused": config.automation_paused,
+        "automatic_approval_enabled": config.automatic_approval_enabled,
+        "publisher_auto_queue_enabled": config.publisher_auto_queue_enabled,
+    }
+    if (
+        any(field in values and values[field] != current for field, current in publication_controls.items())
+        and _publication_submit_in_flight(db)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="A final Tistory action may already be in flight. Record or reconcile its result before changing automation state.",
+        )
     for field, value in values.items():
         setattr(config, field, value)
     db.commit()
@@ -1333,6 +1527,23 @@ def update_scheduler_settings(
             detail="계정의 무인 Codex 사용 범위와 과금 설정을 확인할 때까지 예약 생성을 사용할 수 없다.",
         )
     config = ensure_scheduler_config(db)
+    db.execute(
+        update(SchedulerConfig)
+        .where(SchedulerConfig.id == config.id)
+        .values(automation_paused=SchedulerConfig.automation_paused)
+    )
+    db.refresh(config)
+    if (
+        (data.automatic_publication_enabled != config.automatic_publication_enabled
+         or data.publication_mode != config.publication_mode
+         or (data.daily_publication_limit is not None
+             and data.daily_publication_limit != config.daily_publication_limit))
+        and _publication_submit_in_flight(db)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="A final Tistory action may already be in flight. Record or reconcile its result before changing publication settings.",
+        )
     config.collection_enabled = data.collection_enabled
     config.collection_times = data.collection_times
     config.timezone = "Asia/Seoul"

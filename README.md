@@ -1,8 +1,8 @@
 # BlogPilot
 
-## v0.4.2 patch candidate — local validation improvements
+## Released version and current branch
 
-This local v0.4.2 patch candidate normalizes date identifiers across English and Korean formats, excludes Markdown link destinations from prose-claim checks, and adds conservative bilingual source-evidence checks. Saved-evidence revalidation is available from generated article editing without an AI call; changed manuscripts do not reuse old claim lists. Unmapped or uncertain claims remain pending. Automated validation is not semantic entailment or administrator fact-checking, and live Tistory publication remains disabled. See [v0.4.2 report](docs/PHASE_0_4_2_REPORT.md).
+The latest released version remains **v0.4.3**. `feature/unattended-operations` contains local, unreleased fixes for the independently audited publication gate, Publisher recovery, automatic fact-check coverage, Tistory draft continuation, and deployment safety. These changes are not a new release; the app/package version and release tag remain v0.4.3 until a later approved release. See [the independent audit remediation report](docs/INDEPENDENT_AUDIT_FIXES.md) for verification boundaries and the new migration.
 
 ## Phase 12: autonomous operations review (2026-12-28)
 
