@@ -6,7 +6,7 @@
 
 - 저장소: `bangcepslabs/BlogPilot`
 - 브랜치: `feature/unattended-operations`
-- 원격에 확인된 기준 HEAD: `bbb0d5d7620fe9a6653d3735231b0b1a14b9b9e1`
+- 검증 및 원격 반영 커밋: `aaf1a92c249d6c51bc24025101a86cef81361063`
 - 기준 앱: v0.4.3, Alembic `final_auto_settings_20261229`
 - 운영 NAS, 운영 DB, PublicHub, Immich, HomePilot은 접근하거나 변경하지 않았다.
 - Codex 추론, Tistory 로그인·입력·발행은 실행하지 않았다.
@@ -52,7 +52,7 @@
 - Pytest: Python 3.12에서 **284 passed**. Windows bind mount에서는 실행 비트/쓰기 권한이 왜곡되어 Ruff EXE002에 오탐이 있었고, Linux ext4 WSL checkout에서 EXE002 제외 없이 Ruff 전체 검사를 통과했다.
 - Playwright 의존성을 설치한 Linux 환경의 브라우저 관련 테스트: **8 passed**.
 - Ruff 전체 검사: Linux checkout에서 통과.
-- 두 lockfile `pip-audit`, Gitleaks, Docker Compose/image 및 Trivy 검사는 앞선 검증 커밋에서 통과했다. 이번 배포 하네스 및 health-attempt 입력 검증을 포함한 후속 커밋에 대해 최종 CI 재확인이 필요하다.
+- GitHub Actions [52656206281](https://github.com/bangcepslabs/BlogPilot/actions/runs/52656206281) 성공. 전체 이력 Gitleaks, 두 lockfile pip-audit, Ruff, Linux worker entrypoint, Pytest, Compose, Docker image build 및 Trivy HIGH/CRITICAL 검사를 포함한다.
 - Actions `52650851805` (`c23f132`)는 Ruff import 정렬 실패로 실패했다. 다음 커밋 `bbb0d5d`에서 수정되었고 Actions `52651436294`는 성공했다.
 
 이번 추가 스크립트에서는 배포 health check 시도 수를 `1..60` 범위에서 선택할 수 있게 했다. 기본값은 운영 동작과 동일하게 60회이며, 격리 테스트에서만 실패 경로를 짧게 재현한다.
