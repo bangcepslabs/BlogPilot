@@ -26,9 +26,16 @@ sudo install -o root -g root -m 0644 "$ROOT/deploy/systemd/blogpilot-auto-deploy
   /etc/systemd/system/blogpilot-auto-deploy.service
 sudo install -o root -g root -m 0644 "$ROOT/deploy/systemd/blogpilot-auto-deploy.timer" \
   /etc/systemd/system/blogpilot-auto-deploy.timer
+sudo install -d -o root -g root -m 0755 /etc/blogpilot
 if ! sudo test -e /etc/blogpilot/auto-deploy.env; then
   sudo install -o root -g root -m 0600 "$ROOT/deploy/auto-deploy.env.example" \
     /etc/blogpilot/auto-deploy.env
+else
+  POLICY_OWNER_MODE="$(sudo stat -c '%U:%G:%a' /etc/blogpilot/auto-deploy.env)"
+  [[ "$POLICY_OWNER_MODE" == "root:root:600" ]] || {
+    echo "Existing auto-deploy policy must be root-owned with mode 0600 (found $POLICY_OWNER_MODE)." >&2
+    exit 1
+  }
 fi
 sudo systemd-analyze verify /etc/systemd/system/blogpilot-auto-deploy.service \
   /etc/systemd/system/blogpilot-auto-deploy.timer
