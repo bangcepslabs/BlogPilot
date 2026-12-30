@@ -4,7 +4,7 @@
 
 - 대상 브랜치: `feature/unattended-operations`
 - 감사 기준 커밋: `3814ab278125810c63209060b0c673d68a4a15cc`
-- 작업 상태: 로컬 수정 완료, 원격 CI 확인 전
+- Work status: implementation pushed; final GitHub Actions run passed.
 - 현재 정식 릴리스: v0.4.3
 - 이 브랜치의 코드는 미릴리스 변경이다. 버전 번호와 태그를 v0.4.4로 올리지 않았다.
 - 다른 worktree, 운영 NAS, PublicHub, Immich, 실제 Codex 호출 및 실제 Tistory 발행은 건드리지 않았다.
@@ -77,7 +77,7 @@ README, Roadmap, 인수인계, Ubuntu 운영 가이드 및 자동화 보고서�
 - Gitleaks: 현재 checkout의 Git history 94 commits 검사, leak 없음
 - Trivy 0.77.0: 최종 image archive 검사, HIGH/CRITICAL 0건
 - pip-audit: GitHub Actions passed for both requirements.lock and requirements-publisher.lock.
-- GitHub Actions: success; https://github.com/bangcepslabs/BlogPilot/actions/runs/52716997080 (Gitleaks, both pip-audit lockfiles, Ruff, Linux worker entrypoint, Pytest, Compose, Docker build, and Trivy).
+- GitHub Actions: success; https://github.com/bangcepslabs/BlogPilot/actions/runs/52717820739 (Gitleaks, both pip-audit lockfiles, Ruff, Linux worker entrypoint, Pytest, Compose, Docker build, and Trivy).
 - 실제 Tistory UI/인증 및 공개 발행: 미검증
 
 ## 제한과 남은 검증
