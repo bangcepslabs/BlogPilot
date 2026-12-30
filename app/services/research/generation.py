@@ -380,7 +380,9 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
                         "reason": str(exc)[:300],
                     }
                     validation.details = json.dumps(details, ensure_ascii=False)
-    job.status = "REVIEW_PENDING"
+    # The generation job and article have separate lifecycle states. Keep a
+    # completed machine-approved article out of the article-review queue.
+    job.status = "SUCCEEDED" if auto_approved else "REVIEW_PENDING"
     job.error_message = "\n".join(errors)
     record_event(
         db,

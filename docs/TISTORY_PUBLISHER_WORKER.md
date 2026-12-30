@@ -2,7 +2,7 @@
 
 ## Purpose and limits
 
-The optional host worker uses Python Playwright and its bundled Chromium to enter an administrator-approved, manually fact-checked article in the official Tistory web editor. It uses the visible editor UI and a dedicated persistent browser profile. It does not call Tistory APIs, store a Kakao password, bypass a challenge, save a draft, or submit public publication. Title, body, formatting, category, and visible tag chips are read back after entry; the operator reviews the result and completes publication settings manually.
+The optional host worker uses Python Playwright and its bundled Chromium to enter an article approved by a human or by the separate opt-in machine-evidence check in the official Tistory web editor. It uses the visible editor UI and a dedicated persistent browser profile. It does not call Tistory APIs, store a Kakao password, bypass a challenge, save a draft, or submit public publication. Title, body, formatting, category, and visible tag chips are read back after entry; the operator reviews the result and completes publication settings manually.
 
 Tistory's official Open API end notice says writing and editing through the API ended and directs users to manage content through the editor. The current Tistory and Daum operating policies do not explicitly state that Playwright editor entry is permitted or forbidden. This implementation therefore stays attended, one article at a time, and stops on login, CAPTCHA, additional verification, or an unexpected editor layout. Do not use it for unattended posting. Check with Tistory support if the permitted automation scope must be formally established.
 

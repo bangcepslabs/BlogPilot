@@ -6,8 +6,13 @@
     <h1 class="h3">생성 요청 #{{ job.id }}</h1><p>상태: <strong>{{ job.status|status_ko }}</strong></p>
     {% if source %}<p>소재: <a href="/sources/{{ source.id }}">{{ source.title }}</a></p>{% endif %}
     {% if job.status == 'AWAITING_HOST_CLI' %}
-      <div class="alert alert-info"><p>Docker 앱은 Codex CLI를 실행하지 않는다. 호스트의 공식 Codex CLI에 요청을 넘기려면 프로젝트 루트에서 아래 명령을 직접 실행한다.</p><code>python scripts/run_codex_job.py {{ job.id }}</code><p class="mb-0 mt-2">이 명령을 실행할 때 최대 1회 실제 Codex 요청이 발생한다. 사용량을 확인한 후 수동 실행한다. 실패 시 자동 재시도하지 않는다.</p></div>
-    {% elif job.status == 'REVIEW_PENDING' %}<div class="alert alert-success">초안을 저장했다. 검증 여부와 관계없이 관리자 검토가 필요하다.</div>
+      {% if job.approved_for_queue %}
+        <div class="alert alert-info">이 요청은 예약 작업이 호스트 Codex Worker 대기열에 등록했다. Worker가 온라인이고 인증 및 사용량 제한 검사를 통과하면 자동으로 한 번 가져간다. 대기열에 등록된 요청을 별도로 실행하지 않는다.</div>
+      {% else %}
+        <div class="alert alert-info"><p>Docker 앱은 Codex CLI를 실행하지 않는다. 호스트의 공식 Codex CLI에 요청을 넘기려면 프로젝트 루트에서 아래 명령을 직접 실행한다.</p><code>python scripts/run_codex_job.py {{ job.id }}</code><p class="mb-0 mt-2">이 명령을 실행할 때 최대 1회 실제 Codex 요청이 발생한다. 사용량을 확인한 후 수동 실행한다. 실패 시 자동 재시도하지 않는다.</p></div>
+      {% endif %}
+    {% elif job.status == 'SUCCEEDED' %}<div class="alert alert-success">자동 검증 및 자동 승인까지 완료했다. 자동 승인은 관리자 직접 팩트체크 기록을 뜻하지 않으며, Publisher가 연결된 경우 공식 편집기 입력 대기열에 등록된다. 저장과 발행은 수행하지 않는다.</div>
+    {% elif job.status == 'REVIEW_PENDING' %}<div class="alert alert-success">초안을 저장했다. 자동 검증 결과에 관리자 검토가 필요하거나 자동 승인이 꺼져 있다.</div>
     {% elif job.status == 'REVIEW_REQUIRED' or job.status == 'FAILED_NO_RETRY' %}<div class="alert alert-warning">요청이 실패했거나 형식 검증에 실패했다. 자동 재시도하지 않는다. {{ job.error_message }}</div>{% endif %}
     {% if job.error_message %}<pre class="text-danger">{{ job.error_message }}</pre>{% endif %}
     <details><summary>호스트 실행용 프롬프트 보기</summary><pre class="border rounded bg-white p-3 mt-2 text-wrap">{{ job.prompt }}</pre></details>

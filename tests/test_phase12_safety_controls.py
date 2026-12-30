@@ -181,7 +181,7 @@ def test_verified_fixture_generation_auto_approves_without_human_factcheck_and_q
             }],
         }, ensure_ascii=False)
         completed, article = complete_generation_job(db, job.id, output)
-        assert completed.status == "REVIEW_PENDING", completed.error_message
+        assert completed.status == "SUCCEEDED", completed.error_message
         validation = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id))
         approval_checks = json.loads(validation.details).get("automatic_approval", {}).get("checks")
         assert approval_checks and all(approval_checks.values()), validation.details

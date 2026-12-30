@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from app.models.article import Article, ArticleStatus
-from app.models.records import GenerationJob, SourceItem, ValidationResult
+from app.models.records import AIRequestReservation, GenerationJob, SourceItem, ValidationResult
 from app.services.auto_queue import process_approved_job_once
 from app.services.publishing import PublicationStatus
 from app.services.research.automation import run_generation_once
@@ -99,7 +99,13 @@ def test_scheduled_mock_pipeline_auto_approves_and_queues_attended_publisher(
         generated = process_approved_job_once(db, provider)
 
         assert provider.calls == 1
-        assert generated["status"] == "REVIEW_PENDING"
+        assert generated["status"] == "SUCCEEDED"
+        reservation = db.scalar(
+            select(AIRequestReservation).where(
+                AIRequestReservation.generation_job_id == generated["job_id"]
+            )
+        )
+        assert reservation.status == "COMPLETED"
         article = db.get(Article, generated["article_id"])
         validation = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id))
         assert article.status == ArticleStatus.APPROVED
@@ -166,3 +172,27 @@ def test_system_status_includes_real_automation_switches(client, db_session_fact
     assert status["automatic_publisher_queue_enabled"] is True
     assert status["automatic_publication_enabled"] is False
     assert status["automation_paused"] is True
+
+
+def test_generation_job_page_separates_scheduled_queue_from_manual_command(
+    client, db_session_factory
+):
+    with db_session_factory() as db:
+        scheduled_job = GenerationJob(
+            status="AWAITING_HOST_CLI", prompt="scheduled", approved_for_queue=True
+        )
+        manual_job = GenerationJob(
+            status="AWAITING_HOST_CLI", prompt="manual", approved_for_queue=False
+        )
+        db.add_all([scheduled_job, manual_job])
+        db.commit()
+        scheduled_id, manual_id = scheduled_job.id, manual_job.id
+
+    scheduled_page = client.get(f"/generation-jobs/{scheduled_id}")
+    manual_page = client.get(f"/generation-jobs/{manual_id}")
+
+    assert scheduled_page.status_code == 200
+    assert "예약 작업이 호스트 Codex Worker 대기열에 등록했다" in scheduled_page.text
+    assert f"python scripts/run_codex_job.py {scheduled_id}" not in scheduled_page.text
+    assert manual_page.status_code == 200
+    assert f"python scripts/run_codex_job.py {manual_id}" in manual_page.text

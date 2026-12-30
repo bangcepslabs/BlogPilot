@@ -3,10 +3,10 @@
 ## Application controls
 
 - `.env`, credential files, SQLite files and sidecars, logs, backups, and evidence/screenshot folders are ignored by Git. `.env.example` contains only safe local settings.
-- Provider configuration accepts `disabled` or `mock`; `mock` is rejected unless `APP_ENV=test`.
-- External AI, paid APIs, fallback, automatic credit purchase, image generation, and auto-publishing flags fail closed.
-- No OAuth client/token storage, external AI HTTP API integration, Tistory login, or publishing implementation exists.
-- The service binds to `127.0.0.1:8091`; authentication has not been implemented, so do not expose it outside localhost.
+- The Docker app does not run an AI provider. An isolated host Worker invokes only the official Codex CLI with its existing ChatGPT login, a read-only sandbox, `shell=False`, and a timeout; API-key and paid API fallback are not implemented.
+- Scheduled generation and automatic approval are persisted opt-ins with daily/concurrency limits and durable authentication, quota, and failure stops. Automatic approval is not recorded as a human fact-check.
+- Tistory Open API posting is discontinued. The isolated Playwright Publisher only enters an approved article in the official editor; save and publication are not automated. Login challenges stop work, and ambiguous attempts are not retried.
+- The service binds to `127.0.0.1:8091`; administrator sessions and CSRF protection are implemented. Keep the service loopback-only.
 - Container runs as UID 999 with a read-only root filesystem, all capabilities dropped, `no-new-privileges`, 1 CPU, 512 MiB memory, 100 PIDs, and 10 MiB × 3 rotating JSON logs. Its network and named data volume are BlogPilot-only. Docker socket is absent; privileged mode and host networking are disabled.
 - Bootstrap 5.3.9 CSS is bundled locally, pinned with the official integrity hash, and carries its MIT license. The dashboard makes no external asset requests.
 - GitHub Actions uses `contents: read`; checkout and setup-python actions are pinned to verified commit SHAs. CI runs Ruff, Pytest, pip-audit, Compose config validation, Docker build, and a Trivy High/Critical gate using a scanner image pinned by digest.
@@ -20,7 +20,9 @@
 - Git secret inspection: see [Phase 1-10 report](PHASE_1_10_REPORT.md). No real `.env`, key/token files, DB, log, or test fixture is intended for Git.
 - Unit/regression tests run with `--network none`; network tests use `httpx.MockTransport`. The live feed smoke test used a disposable container, temporary in-memory SQLite, and only the seven fixed official feeds.
 
-## Phase 3 network and AI boundary
+## Historical Phase 3 network and AI boundary
+
+The following bullets record the state at the end of Phase 3; they are not current implementation claims.
 
 - Feed collection is a manual request, not scheduled. It makes no more than one request per configured feed per run, uses a persistent five-minute cooldown, 10-second timeout, HTTPS host allow-list, three-redirect cap, and 2 MB response cap. Only RSS/Atom entries with an approved official HTTPS URL are saved; unique URL constraints prevent repeat records.
 - The selected source page is fetched again before a generation job is created. Redirect destinations must remain on the configured publisher host; response time and size are bounded. Page/RSS contents are plain, untrusted evidence and never passed to a shell or evaluated as markup.

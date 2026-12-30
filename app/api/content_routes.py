@@ -304,7 +304,11 @@ def generation_job_complete(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    finish_codex_job(db, job, succeeded=job.status == "REVIEW_PENDING" and article is not None)
+    finish_codex_job(
+        db,
+        job,
+        succeeded=job.status in {"REVIEW_PENDING", "SUCCEEDED"} and article is not None,
+    )
     db.commit()
     return {"job": _job_data(job), "article": _article_data(article) if article else None}
 
@@ -437,7 +441,9 @@ def create_from_dashboard(
             return RedirectResponse(url=f"/sources/{source_item_id}?generation=duplicate", status_code=303)
         pending = db.scalar(select(GenerationJob.id).where(
             GenerationJob.source_item_id == source_item_id,
-            GenerationJob.status.in_(["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING"]),
+            GenerationJob.status.in_(
+                ["AWAITING_HOST_CLI", "HOST_CLI_RUNNING", "REVIEW_PENDING", "SUCCEEDED"]
+            ),
         ).limit(1))
         if pending is not None:
             return RedirectResponse(url=f"/generation-jobs/{pending}", status_code=303)

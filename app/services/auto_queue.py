@@ -54,7 +54,7 @@ def process_approved_job_once(db: Session, provider) -> dict:
     try:
         output = provider.generate(job.prompt)
         job, article = complete_generation_job(db, job.id, output)
-        succeeded = job.status == "REVIEW_PENDING" and article is not None
+        succeeded = job.status in {"REVIEW_PENDING", "SUCCEEDED"} and article is not None
         finish_codex_job(db, job, succeeded=succeeded)
         if not succeeded and job.status != "REVIEW_REQUIRED":
             job.status = "FAILED_NO_RETRY"

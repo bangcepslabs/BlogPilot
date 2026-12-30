@@ -143,7 +143,7 @@ def test_mock_continuous_pipeline_from_feed_to_simulated_private_result(
         generated = process_approved_job_once(db, provider)
 
         assert provider.calls == 1
-        assert generated["status"] == "REVIEW_PENDING"
+        assert generated["status"] == "SUCCEEDED"
         article = db.get(Article, generated["article_id"])
         validation = db.scalar(
             select(ValidationResult).where(ValidationResult.article_id == article.id)

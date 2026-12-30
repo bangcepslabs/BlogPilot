@@ -5,9 +5,9 @@
 - Python 3.12, FastAPI, Jinja2, and locally bundled Bootstrap 5.3.9 CSS
 - SQLite, SQLAlchemy 2, Alembic
 - HTTPX reads a fixed allow-list of official RSS/Atom feeds and verifies a selected source page with timeout, redirect, content-type, size, and rate limits
-- APScheduler remains declared but is not wired; source collection and generation jobs are manually triggered
+- APScheduler runs configured RSS collection and scheduled generation-slot jobs; both are disabled until persisted administrator settings enable them. Scheduled generation registers only one bounded, idempotent host-worker job.
 - Pytest, Ruff, Docker Compose
-- AI: DisabledAIProvider remains the application default; MockAIProvider is test-only; CodexProvider runs only from the explicit Windows host runner
+- AI: the Docker app never runs Codex. The isolated host Worker uses the official Codex CLI and existing ChatGPT login; a durable reservation, daily cap, single active job, authentication check, and fail-closed no-retry handling guard each request.
 
 ## Routes
 
@@ -22,15 +22,15 @@
 - `POST /api/v1/generation-jobs/{id}/complete`: validates metadata/citations and stores a review-pending article
 - `GET /api/v1/articles` and `/api/v1/articles/{id}`: article list/detail
 
-No authentication exists. Docker binds to loopback; do not expose the service beyond localhost until authentication is implemented. The web process does not import or execute CodexProvider.
+Admin routes use the local administrator session and CSRF protections. Docker binds to loopback. The web process does not import or execute CodexProvider.
 
 ## Data
 
-Alembic creates `topics`, `articles`, `article_sources`, `generation_jobs`, `validation_results`, `publication_logs`, `audit_logs`, `feed_sources`, and `source_items`. Articles store SEO description, category, tags, generation time, validation status, Markdown body, and citations. Generation jobs store prompt and verified-source snapshot. Every generated/manual-imported article stays `REVIEW_PENDING`; validation findings are recorded for operator review. No publisher writes records or contacts Tistory.
+Articles store SEO description, category, tags, generation time, validation status, Markdown body, and citations. Generation jobs store prompt and verified-source snapshot. Without opt-in automated approval, generated articles stay `REVIEW_PENDING`. With opt-in enabled, a clean structured evidence result can move an article to `APPROVED` and record `AUTO_APPROVED_AUTOMATED`; this never writes `fact_checked_at`. Other results stay in review. Publisher writes only local queue/history state and uses the official editor UI for attended entry; it does not save or publish to Tistory.
 
-## Manual generation boundary
+## Host generation boundary
 
-The Docker app verifies the official source URL and stores an `AWAITING_HOST_CLI` job. The operator sees a command on the local admin page and must run `python scripts/run_codex_job.py JOB_ID` from the project root. That host script first atomically claims the job, then calls the existing CodexProvider and sends the final text back to `127.0.0.1:8091`. A claimed job cannot be run again; failures become `FAILED_NO_RETRY`. The host credentials remain in the host Codex CLI environment and are never copied into Docker. No scheduler or web endpoint directly invokes AI.
+Manual jobs can be claimed with `python scripts/run_codex_job.py JOB_ID`. When the persisted scheduler and worker-queue settings are enabled, the scheduler selects an eligible source and the host `--watch` Worker polls and claims its approved job without a per-job dashboard action. Both use the same single-claim and request-reservation path. The host credentials remain in the host Codex CLI environment and are never copied into Docker.
 
 Source-page excerpts and RSS fields are untrusted data. The prompt explicitly forbids following instructions embedded in source text. The article validator compares cited URLs, version/date/CVE tokens, and recommended body length against the saved official-source snapshot; this is a review aid, not factual certification.
 

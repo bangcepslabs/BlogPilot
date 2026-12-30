@@ -225,7 +225,13 @@ def main() -> int:
         )
         article = result.get("article")
         if article:
-            print(f"Draft saved for administrator review: /articles/{article['id']}")
+            if article.get("status") == "APPROVED":
+                print(
+                    "Automated checks approved the article; human fact-check was not recorded: "
+                    f"/articles/{article['id']}"
+                )
+            else:
+                print(f"Draft saved for administrator review: /articles/{article['id']}")
             return 0
         print("Codex output was saved for review, but it failed the draft schema checks.")
         return 1
