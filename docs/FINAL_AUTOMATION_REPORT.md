@@ -97,4 +97,5 @@ OpenAI 문서는 `codex exec`를 script/CI 같은 non-interactive 작업에 사�
 - 전체 suite: 285 passed (Playwright 설치, Linux bash 포함 격리 Python 3.12 환경). 실제 Tistory 로그인 및 공개 발행은 0회.
 - 전체 Ruff 검사에서 `EXE002`를 제외하지 않고 Linux ext4 checkout으로 통과했다. 두 lockfile `pip-audit`에서 취약점이 없었고, Compose 설정 및 Docker 이미지 빌드가 성공했다. Trivy 이미지 아카이브 검사에서 HIGH/CRITICAL은 0건이었다.
 - Gitleaks 전체 91 commit 이력 및 추적 working tree 검사는 누출 없이 통과했다. Windows 작업 폴더의 ignored 파일은 Git 검사 대상에 넣지 않았으며, 사용자 로컬 파일을 수정하지 않았다.
-- 후속 상태 전환 수정은 현재 feature branch에서 로컬 commit 후 같은 branch에 반영한다. 최종 commit SHA와 Actions URL은 push 확인 후 이 절에 기록한다.
+- 후속 상태 전환 수정 커밋: `a8940d80cd80a3af8df095010fbc4e00d8dfe7b0`.
+- 해당 SHA의 GitHub Actions CI: [run 52663796785](https://github.com/bangcepslabs/BlogPilot/actions/runs/52663796785), 전체 단계 성공.
