@@ -27,6 +27,7 @@ def test_deploy_release_keeps_production_defaults_and_allows_isolated_targets():
 
     assert 'BLOGPILOT_DEPLOY_COMPOSE_FILE' in source
     assert 'BLOGPILOT_DEPLOY_RUNTIME_CONTROL_SCRIPT' in source
+    assert '${BLOGPILOT_DEPLOY_HEALTH_CHECK_ATTEMPTS:-60}' in source
 
 
 def test_deploy_release_retains_fail_closed_release_and_database_rollback_guards():
@@ -37,6 +38,7 @@ def test_deploy_release_retains_fail_closed_release_and_database_rollback_guards
     assert 'if [[ -n "$OLD_IMAGE" && "$current_migration" == "$PREVIOUS_MIGRATION" ]]' in source
     assert 'Database is preserved; no database restore is attempted.' in source
     assert 'leaving automation paused and workers stopped for attended recovery.' in source
+    assert 'Health-check attempts must be an integer from 1 to 60.' in source
 
 
 def test_root_deployment_uses_direct_docker_and_systemd_commands():

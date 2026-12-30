@@ -13,6 +13,7 @@ APP_CONTAINER="${BLOGPILOT_APP_CONTAINER:-blogpilot_app}"
 APP_IMAGE_REPOSITORY="${BLOGPILOT_APP_IMAGE_REPOSITORY:-blogpilot-app}"
 APP_UID_GID="${BLOGPILOT_APP_UID_GID:-999:102}"
 APP_HEALTH_URL="${BLOGPILOT_APP_HEALTH_URL:-http://127.0.0.1:8091/health}"
+HEALTH_CHECK_ATTEMPTS="${BLOGPILOT_DEPLOY_HEALTH_CHECK_ATTEMPTS:-60}"
 STATE_DIR="${BLOGPILOT_DEPLOY_STATE_DIR:-/var/lib/blogpilot-deploy}"
 LOG_DIR="$STATE_DIR/logs"
 LOCK_FILE="$STATE_DIR/deploy.lock"
@@ -47,6 +48,8 @@ systemctl_run() { host_run systemctl "$@"; }
 compose_run() { docker_run compose "${COMPOSE_ARGS[@]}" "$@"; }
 [[ -n "$TAG" && -n "$EXPECTED_SHA" ]] || fail "Set BLOGPILOT_RELEASE_TAG and BLOGPILOT_RELEASE_SHA."
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Release SHA must be a full lowercase Git SHA."
+[[ "$HEALTH_CHECK_ATTEMPTS" =~ ^[1-9][0-9]*$ && "$HEALTH_CHECK_ATTEMPTS" -le 60 ]] \
+  || fail "Health-check attempts must be an integer from 1 to 60."
 command -v git >/dev/null || fail "git is required."
 if [[ "$(id -u)" -eq 0 ]]; then
   command -v runuser >/dev/null && command -v stat >/dev/null && command -v sudo >/dev/null \
@@ -213,7 +216,7 @@ git_cmd checkout --detach "$EXPECTED_SHA"
 compose_run build app
 compose_run up -d --no-deps app
 
-for _ in $(seq 1 60); do
+for _ in $(seq 1 "$HEALTH_CHECK_ATTEMPTS"); do
   if curl --fail --silent "$APP_HEALTH_URL" >/dev/null; then break; fi
   sleep 5
 done
