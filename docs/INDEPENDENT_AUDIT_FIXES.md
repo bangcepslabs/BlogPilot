@@ -1,4 +1,4 @@
-# 독립 코드 감사 결함 수정 보고서
+﻿# 독립 코드 감사 결함 수정 보고서
 
 ## 상태와 범위
 
@@ -76,8 +76,8 @@ README, Roadmap, 인수인계, Ubuntu 운영 가이드 및 자동화 보고서�
 - Docker image: 수정 소스 빌드 성공
 - Gitleaks: 현재 checkout의 Git history 94 commits 검사, leak 없음
 - Trivy 0.77.0: 최종 image archive 검사, HIGH/CRITICAL 0건
-- pip-audit: 로컬 테스트 컨테이너에 pip-audit가 없고 PyPI 연결도 되지 않아 로컬 실행 불가. Push CI가 두 lockfile을 검사해야 한다.
-- GitHub Actions: 아직 실행 전
+- pip-audit: GitHub Actions passed for both requirements.lock and requirements-publisher.lock.
+- GitHub Actions: success; https://github.com/bangcepslabs/BlogPilot/actions/runs/52716997080 (Gitleaks, both pip-audit lockfiles, Ruff, Linux worker entrypoint, Pytest, Compose, Docker build, and Trivy).
 - 실제 Tistory UI/인증 및 공개 발행: 미검증
 
 ## 제한과 남은 검증
@@ -88,3 +88,4 @@ README, Roadmap, 인수인계, Ubuntu 운영 가이드 및 자동화 보고서�
 - 실제 NAS migration, service account ACL, Chromium profile, systemd 재부팅 복구는 확인하지 않았다.
 - 실제 Codex 생성 호출과 실제 publication은 0회다.
 - WSL2 격리 배포는 실제 Docker/systemd 배포 로직과 rollback을 시험했으나, 운영 NAS의 설정/서비스 계정과 동일한 환경이 아니다.
+
