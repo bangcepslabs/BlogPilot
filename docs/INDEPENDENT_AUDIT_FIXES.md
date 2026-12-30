@@ -88,4 +88,3 @@ README, Roadmap, 인수인계, Ubuntu 운영 가이드 및 자동화 보고서�
 - 실제 NAS migration, service account ACL, Chromium profile, systemd 재부팅 복구는 확인하지 않았다.
 - 실제 Codex 생성 호출과 실제 publication은 0회다.
 - WSL2 격리 배포는 실제 Docker/systemd 배포 로직과 rollback을 시험했으나, 운영 NAS의 설정/서비스 계정과 동일한 환경이 아니다.
-
