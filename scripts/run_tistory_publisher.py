@@ -118,10 +118,14 @@ def report_state(state: str, *, headless: bool) -> None:
 
 def process_queued_job(page, *, headless: bool) -> bool:
     from scripts.tistory_playwright import (
+        PublicationResultUncertain,
         TistoryEditorChanged,
+        TistorySessionRequired,
+        configured_editor_url,
         editor_is_blank,
         editor_title_field,
         enter_official_editor,
+        publish_official_editor,
     )
 
     editor_title_field(page, wait_seconds=20)
@@ -132,6 +136,8 @@ def process_queued_job(page, *, headless: bool) -> bool:
     if result.get("status") == "idle":
         return False
     article_id = int(result["article_id"])
+    mode = result.get("publication_mode", "MANUAL")
+    automatic_submission_started = False
     try:
         payload = type(
             "PublisherPayload",
@@ -147,45 +153,62 @@ def process_queued_job(page, *, headless: bool) -> bool:
         report_state("RUNNING", headless=headless)
         entry = enter_official_editor(page, payload)
         if not (entry.title_entered and entry.body_entered) or entry.publication_submitted:
-            raise TistoryEditorChanged("Editor verification did not pass")
+            raise TistoryEditorChanged("Editor validation did not pass")
         if not (entry.category_entered and entry.tags_entered):
-            raise TistoryEditorChanged(
-                "Editor metadata verification failed: "
-                f"category_entered={entry.category_entered}; tags_entered={entry.tags_entered}"
+            raise TistoryEditorChanged("Editor category or tag verification did not pass")
+        if mode == "MANUAL":
+            api_call(
+                f"/api/v1/worker/tistory/{article_id}/complete",
+                data={"outcome": "EDITOR_READY", "details": "Editor input verified; no save or publish action submitted."},
             )
+            print(f"Attended editor entry verified for article {article_id}; no save or publish action submitted.")
+            return True
+
+        from app.services.publishing import PublicationMode
+        from app.services.publishing.verification import verify_publication
+
+        automatic_submission_started = True
+        submission = publish_official_editor(
+            page,
+            payload,
+            PublicationMode(mode),
+            verify_public=verify_publication if mode == "AUTO_PUBLIC" else None,
+        )
         api_call(
             f"/api/v1/worker/tistory/{article_id}/complete",
             data={
-                "outcome": "EDITOR_READY",
-                "details": (
-                    f"category_entered={entry.category_entered}; "
-                    f"tags_entered={entry.tags_entered}; manual review required"
-                ),
+                "outcome": submission.status,
+                "publication_url": submission.url,
+                "published_title": submission.title,
+                "details": "Visible official-editor controls submitted once; result confirmed.",
             },
         )
-        print(
-            f"Editor entry verified for article {article_id}; "
-            "no save or publish action was submitted."
-        )
+        print(f"Automatic editor result recorded for article {article_id}: {submission.status}.")
+        if os.environ.get("BLOGPILOT_TISTORY_WATCH_ENABLED", "").lower() in {"1", "true", "yes"}:
+            target = configured_editor_url(os.environ.get("BLOGPILOT_TISTORY_EDITOR_URL", ""))
+            page.goto(target, wait_until="domcontentloaded", timeout=45_000)
         return True
     except Exception as exc:
         error_name = type(exc).__name__
-        auth_expired_before_entry = error_name == "TistorySessionRequired"
-        if auth_expired_before_entry:
-            report_state("AUTH_REQUIRED", headless=headless)
-        outcome = "PUBLISH_FAILED" if auth_expired_before_entry else "PUBLISH_UNCERTAIN"
-        detail = (
-            str(exc)[:900]
-            if error_name == "TistoryEditorChanged"
-            else f"Worker stopped with {error_name}; inspect the official editor manually."
-        )
+        auth_expired = isinstance(exc, TistorySessionRequired)
+        uncertain = isinstance(exc, PublicationResultUncertain) or automatic_submission_started
+        report_state("AUTH_REQUIRED" if auth_expired else "ERROR", headless=headless)
+        outcome = "PUBLISH_UNCERTAIN" if uncertain else "PUBLISH_FAILED"
+        if auth_expired:
+            detail = "Tistory authentication is required; sign in manually before a new job is claimed."
+        elif isinstance(exc, TistoryEditorChanged):
+            detail = f"Editor validation stopped before a final submit ({error_name})."
+        elif uncertain:
+            detail = str(exc)[:900]
+        else:
+            detail = f"Publisher stopped with {error_name}; automatic retry is disabled."
         try:
             api_call(
                 f"/api/v1/worker/tistory/{article_id}/complete",
                 data={"outcome": outcome, "details": detail},
             )
         except (OSError, RuntimeError, ValueError) as report_exc:
-            print(f"Could not record uncertain result ({type(report_exc).__name__}).", file=sys.stderr)
+            print(f"Could not record stopped result ({type(report_exc).__name__}).", file=sys.stderr)
         raise
 
 
@@ -235,7 +258,16 @@ def watch_loop(
             wait_for_next_poll()
             continue
         editor_wait_reported = False
-        process_queued_job(page, headless=headless)
+        try:
+            process_queued_job(page, headless=headless)
+        except Exception as exc:  # noqa: BLE001 - claimed jobs are terminal; never auto-retry
+            if type(exc).__name__ == "TistorySessionRequired" or is_login_or_challenge(page):
+                report_state("AUTH_REQUIRED", headless=headless)
+                wait_for_next_poll()
+                continue
+            report_state("ERROR", headless=headless)
+            print(f"Publisher stopped after a claimed job ({type(exc).__name__}).", file=sys.stderr)
+            return
         report_state("IDLE", headless=headless)
         wait_for_next_poll()
 

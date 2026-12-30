@@ -15,6 +15,9 @@ class SchedulerUpdate(BaseModel):
     daily_generation_limit: int | None = Field(default=None, ge=0, le=2)
     daily_scheduled_generation_limit: int | None = Field(default=None, ge=0, le=1)
     daily_publication_limit: int | None = Field(default=None, ge=0, le=1)
+    automatic_publication_enabled: bool = False
+    publication_mode: Literal["MANUAL", "AUTO_DRAFT", "AUTO_PRIVATE", "AUTO_PUBLIC"] = "MANUAL"
+    publication_times: list[str] = Field(default_factory=lambda: ["10:00"], max_length=4)
 
     @field_validator("collection_times")
     @classmethod
@@ -31,10 +34,19 @@ class SchedulerUpdate(BaseModel):
     def valid_ai_times(cls, values: list[str]) -> list[str]:
         return cls.valid_times(values) if values else values
 
+    @field_validator("publication_times")
+    @classmethod
+    def valid_publication_times(cls, values: list[str]) -> list[str]:
+        return cls.valid_times(values) if values else values
+
     @model_validator(mode="after")
     def enabled_ai_requires_time(self):
         if self.ai_generation_enabled and not self.ai_generation_times:
             raise ValueError("At least one generation time is required when scheduled generation is enabled")
+        if self.automatic_publication_enabled and self.publication_mode == "MANUAL":
+            raise ValueError("Automatic publication requires a non-manual publication mode")
+        if self.automatic_publication_enabled and not self.publication_times:
+            raise ValueError("At least one publication time is required when automatic publication is enabled")
         if (
             self.daily_scheduled_generation_limit is not None
             and self.daily_generation_limit is not None

@@ -2,27 +2,26 @@
 
 Phase 8-1 introduced manual copying. Phase 8-2 adds an optional, attended Playwright host worker for direct input into Tistory's official editor. The host worker is separate from the Docker app and Codex worker. Installation, profile protection, Windows/Ubuntu commands, operation states, and recovery are in [Tistory Publisher host worker](TISTORY_PUBLISHER_WORKER.md).
 
-## What the worker does
+## Worker modes
 
-- It only takes an approved article with a separate administrator fact-check record.
-- It claims one SQLite request, opens the configured official Tistory editor in a dedicated persistent Chromium profile, and enters a sanitized HTML body through the normal clipboard paste route.
-- It fills category and tags only when recognizable fields are available. Otherwise the administrator completes those fields in the visible editor.
-- It leaves the browser open for the administrator to inspect. It does not save, publish, select public visibility, or automatically retry.
-- A publish is recorded as successful only after the administrator opens the public post, verifies its URL, and submits that URL in the BlogPilot result form.
+- `MANUAL` retains the attended path: the worker enters and verifies the editor, then leaves it open without saving or publishing.
+- `AUTO_DRAFT` uses the visible temporary-save button and requires the editor's success confirmation.
+- `AUTO_PRIVATE` opens the visible completion dialog, selects private visibility, submits once, and records the confirmed title and Tistory URL.
+- `AUTO_PUBLIC` selects public visibility and submits once. The worker and server both verify the returned URL and exact title before recording `PUBLISHED`.
 
-## Manual and direct-entry workflow
+Automatic modes require the persisted administrator switch, a non-manual mode, and the host `AUTO_PUBLISH=true` master gate. All switches default off. The scheduler queues no more than one publication attempt per KST day, and a queued, failed, or uncertain attempt consumes that day's automatic slot. The worker never calls a private endpoint. It does not bypass authentication, CAPTCHA, or access controls. If an attempt may have reached the final button but no result can be confirmed, it records `PUBLISH_UNCERTAIN` and does not retry.
 
-1. Review and approve the article in BlogPilot.
-2. Compare its main facts to the cited source material and record the administrator fact-check.
-3. Open the Tistory preparation page and inspect the title, tags, category, and sanitized preview.
-4. Either use the rich clipboard copy controls, or request **Playwright 직접 작성** and manually run `python scripts/run_tistory_publisher.py run-once` on the host.
-5. Inspect the official editor in the visible browser. Complete any category/tag/publication settings that the worker leaves for manual review.
-6. Decide and perform any final publication yourself in Tistory. This implementation does not automate that action.
-7. After a public post is visible, record its URL in BlogPilot. Do not record success from a local preview or an ambiguous editor result.
+The editor input is compared with the stored title/body and visible category/tag chips before a submit action. An existing unsaved editor blocks a new claim. Completion, visibility choice, submit, URL extraction, and status persistence are covered by a local Playwright fixture. Actual Tistory UI compatibility has not been verified in this change.
 
 ## Official policy boundary
 
 The [Tistory Open API end notice](https://notice.tistory.com/2664) says API-based writing/editing has ended and directs members to use the editor. The [Tistory operating policy](https://www.tistory.com/m/info/policy) and [Daum operating policy](https://policy.daum.net/policy/oppolicy) were checked; they do not expressly confirm or reject this specific Playwright UI workflow. This implementation is attended and limited to visible official UI. It does not use an undocumented API, reverse engineering, CAPTCHA solving, login automation, or security-detection evasion. Formal permission scope remains unconfirmed; stop if Tistory support or a service prompt says this usage is not allowed.
+
+## Administrator setup
+
+Open `/operations`, choose a publication mode and one or more times, and enable the automatic publication switch. The UI setting alone is not sufficient: the protected app environment must also explicitly set `AUTO_PUBLISH=true`. Keep this host gate false unless the account owner has independently reviewed the platform policy and tested the account UI. `AUTO_PUBLIC` is not a default and this change does not assert that unattended publication is permitted by Tistory.
+
+Discord operational-event notifications can report successful, failed, or uncertain publication outcomes when the existing notification switch and secret webhook are configured. Notification failure does not change publication state.
 
 ## Publication states
 

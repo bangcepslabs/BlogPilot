@@ -2,9 +2,9 @@
 
 ## Purpose and limits
 
-The optional host worker uses Python Playwright and its bundled Chromium to enter an article approved by a human or by the separate opt-in machine-evidence check in the official Tistory web editor. It uses the visible editor UI and a dedicated persistent browser profile. It does not call Tistory APIs, store a Kakao password, bypass a challenge, save a draft, or submit public publication. Title, body, formatting, category, and visible tag chips are read back after entry; the operator reviews the result and completes publication settings manually.
+The optional host worker uses Python Playwright and a dedicated persistent Chromium profile. The attended `MANUAL` editor-entry path remains available. Separate scheduled modes can save a draft, register privately, or publish publicly via visible editor controls; they are disabled by default and require both the persisted administrator switch and host `AUTO_PUBLISH=true` gate.
 
-Tistory's official Open API end notice says writing and editing through the API ended and directs users to manage content through the editor. The current Tistory and Daum operating policies do not explicitly state that Playwright editor entry is permitted or forbidden. This implementation therefore stays attended, one article at a time, and stops on login, CAPTCHA, additional verification, or an unexpected editor layout. Do not use it for unattended posting. Check with Tistory support if the permitted automation scope must be formally established.
+Tistory's official Open API end notice directs writing through the editor. The current Tistory and Daum policies reviewed here do not expressly confirm whether unattended Playwright publication is permitted. The implementation therefore uses no private API, credential automation, CAPTCHA solver, or detection evasion. Keep its host gate off until policy permission and real UI compatibility are confirmed.
 
 ## Windows setup
 
@@ -27,7 +27,7 @@ python scripts/run_tistory_publisher.py run-once
 
 Before `run-once`, set `BLOGPILOT_TISTORY_EDITOR_URL` to the selected blog's own editor URL, for example `https://your-blog.tistory.com/manage/newpost`. The generic `www.tistory.com/manage/newpost` URL is not an editor and is rejected. The worker checks the response and visible title field before it claims a queued article, so a wrong blog URL does not consume the task.
 
-By default Chromium is visible (`headful`) and launched with its Chromium sandbox enabled. The worker checks the blog-specific editor URL and visible title field before it claims at most one queued article. If login or verification is needed, complete it directly in that same window; the worker then enters the title and sanitized HTML through the editor's clipboard paste path and keeps the editor open for manual review. It maps the BlogPilot category through `BLOGPILOT_TISTORY_CATEGORY_MAP` (with Linux/Ubuntu/Docker defaults) and commits tags with the editor's comma action, then reads back the selected category and visible tag chips. A missing category or chip fails closed. The worker never opens the publication dialog or clicks a save/publish control. Use `--headless` only with a pre-authenticated profile and when a visible review window is not needed; public publication remains a manual action in either mode.
+By default Chromium is visible and sandboxed. Before claiming a queue item, the worker checks the configured official editor and refuses to overwrite nonblank content. `MANUAL` enters and verifies fields only. In an automatic mode it selects the requested visible save/publication controls once, then records a verified result or `PUBLISH_UNCERTAIN`; it never retries an unclear final action. Category and tag chips are checked before submission.
 
 The profile directory is sensitive session material. Keep it outside the checkout, do not copy it to shared storage, do not commit it, and restrict access to the dedicated OS account. Do not run two Chromium processes against the same profile.
 
@@ -47,9 +47,9 @@ This phase does not install system packages, create a systemd unit, or deploy to
 
 ## Persistent watch worker (Phase 8-2 follow-up)
 
-`python scripts/run_tistory_publisher.py run-once` remains the attended one-item command. The separate `--watch` mode requires `BLOGPILOT_TISTORY_WATCH_ENABLED=1`, keeps one persistent Chromium context alive, and polls the authenticated loopback API every 10 seconds. It only claims already queued, approved, fact-checked work; it does not prepare or publish posts. Public publication remains unavailable to the worker. A filled unsaved editor blocks the next claim until an operator opens a blank official editor in the same context, preventing one post from overwriting another. A claimed job that fails verification becomes uncertain and is never replayed.
+`python scripts/run_tistory_publisher.py run-once` remains the attended one-item command. The separate `--watch` mode requires `BLOGPILOT_TISTORY_WATCH_ENABLED=1`, keeps one persistent Chromium context alive, and polls the authenticated loopback API every 10 seconds. It claims approved and fact-checked work. With MANUAL it fills and verifies the editor; with an explicitly enabled automatic mode it performs the selected draft/private/public UI action once and records a verified result or `PUBLISH_UNCERTAIN`. Automatic publication also requires persisted admin settings and host `AUTO_PUBLISH=true`; both gates default off. A filled unsaved editor blocks the next claim. A claimed job with uncertain outcome is never replayed.
 
-The administrator can pause/resume the watch worker from the Tistory publisher page. Pause is persisted in the publisher heartbeat table and also enforced by the claim endpoint. Login expiry changes the heartbeat to `AUTH_REQUIRED` and suppresses claims until the official editor is available again. The status endpoint reports only state, timestamps, headless mode, pause state, and confirmed publication times; no profile path or credential is returned. Automatic publication is always `false`.
+The administrator can pause/resume the watch worker from the Tistory publisher page. Pause is persisted in the publisher heartbeat table and also enforced by the claim endpoint. Login expiry changes the heartbeat to `AUTH_REQUIRED` and suppresses claims until the official editor is available again. The status endpoint reports only state, timestamps, headless mode, pause state, and confirmed publication times; no profile path or credential is returned. Automatic publication reports the effective persisted switch plus the host master gate; both are off by default.
 
 ### Ubuntu Xvfb service preparation (not deployed)
 
@@ -100,13 +100,13 @@ The operator reports Chromium Sandbox started successfully, with renderer `NoNew
 
 ## States and recovery
 
-- `PUBLISH_PENDING`: the article is prepared for entry or is ready for final human review.
+- `PUBLISH_PENDING`: the article is prepared for the selected manual or automatic editor flow.
 - `PUBLISHING`: one direct editor-entry request is queued or claimed. The global SQLite guard allows only one queued/running publisher task.
 - `PUBLISH_FAILED`: authentication was missing before entry, or the worker reported a definite pre-entry failure. Resolve the issue, inspect Tistory, and explicitly prepare again.
 - `PUBLISH_UNCERTAIN`: editor input began but the outcome could not be verified. Do not queue it again before inspecting the official editor and post list.
-- `PUBLISHED`: only an administrator records this after checking the public page and its URL. Publication log time records when the result was confirmed.
+- `PUBLISHED`: only after a verified public URL/title result; manual verification or the explicitly enabled automatic public path records it. Draft/private outcomes use their separate states.
 
-The read-only admin status endpoint exposes only worker state, last-seen time, headless mode, and the constant `automatic_publication: false`. It does not expose credentials, browser cookies, profile paths, prompt contents, or raw internal logs. Heartbeats older than three minutes display as offline.
+The read-only admin status endpoint exposes worker state, last-seen time, headless mode, and effective automatic-publication configuration. It does not expose credentials, browser cookies, profile paths, prompt contents, or raw internal logs. Automatic publication requires both persisted admin settings and the host `AUTO_PUBLISH=true` gate; both default off. Heartbeats older than three minutes display as offline.
 
 ## Verification
 
@@ -120,3 +120,14 @@ Mock/API tests verify eligibility, single claim, completion, uncertainty blockin
 - [Playwright Python installation](https://playwright.dev/python/docs/intro)
 - [Playwright persistent browser context](https://playwright.dev/python/docs/api/class-browsertype#browser-type-launch-persistent-context)
 - [Playwright authentication-state security](https://playwright.dev/python/docs/auth)
+
+
+## Opt-in scheduled publication modes
+
+The host worker keeps its persistent Chromium context and polls the one-item queue. A queued item includes a mode only when the administrator scheduler switch and host `AUTO_PUBLISH=true` gate are both enabled. `MANUAL` preserves editor-entry-only behavior; `AUTO_DRAFT`, `AUTO_PRIVATE`, and `AUTO_PUBLIC` use visible official editor buttons and never call an undocumented endpoint. Automatic publication is disabled by default.
+
+Before submit, the worker runs the existing title, body, formatting, category, and tag checks. It selects the requested visibility using a visible dialog and clicks the final visible action at most once. The public mode verifies the public HTTPS Tistory page and title on the worker and again on the app before status persistence. The app records `DRAFT_SAVED`, `PRIVATE_REGISTERED`, or `PUBLISHED` separately. Any ambiguous result is `PUBLISH_UNCERTAIN`; the scheduled slot and article are not automatically retried. Login/challenge detection stops new claims. A browser or process failure after a possible final submit is conservatively treated as uncertain.
+
+The local Playwright fixture covers all three submit modes, status matching, schedule idempotency and daily limit, auth stop, URL verification, and uncertain-result persistence. It does not prove compatibility with Tistory's live editor. Tistory's API end notice directs writing through the editor, while the current published policy text does not expressly settle unattended Playwright use. Permission remains unconfirmed; keep `AUTO_PUBLISH` off unless the owner has a confirmed basis to enable it. Never bypass CAPTCHA, login challenges, or access limits.
+
+For isolated acceptance, apply the additive Alembic migration to a disposable DB, run the local fixture suite, and if a user-owned test account is available, manually start the dedicated worker in the visible profile. First use `AUTO_DRAFT` or `AUTO_PRIVATE` with a disposable test post, verify the saved entry in Tistory, then inspect the persisted BlogPilot URL/title/status. Do not begin with public mode. Stop if a challenge or access restriction appears. Do not use an operating DB/profile or record simulated fixture results as live publication.

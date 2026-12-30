@@ -47,6 +47,9 @@ from app.services.discord_notifications import webhook_configured
 from app.services.markdown_export import markdown_to_safe_html
 from app.services.operational_events import record_event
 from app.services.publishing import (
+    ATTENDED_CLAIMED_MARKER,
+    ATTENDED_QUEUE_MARKER,
+    AUTOMATIC_QUEUE_PREFIX,
     ManualPublisher,
     PublicationBlocked,
     PublicationStatus,
@@ -199,6 +202,9 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         )
     )
     scheduler_running = bool(scheduler and scheduler.running)
+    from app.services.publishing.automatic import automatic_publication_available
+
+    automatic_publication_enabled = automatic_publication_available(config)
     next_run = next_collection_time(
         list(config.collection_times),
         now=now,
@@ -211,6 +217,11 @@ def _scheduler_data(request: Request, db: Session) -> dict:
             and config.ai_generation_enabled
             and config.ai_generation_support_confirmed
         ),
+    )
+    next_publication_run = next_collection_time(
+        list(config.publication_times),
+        now=now,
+        enabled=scheduler_running and automatic_publication_enabled,
     )
     recent_runs = []
     for run in runs:
@@ -265,6 +276,17 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "ai_generation_times": list(config.ai_generation_times),
         "ai_generation_support_confirmed": config.ai_generation_support_confirmed,
         "next_generation_at": next_generation_run.isoformat() if next_generation_run else None,
+        "automatic_publication_configured": config.automatic_publication_enabled,
+        "automatic_publication_enabled": automatic_publication_enabled,
+        "publication_mode": config.publication_mode,
+        "publication_times": list(config.publication_times),
+        "publication_schedule_state": (
+            "SCHEDULED" if scheduler_running and automatic_publication_enabled
+            else "CONFIGURED_SCHEDULER_STOPPED" if automatic_publication_enabled
+            else "HOST_GATE_DISABLED" if config.automatic_publication_enabled and config.publication_mode != "MANUAL"
+            else "DISABLED"
+        ),
+        "next_publication_at": next_publication_run.isoformat() if next_publication_run else None,
         "generation_schedule_state": (
             "SCHEDULED" if (
                 scheduler_running
@@ -700,6 +722,10 @@ def tistory_publisher_page(
 
 @router.get("/api/v1/admin/tistory/status")
 def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
+    config = ensure_scheduler_config(db)
+    from app.services.publishing.automatic import automatic_publication_available
+
+    auto_enabled = automatic_publication_available(config)
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     state = "OFFLINE"
     if heartbeat is not None:
@@ -708,13 +734,19 @@ def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
             state = heartbeat.state
     last_success = db.scalar(
         select(PublicationLog.created_at)
-        .where(PublicationLog.outcome == PublicationStatus.PUBLISHED.value)
+        .where(PublicationLog.outcome.in_([
+            PublicationStatus.PUBLISHED.value,
+            PublicationStatus.PRIVATE_REGISTERED.value,
+            PublicationStatus.DRAFT_SAVED.value,
+        ]))
         .order_by(PublicationLog.created_at.desc())
         .limit(1)
     )
     last_failure = db.scalar(
         select(PublicationLog.created_at)
-        .where(PublicationLog.outcome == PublicationStatus.PUBLISH_FAILED.value)
+        .where(PublicationLog.outcome.in_([
+            PublicationStatus.PUBLISH_FAILED.value, PublicationStatus.PUBLISH_UNCERTAIN.value
+        ]))
         .order_by(PublicationLog.created_at.desc())
         .limit(1)
     )
@@ -725,7 +757,10 @@ def tistory_admin_status(db: Session = Depends(get_db)):  # noqa: B008
         "worker_last_seen_at": heartbeat.checked_at.isoformat() if heartbeat else None,
         "headless": heartbeat.headless if heartbeat else False,
         "paused": heartbeat.paused if heartbeat else False,
-        "automatic_publication": False,
+        "automatic_publication": auto_enabled,
+        "automatic_publication_configured": config.automatic_publication_enabled,
+        "automatic_publication_mode": config.publication_mode,
+        "automatic_publication_host_gate": get_settings().auto_publish,
     }
 
 
@@ -795,13 +830,13 @@ def tistory_worker_control_state(db: Session = Depends(get_db)):  # noqa: B008
 
 @router.get("/api/v1/worker/tistory/queue")
 def tistory_worker_queue_status(db: Session = Depends(get_db)):  # noqa: B008
-    queued = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
     article_id = None
     for log in db.scalars(
         select(PublicationLog)
         .where(
             PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
-            PublicationLog.details == queued,
+            or_(PublicationLog.details == ATTENDED_QUEUE_MARKER,
+                PublicationLog.details.like(f"{AUTOMATIC_QUEUE_PREFIX}%")),
         )
         .order_by(PublicationLog.created_at, PublicationLog.id)
         .limit(10)
@@ -828,11 +863,11 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is not None and heartbeat.paused:
         return {"status": "idle"}
-    queued = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
     for log in db.scalars(
         select(PublicationLog)
         .where(PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
-               PublicationLog.details == queued)
+               or_(PublicationLog.details == ATTENDED_QUEUE_MARKER,
+                   PublicationLog.details.like(f"{AUTOMATIC_QUEUE_PREFIX}%")))
         .order_by(PublicationLog.created_at, PublicationLog.id)
         .limit(10)
     ):
@@ -845,10 +880,20 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
             or article.publication_status != PublicationStatus.PUBLISHING.value
         ):
             continue
+        automatic_mode = (
+            log.details[len(AUTOMATIC_QUEUE_PREFIX):]
+            if log.details.startswith(AUTOMATIC_QUEUE_PREFIX)
+            else "MANUAL"
+        )
+        claimed_details = (
+            f"AUTO_PUBLICATION_CLAIMED:{automatic_mode}"
+            if automatic_mode != "MANUAL"
+            else ATTENDED_CLAIMED_MARKER
+        )
         claimed = db.execute(
             update(PublicationLog)
-            .where(PublicationLog.id == log.id, PublicationLog.details == queued)
-            .values(details="PLAYWRIGHT_CLAIMED: no save or publish")
+            .where(PublicationLog.id == log.id, PublicationLog.details == log.details)
+            .values(details=claimed_details)
         )
         if claimed.rowcount != 1:
             continue
@@ -864,6 +909,7 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
             "body_html": payload.body_html,
             "category": payload.category,
             "tags": list(payload.tags),
+            "publication_mode": automatic_mode,
         }
     db.commit()
     return {"status": "idle"}
@@ -877,45 +923,105 @@ def tistory_worker_complete(
 ):
     article = db.get(Article, article_id)
     if article is None or article.publication_status != PublicationStatus.PUBLISHING.value:
-        raise HTTPException(status_code=409, detail="진행 중인 티스토리 에디터 입력 작업이 없다.")
-    if not db.scalar(select(PublicationLog.id).where(
+        raise HTTPException(status_code=409, detail="No active Tistory publication job exists.")
+    claimed_log = db.scalar(select(PublicationLog).where(
         PublicationLog.article_id == article_id,
         PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
-        PublicationLog.details == "PLAYWRIGHT_CLAIMED: no save or publish",
-    ).limit(1)):
-        raise HTTPException(status_code=409, detail="티스토리 입력 작업이 worker에 할당되지 않았다.")
-    outcome = data.get("outcome")
+        or_(
+            PublicationLog.details == ATTENDED_CLAIMED_MARKER,
+            PublicationLog.details.like("AUTO_PUBLICATION_CLAIMED:%"),
+        ),
+    ).order_by(PublicationLog.id.desc()).limit(1))
+    if claimed_log is None:
+        raise HTTPException(status_code=409, detail="This worker did not claim the article.")
+
+    outcome = str(data.get("outcome", ""))
     details = str(data.get("details", ""))[:1000]
-    if outcome == "EDITOR_READY":
+    automatic_mode = (
+        claimed_log.details.partition(":")[2]
+        if claimed_log.details.startswith("AUTO_PUBLICATION_CLAIMED:")
+        else "MANUAL"
+    )
+    if automatic_mode == "MANUAL" and outcome == "EDITOR_READY":
         article.publication_status = PublicationStatus.PUBLISH_PENDING.value
         db.add(PublicationLog(
             article_id=article.id,
             outcome=PublicationStatus.PUBLISH_PENDING.value,
-            details="Official editor input complete; " + details[:700]
-            + ". No save or publish was submitted.",
+            details="Official editor input complete. No save or publish was submitted.",
         ))
         _history(db, article, "TISTORY_EDITOR_READY")
+    elif automatic_mode != "MANUAL":
+        allowed = {
+            "DRAFT_SAVED", "PRIVATE_REGISTERED", "PUBLISHED",
+            "PUBLISH_FAILED", "PUBLISH_UNCERTAIN",
+        }
+        if outcome not in allowed:
+            raise HTTPException(status_code=422, detail="Unsupported automatic publication result.")
+        publication_url = str(data.get("publication_url", ""))[:2000]
+        published_title = str(data.get("published_title", ""))[:500]
+        if outcome == "PUBLISHED":
+            try:
+                verified = verify_publication(publication_url, article.title)
+            except (ValueError, httpx.HTTPError) as exc:
+                outcome = "PUBLISH_UNCERTAIN"
+                details = f"Public result could not be verified: {type(exc).__name__}"
+            else:
+                publication_url = verified.url
+                published_title = verified.title
+        expected_mode = {
+            "PUBLISHED": "AUTO_PUBLIC",
+            "PRIVATE_REGISTERED": "AUTO_PRIVATE",
+            "DRAFT_SAVED": "AUTO_DRAFT",
+        }.get(outcome)
+        if expected_mode is not None and automatic_mode != expected_mode:
+            raise HTTPException(status_code=409, detail="Publication result did not match the claimed mode.")
+        try:
+            record_publication_result(
+                db,
+                article,
+                outcome=outcome,
+                publication_url=publication_url,
+                published_title=published_title,
+                details=details,
+            )
+        except PublicationBlocked as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _history(db, article, f"TISTORY_{outcome}")
+        queued_runs = list(db.scalars(select(ScheduledRun).where(
+            ScheduledRun.task_kind == "publication",
+            ScheduledRun.status == "QUEUED",
+        ).order_by(ScheduledRun.id.desc()).limit(50)))
+        for run in queued_runs:
+            try:
+                run_result = json.loads(run.result_summary or "{}")
+            except (TypeError, ValueError):
+                continue
+            if run_result.get("article_id") != article.id:
+                continue
+            run.status = (
+                "SUCCEEDED" if outcome in {"PUBLISHED", "PRIVATE_REGISTERED", "DRAFT_SAVED"}
+                else "PUBLISH_UNCERTAIN" if outcome == "PUBLISH_UNCERTAIN"
+                else "FAILED_NO_RETRY"
+            )
+            run.error_message = "" if run.status == "SUCCEEDED" else details[:120]
+            run.finished_at = datetime.now(UTC)
+            break
     elif outcome in {"PUBLISH_FAILED", "PUBLISH_UNCERTAIN"} and details:
         article.publication_status = outcome
         db.add(PublicationLog(article_id=article.id, outcome=outcome, details=details))
         _history(db, article, f"TISTORY_{outcome}")
     else:
-        raise HTTPException(status_code=422, detail="지원하지 않는 티스토리 입력 결과다.")
-    db.execute(
-        update(PublicationLog)
-        .where(
-            PublicationLog.article_id == article_id,
-            PublicationLog.details == "PLAYWRIGHT_CLAIMED: no save or publish",
-        )
-        .values(details=f"PLAYWRIGHT_WORKER_REPORTED_{outcome}")
-    )
+        raise HTTPException(status_code=422, detail="Unsupported Tistory worker result.")
+
+    claimed_log.details = f"WORKER_REPORTED:{outcome}"
     record_event(
         db,
-        event_key=f"publisher-editor-result:{article_id}:{outcome}",
-        kind="PUBLISHER_EDITOR_READY" if outcome == "EDITOR_READY" else "PUBLISHER_EDITOR_FAILED",
-        severity="INFO" if outcome == "EDITOR_READY" else "ERROR",
+        event_key=f"publisher-result:{article_id}:{outcome}",
+        kind="PUBLISHER_PUBLICATION_RESULT" if automatic_mode != "MANUAL" else "PUBLISHER_EDITOR_RESULT",
+        severity="INFO" if outcome in {"EDITOR_READY", "PUBLISHED", "PRIVATE_REGISTERED", "DRAFT_SAVED"} else "ERROR",
         related_job_id=article_id,
-        details=f"attended editor outcome={outcome}; no save or publish was submitted",
+        details=f"mode={automatic_mode}; outcome={outcome}",
+        notify=automatic_mode != "MANUAL",
     )
     db.commit()
     return {"status": article.publication_status}
@@ -1164,6 +1270,9 @@ def scheduler_settings(request: Request, db: Annotated[Session, Depends(get_db)]
 @router.get("/api/v1/admin/pipeline")
 def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
     config = ensure_scheduler_config(db)
+    from app.services.publishing.automatic import automatic_publication_available
+
+    automatic_publication_enabled = automatic_publication_available(config)
     articles = list(db.scalars(select(Article).where(Article.deleted_at.is_(None)).order_by(Article.updated_at.desc()).limit(100)))
     stages = []
     for article in articles:
@@ -1192,7 +1301,11 @@ def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
             "automatic_approval_enabled": config.automatic_approval_enabled,
             "discord_notifications_enabled": config.discord_notifications_enabled,
             "discord_webhook_configured": webhook_configured(get_settings().discord_webhook_url),
-            "automatic_publication_enabled": get_settings().auto_publish,
+            "automatic_publication_enabled": automatic_publication_enabled,
+            "automatic_publication_configured": config.automatic_publication_enabled,
+            "automatic_publication_host_gate": get_settings().auto_publish,
+            "publication_mode": config.publication_mode,
+            "publication_times": list(config.publication_times),
             "daily_generation_limit": min(2, config.daily_generation_limit),
             "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
             "daily_automatic_publication_limit": min(1, config.daily_publication_limit)}
@@ -1236,6 +1349,9 @@ def update_scheduler_settings(
         config.daily_scheduled_generation_limit = data.daily_scheduled_generation_limit
     if data.daily_publication_limit is not None:
         config.daily_publication_limit = data.daily_publication_limit
+    config.automatic_publication_enabled = data.automatic_publication_enabled
+    config.publication_mode = data.publication_mode
+    config.publication_times = data.publication_times
     db.commit()
     scheduler = getattr(request.app.state, "collection_scheduler", None)
     if scheduler is not None:

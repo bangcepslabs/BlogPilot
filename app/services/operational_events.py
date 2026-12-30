@@ -34,7 +34,7 @@ def _discard_rolled_back_notifications(session: ORMSession) -> None:
 
 def record_event(
     db: Session, *, event_key: str, kind: str, severity: str, details: str = "",
-    related_job_id: int | None = None, now: datetime | None = None,
+    related_job_id: int | None = None, now: datetime | None = None, notify: bool = True,
 ) -> OperationalEvent:
     if severity not in SEVERITIES or not event_key or len(event_key) > 160:
         raise ValueError("invalid operational event")
@@ -58,7 +58,9 @@ def record_event(
                 config.automation_paused = True
     config = db.get(SchedulerConfig, 1)
     webhook_url = get_settings().discord_webhook_url.strip()
-    if config is not None and config.discord_notifications_enabled and webhook_url:
+    if config is not None and config.discord_notifications_enabled and webhook_url and (
+        notify or severity in {"ERROR", "CRITICAL"}
+    ):
         content = f"BlogPilot {severity}: {kind[:60]}"
         if related_job_id is not None:
             content += f" (job #{related_job_id})"

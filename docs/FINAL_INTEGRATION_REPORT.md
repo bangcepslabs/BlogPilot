@@ -18,7 +18,7 @@
 | 자동 승인 | 옵트인, 부분 구현 | 환경 설정이 켜진 경우 보수적 게이트를 적용하고 자동 승인 이력을 별도로 기록한다. 관리자 직접 팩트체크 기록을 만들지 않는다. 사용자 승인 경계 자체는 Mock/fixture로만 통과시킬 수 있다. |
 | Publisher queue | 구현, 자동화 연결 부분 검증 | 승인 조건을 충족하면 attended editor 입력 queue로 연결된다. 미저장 편집기 감지와 단일 작업 처리 코드는 있다. |
 | Tistory 에디터 입력 | 실제 GUI가 필요한 부분 | Playwright는 별도 로그인 프로필을 이용해 공식 편집기 입력 및 구조 검증을 한다. 여기서 사용자 인증/실제 Tistory 요청은 수행하지 않았다. |
-| Tistory 저장·공개 발행 | 외부 플랫폼 제약으로 차단 | Publisher가 저장/발행 버튼을 누르지 않는다. 공식 Open API 게시 기능은 종료 공지가 있고 현재 정책에서 Playwright 공개 게시 허용을 명시적으로 확인하지 못했다. 정책 우회는 하지 않는다. |
+| Tistory 저장·발행 | 자동 UI 흐름 구현, fixture 검증 | MANUAL/AUTO_DRAFT/AUTO_PRIVATE/AUTO_PUBLIC 모드와 정상 UI 버튼 처리를 fixture로 확인했다. 실제 계정 호환성 및 정책 허용은 미검증이며 기본값은 비활성이다. |
 | 공개 URL 확인 | 독립 fixture만 검증 | SSRF 제한, 제목 확인 로직과 Mock 응답을 시험할 수 있다. 실제 공개 게시 확인은 수행하지 않았다. `SIMULATED_*`는 `PUBLISHED`가 아니다. |
 | SQLite 백업·복원 | 격리 DB fixture 검증 | SQLite online backup, 체크섬·integrity 및 isolated restore 코드가 있다. 본 작업 중 운영 DB를 백업하거나 복원하지 않았다. |
 | NAS 배포 | 스크립트 준비, 실제 미검증 | 아래 스크립트는 릴리스·CI·백업·작업중지 확인을 fail-closed로 수행하도록 준비했다. NAS에서 실행하지 않았으므로 운영 적합성은 미검증이다. |
@@ -41,7 +41,7 @@ curl --fail http://127.0.0.1:18091/health
 docker compose -f docker-compose.integration.yml ps
 ```
 
-`.env.integration.example`은 템플릿이며 Compose는 로컬 `.env.integration`만 읽는다. 이 파일은 Git에 올리지 않는다. 테스트용 별도 비밀번호와 임시 worker token을 구성하고 운영 인증으로 사용하지 않는다. Codex CLI나 Tistory에 실제 연결하려면 테스트용 계정/인증을 사용자가 별도 Linux 환경에서 직접 구성해야 한다. 운영 프로필·운영 DB·운영 토큰을 복제하지 않는다. Codex 및 Publisher 프로세스는 기존 host worker 방법과 동일한 독립 환경에서 별도 시작하고, 첫 Tistory 인증은 GUI로 직접 해야 한다. 자동 공개 발행은 차단되어 있으므로 실제 게시 작업을 시작하지 않는다.
+`.env.integration.example` is a template; Compose reads only local `.env.integration`. This file is not committed. The Playwright publication implementation is covered by local fixture/API tests only; it was not run against a real account or operating NAS. Keep `AUTO_PUBLISH` false until account compatibility and policy permission are confirmed.
 
 ```bash
 docker compose -f docker-compose.integration.yml down
@@ -69,7 +69,7 @@ bash scripts/deploy_release.sh
 - Tistory Open API 관련 종료 공지: <https://cs.daum.net/notice/5108?selectedCategoryId=60782>
 - Tistory 운영정책: <https://www.tistory.com/info/policy>
 
-Open API 종료 공지는 직접 편집기 관리를 안내한다. 현행 운영정책에서 Playwright를 통한 공개 발행 허용을 명시적으로 찾지 못했다. 따라서 사용자가 로그인한 공식 편집기 입력 지원까지만 두고, 최종 저장·공개발행은 비활성/미구현 상태로 유지한다. 허용 범위가 명확하지 않은 기능을 허용으로 추정하지 않는다.
+Open API 종료 공지는 직접 편집기 관리를 안내한다. 현행 정책은 Playwright 및 무인 공개 발행의 허용을 명시적으로 확인시켜 주지 않는다. 코드는 구현했으나 이중 opt-in 게이트를 기본 비활성으로 둔다. 실제 계정 검증 또는 정책 허용으로 간주하지 않으며 인증, CAPTCHA 및 접근 제한을 우회하지 않는다.
 
 ## 검증 기록
 
@@ -176,3 +176,8 @@ The independent Phase 11 worktree still contains its dirty source changes and un
 Commit `e80305828090290452d7969aef7509d0d05fd129` was pushed to `origin/feature/final-integration`; local and remote SHA matched. GitHub Actions [run 52477832364](https://github.com/bangcepslabs/BlogPilot/actions/runs/52477832364) passed the full workflow, including whole-history Gitleaks, both lockfile audits, Ruff, worker entrypoint checks, Pytest, Compose, Docker build, and Trivy. The only annotation was the existing upstream Actions Node.js 20 deprecation notice. No main merge, release, or NAS deployment was performed.
 
 The report-only follow-up is at `6a051b43988b51ec0c00832440751ad0c12c4c51`. GitHub Actions [run 52478218887](https://github.com/bangcepslabs/BlogPilot/actions/runs/52478218887) passed the same full workflow on that documentation commit.
+
+
+## Local browser publication follow-up
+
+The feature branch adds opt-in scheduler modes for draft save, private registration, and public publication. The default remains `MANUAL` with the persisted switch off and host `AUTO_PUBLISH` gate off. Publication uses visible editor controls only. The worker and app verify public URL/title, and a submit with an unclear result is recorded as uncertain and never retried. The isolated Playwright fixture and API tests cover these paths. Live Tistory account compatibility and the policy status of unattended Playwright remain unverified, so no live publication should be enabled based solely on fixture success.

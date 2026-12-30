@@ -149,7 +149,7 @@ def test_admin_page_reports_actual_automation_settings_and_controls_publisher_qu
         assert 'id="pipeline-control-form"' in page.text
         assert 'id="automatic-approval-enabled"' in page.text
         assert 'id="publisher-auto-queue-enabled"' in page.text
-        assert "실제 공개 발행은 비활성화 상태다" in page.text
+        assert "AUTO_PUBLISH" in page.text
 
         dashboard = client.get("/")
         assert dashboard.status_code == 200

@@ -37,7 +37,7 @@
 | Codex 생성 및 계정 인증 | 구현, 실운영 외부 호출 미실행 | CLI worker 및 사용량 중단 로직은 존재한다. 이번 작업에서는 실제 Codex를 호출하지 않았다. ChatGPT 인증의 장기 무인 지속성이 보장된다고 판단하지 않았다. |
 | 자동 사실 검증 및 승인 | 부분 구현 | 저장된 근거와 식별자 기반 검증을 적용한다. 의미적 사실 전체를 보장할 수 없어 검증 불확실성은 검토 대기로 남는다. 관리자 직접 팩트체크와 동일하지 않다. |
 | Publisher 에디터 입력 | 기존 실 브라우저 테스트 이력 있음 | 실제 티스토리 로그인, 이번 작업의 새 입력 테스트는 하지 않았다. 인증 세션은 재시작 후 유지 여부가 미확인이다. |
-| 티스토리 공개 자동 발행 | 외부 정책 제약으로 차단 | 공식적으로 지원되는 자동 공개 게시 경로와 Playwright 허용 범위를 확인하지 못했다. 자동 공개 발행은 비활성 상태다. |
+| Tistory 브라우저 발행 | 구현 및 격리 fixture 검증 | MANUAL, AUTO_DRAFT, AUTO_PRIVATE, AUTO_PUBLIC 흐름을 구현했다. 관리자 설정과 호스트 `AUTO_PUBLISH` 이중 게이트는 기본 비활성이다. 로컬 fixture에서 버튼 처리, URL 확인, 중복 차단, 실패 및 불확실 상태를 검증했으며 실제 Tistory 호환성과 정책 허용은 미검증이다. |
 | 정식 릴리스 감지·정책 확인 | 구현 및 CI/fixture 검증 | GitHub 릴리스, tag/SHA, CI 상태와 허용 버전을 확인한다. 자동 배포 기본 설정은 비활성이다. |
 | 배포 및 rollback | WSL/Docker Desktop 격리 환경 실검증 | 정상 교체, 백업 실패, 이미지 빌드 실패, Health check 실패를 실제 격리 리소스로 확인했다. 운영 NAS나 일반 Ubuntu 호스트에서의 검증은 아니다. |
 | 관리자 UI 및 서비스 재시작 | 앞선 브라우저/테스트 검증 이력 | 이번 실행은 UI 전체 회귀가 아니다. 관리자 설정의 영속성은 기존 DB·서비스 경로 테스트 범위 내에서 확인되었으며 NAS 재부팅 검증은 아니다. |
@@ -94,8 +94,15 @@ OpenAI 문서는 `codex exec`를 script/CI 같은 non-interactive 작업에 사�
 - 자동 승인 파이프라인 회귀: 예약 요청 → Mock Codex → 자동 검증/승인 → Publisher queue 및 claim 확인.
 - 자동 승인 이후 generation job 상태 `SUCCEEDED`, request reservation `COMPLETED`를 검증하고 review-only 경로는 기존 `REVIEW_PENDING`을 유지한다.
 - 예약 queue 작업 화면은 수동 실행 명령을 표시하지 않고, 수동 요청은 one-shot 명령을 계속 표시한다.
-- 전체 suite: 285 passed (Playwright 설치, Linux bash 포함 격리 Python 3.12 환경). 실제 Tistory 로그인 및 공개 발행은 0회.
+- 전체 suite: 300 passed (Playwright 설치, Linux bash 포함 격리 Python 3.12 환경). 실제 Tistory 로그인 및 공개 발행은 0회.
 - 전체 Ruff 검사에서 `EXE002`를 제외하지 않고 Linux ext4 checkout으로 통과했다. 두 lockfile `pip-audit`에서 취약점이 없었고, Compose 설정 및 Docker 이미지 빌드가 성공했다. Trivy 이미지 아카이브 검사에서 HIGH/CRITICAL은 0건이었다.
 - Gitleaks 전체 91 commit 이력 및 추적 working tree 검사는 누출 없이 통과했다. Windows 작업 폴더의 ignored 파일은 Git 검사 대상에 넣지 않았으며, 사용자 로컬 파일을 수정하지 않았다.
 - 후속 상태 전환 수정 커밋: `a8940d80cd80a3af8df095010fbc4e00d8dfe7b0`.
 - 해당 SHA의 GitHub Actions CI: [run 52663796785](https://github.com/bangcepslabs/BlogPilot/actions/runs/52663796785), 전체 단계 성공.
+
+
+## Browser-based publication implementation (local change)
+
+The automatic publication schedule is now wired from the persistent administrator controls through the existing APScheduler, durable one-shot `ScheduledRun`, authenticated Publisher claim API, persistent Playwright worker, and publication completion API. It supports `AUTO_DRAFT`, `AUTO_PRIVATE`, and `AUTO_PUBLIC` via visible Tistory editor controls. The previous `MANUAL` editor-entry-only path remains unchanged. The persisted switch and host `AUTO_PUBLISH=true` gate both default off. Daily automatic attempts are capped at one; active, failed, and uncertain outcomes block automatic replay. Public success requires exact title and HTTPS `*.tistory.com` URL verification in the worker and app. An uncertain final action remains `PUBLISH_UNCERTAIN`.
+
+Local isolated Playwright fixture tests verify editor completion, visibility selection, single submission, result extraction, server status transitions, URL verification, auth stop, duplicate claim, and no automatic retry. This was not tested against a live Tistory account. The official Tistory policy/API notice reviewed previously does not expressly confirm unattended browser publication permission. Keep the host gate off until live account compatibility and permission are independently resolved. No Codex call, live Tistory action, or NAS deployment was performed.

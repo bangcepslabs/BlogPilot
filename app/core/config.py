@@ -45,14 +45,13 @@ class Settings(BaseSettings):
         "allow_paid_api",
         "allow_api_fallback",
         "allow_auto_credit_purchase",
-        "auto_publish",
         "image_generation",
     )
     @classmethod
     def unsafe_flags_off(cls, value: bool) -> bool:
         if value:
             raise ValueError(
-                "External AI, paid API, fallback, auto purchase, image generation and publishing are disabled"
+                "External AI, paid API, fallback, auto purchase and image generation are disabled"
             )
         return value
 

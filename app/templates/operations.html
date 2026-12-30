@@ -45,13 +45,32 @@
         <div class="col-sm-3"><label class="form-label" for="source-age">소재 최대 기간(시간)</label><input class="form-control" id="source-age" type="number" min="72" max="720" value="{{ schedule.source_max_age_hours }}"></div>
         <div class="col-sm-3"><label class="form-label" for="daily-generation-limit">하루 전체 생성 상한 (최대 2)</label><input class="form-control" id="daily-generation-limit" type="number" min="0" max="2" value="{{ schedule.daily_generation_limit }}"></div>
         <div class="col-sm-3"><label class="form-label" for="daily-scheduled-limit">예약 생성 상한 (최대 1)</label><input class="form-control" id="daily-scheduled-limit" type="number" min="0" max="1" value="{{ schedule.daily_scheduled_generation_limit }}"></div>
-        <div class="col-sm-3"><label class="form-label" for="daily-publication-limit">자동 발행 상한 (최대 1, 현재 차단)</label><input class="form-control" id="daily-publication-limit" type="number" min="0" max="1" value="{{ schedule.daily_publication_limit }}"></div>
+        <div class="col-sm-3"><label class="form-label" for="daily-publication-limit">하루 자동 발행 상한 (최대 1)</label><input class="form-control" id="daily-publication-limit" type="number" min="0" max="1" value="{{ schedule.daily_publication_limit }}"></div>
       </fieldset>
-      <button class="btn btn-primary" type="submit">수집 예약 저장</button>
+      <fieldset class="border rounded p-3 mb-3">
+        <legend class="fs-6">자동 발행 예약 (기본 비활성)</legend>
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" id="automatic-publication-enabled" type="checkbox" {% if schedule.automatic_publication_configured %}checked{% endif %}>
+          <label class="form-check-label" for="automatic-publication-enabled">검증 및 승인된 글을 예약 시간에 자동 제출</label>
+        </div>
+        <div class="row g-2 align-items-end">
+          <div class="col-sm-4"><label class="form-label" for="publication-mode">발행 방식</label>
+            <select class="form-select" id="publication-mode">
+              {% for mode, label in [('MANUAL', '수동'), ('AUTO_DRAFT', '임시저장'), ('AUTO_PRIVATE', '비공개 등록'), ('AUTO_PUBLIC', '공개 발행')] %}
+              <option value="{{ mode }}" {% if schedule.publication_mode == mode %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% for index in range(4) %}<div class="col-auto"><label class="form-label" for="publication-time-{{ index }}">발행 시간 {{ index + 1 }}</label><input class="form-control publication-time" id="publication-time-{{ index }}" type="time" value="{{ schedule.publication_times[index] if index < schedule.publication_times|length else '' }}"></div>{% endfor %}
+        </div>
+        <p class="form-text mb-0">호스트 AUTO_PUBLISH 허용값: {{ '활성' if schedule.automatic_publication_host_gate else '비활성' }} · 운영 기본값은 꺼짐이다. 자동 공개 발행은 티스토리 정책상 허용 여부 및 실제 UI 호환성을 별도 확인해야 한다.</p>
+      </fieldset>
+      <button class="btn btn-primary" type="submit">예약 및 발행 설정 저장</button>
       <div class="small text-secondary mt-2" aria-label="예약 작업 상태">
         <span>예약 엔진: {% if schedule.scheduler_state == 'RUNNING' %}실행 중{% else %}중지{% endif %}</span>
         <span class="ms-2">소재 수집: {% if schedule.collection_schedule_state == 'SCHEDULED' %}예약됨{% elif schedule.collection_schedule_state == 'CONFIGURED_SCHEDULER_STOPPED' %}설정됨, 엔진 중지{% else %}비활성{% endif %}</span>
         <span class="ms-2">예약 AI 생성: {% if schedule.generation_schedule_state == 'SCHEDULED' %}예약됨{% elif schedule.generation_schedule_state == 'CONFIGURED_SCHEDULER_STOPPED' %}설정됨, 엔진 중지{% else %}비활성{% endif %}</span>
+        <span class="ms-2">자동 발행: {% if schedule.publication_schedule_state == 'SCHEDULED' %}예약됨{% elif schedule.publication_schedule_state == 'HOST_GATE_DISABLED' %}호스트 안전 스위치 꺼짐{% elif schedule.publication_schedule_state == 'CONFIGURED_SCHEDULER_STOPPED' %}설정됨, 엔진 중지{% else %}비활성{% endif %}</span>
       </div>
       <span class="ms-3 small text-secondary">다음 수집: {{ schedule.next_collection_at or '예약 없음' }}</span>
       <span class="ms-3 small text-secondary">다음 생성: {{ schedule.next_generation_at or '비활성화' }}</span>
@@ -67,7 +86,7 @@
   </div></section>
   <section class="card mb-4"><div class="card-body">
     <h2 class="h5">통합 자동화 제어</h2>
-    <p>자동 검증 통과는 관리자 직접 팩트체크를 뜻하지 않는다. 실제 공개 발행은 계속 차단되어 있다.</p>
+    <p>자동 검증 통과는 관리자 직접 팩트체크를 뜻하지 않는다. 자동 발행은 관리자 설정과 호스트 안전 스위치가 모두 켜진 경우에만 예약 처리한다.</p>
     <form id="pipeline-control-form" class="row g-2 align-items-center">
       <input type="hidden" class="csrf-token" value="{{ csrf_token }}">
       <div class="col-12 form-check form-switch">
@@ -88,7 +107,7 @@
       </div>
       <div class="col-12"><button class="btn btn-outline-primary btn-sm" type="submit">자동화 설정 저장</button></div>
     </form>
-    <p class="form-text mb-0">실제 공개 발행은 비활성화 상태다. Publisher 대기열은 관리자 확인용 에디터 입력만 준비한다.</p>
+    <p class="form-text mb-0">발행 예약 상태: {{ schedule.publication_schedule_state }} · 방식 {{ schedule.publication_mode }} · 하루 상한 {{ schedule.daily_publication_limit }}건 · 다음 예약 {{ schedule.next_publication_at or '예약 없음' }}. 마지막 클릭 후 결과가 불명확하면 자동 재시도하지 않는다.</p>
     <p class="small mb-0">Publisher: {{ schedule.publisher_status|status_ko }} · 마지막 heartbeat {{ schedule.publisher_last_seen_at or '기록 없음' }} · 입력 대기 {{ schedule.publisher_pending_jobs }} · 불확실 {{ schedule.publisher_uncertain_jobs }}.</p>
     <p class="small mb-0">운영 버전 v{{ schedule.app_version }} · 마지막 백업 성공 {{ schedule.backup_last_success_at or '기록 없음' }} · 마지막 백업 실패 {{ schedule.backup_last_failure_at or '기록 없음' }}.</p>
   </div></section>
@@ -148,7 +167,10 @@ document.querySelector('#schedule-form').addEventListener('submit', async event 
         source_max_age_hours: Number(document.querySelector('#source-age').value),
         daily_generation_limit: Number(document.querySelector('#daily-generation-limit').value),
         daily_scheduled_generation_limit: Number(document.querySelector('#daily-scheduled-limit').value),
-        daily_publication_limit: Number(document.querySelector('#daily-publication-limit').value)
+        daily_publication_limit: Number(document.querySelector('#daily-publication-limit').value),
+        automatic_publication_enabled: document.querySelector('#automatic-publication-enabled').checked,
+        publication_mode: document.querySelector('#publication-mode').value,
+        publication_times: [...document.querySelectorAll('.publication-time')].map(input => input.value).filter(Boolean)
       })
     });
     if (!response.ok) throw new Error((await response.json()).detail || '예약 설정을 저장하지 못했다.');

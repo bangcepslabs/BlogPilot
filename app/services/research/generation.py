@@ -350,7 +350,41 @@ def complete_generation_job(db: Session, job_id: int, raw_output: str) -> tuple[
         from app.services.publishing import queue_direct_editor_entry
 
         config = db.get(SchedulerConfig, 1)
-        if config is not None and config.publisher_auto_queue_enabled and not config.automation_paused:
+        automatic_publish_due = False
+        if config is not None and not config.automation_paused:
+            from app.services.publishing.automatic import automatic_publication_available
+
+            automatic_publish_due = automatic_publication_available(config)
+        if automatic_publish_due:
+            try:
+                from app.services.publishing import prepare_manual_publication
+
+                prepare_manual_publication(db, article)
+                validation = db.scalar(
+                    select(ValidationResult)
+                    .where(ValidationResult.article_id == article.id)
+                    .order_by(ValidationResult.id.desc())
+                    .limit(1)
+                )
+                if validation is not None:
+                    details = json.loads(validation.details)
+                    details["publisher_queue"] = {
+                        "status": "WAITING_FOR_PUBLICATION_SCHEDULE",
+                        "mode": config.publication_mode,
+                    }
+                    validation.details = json.dumps(details, ensure_ascii=False)
+            except ValueError as exc:
+                validation = db.scalar(
+                    select(ValidationResult)
+                    .where(ValidationResult.article_id == article.id)
+                    .order_by(ValidationResult.id.desc())
+                    .limit(1)
+                )
+                if validation is not None:
+                    details = json.loads(validation.details)
+                    details["publisher_queue"] = {"status": "BLOCKED", "reason": str(exc)[:300]}
+                    validation.details = json.dumps(details, ensure_ascii=False)
+        elif config is not None and config.publisher_auto_queue_enabled and not config.automation_paused:
             try:
                 from app.services.publishing import prepare_manual_publication
 

@@ -232,7 +232,7 @@ class CollectionScheduler:
         if not self.scheduler.running:
             return
         for job in self.scheduler.get_jobs():
-            if job.id.startswith(("collection-", "generation-")):
+            if job.id.startswith(("collection-", "generation-", "publication-")):
                 self.scheduler.remove_job(job.id)
         if enabled:
             for value in collection_times or []:
@@ -254,6 +254,28 @@ class CollectionScheduler:
                     self._run_generation_slot,
                     trigger=CronTrigger(hour=hour, minute=minute, timezone=KST),
                     id=f"generation-{hour:02d}{minute:02d}",
+                    kwargs={"slot": value},
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=60,
+                )
+        with self.session_factory() as db:
+            config = ensure_scheduler_config(db)
+            publish_enabled = (
+                config.automatic_publication_enabled
+                and config.publication_mode != "MANUAL"
+                and get_settings().auto_publish
+                and not config.automation_paused
+            )
+            publication_times = list(config.publication_times)
+        if publish_enabled:
+            for value in publication_times:
+                hour, minute = (int(part) for part in value.split(":"))
+                self.scheduler.add_job(
+                    self._run_publication_slot,
+                    trigger=CronTrigger(hour=hour, minute=minute, timezone=KST),
+                    id=f"publication-{hour:02d}{minute:02d}",
                     kwargs={"slot": value},
                     replace_existing=True,
                     max_instances=1,
@@ -290,6 +312,29 @@ class CollectionScheduler:
                 return {"status": "DISABLED"}
             db.commit()
             return run_generation_once(db, slot_key=slot_key, scheduled_for=scheduled_for)
+
+    def _run_publication_slot(self, *, slot: str) -> dict:
+        from app.services.publishing.automatic import queue_scheduled_publication_once
+
+        now = datetime.now(KST)
+        hour, minute = (int(part) for part in slot.split(":"))
+        scheduled_for = datetime.combine(now.date(), time(hour, minute), tzinfo=KST)
+        slot_key = f"publication:{now.date().isoformat()}:{slot}"
+        with self.session_factory() as db:
+            config = ensure_scheduler_config(db)
+            if (
+                not config.automatic_publication_enabled
+                or config.publication_mode == "MANUAL"
+                or not get_settings().auto_publish
+                or config.automation_paused
+                or slot not in config.publication_times
+            ):
+                db.rollback()
+                return {"status": "DISABLED"}
+            db.commit()
+            return queue_scheduled_publication_once(
+                db, slot_key=slot_key, scheduled_for=scheduled_for
+            )
 
     def shutdown(self) -> None:
         if self.scheduler.running:

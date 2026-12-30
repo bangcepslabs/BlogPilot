@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.main import create_app
 from app.models.article import Article, ArticleStatus
-from app.models.records import ArticleSource, PublicationLog
+from app.models.records import ArticleSource, PublicationLog, ScheduledRun, SchedulerConfig
 from app.services.publishing import (
     PublicationBlocked,
     PublicationStatus,
@@ -91,6 +91,7 @@ def test_editor_queue_claim_and_completion_are_single_use(client, db_session_fac
         f"/api/v1/worker/tistory/{article_id}/complete",
         json={"outcome": "EDITOR_READY"},
     )
+    assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == PublicationStatus.PUBLISH_PENDING.value
     with db_session_factory() as db:
         article = db.get(Article, article_id)
@@ -119,6 +120,7 @@ def test_uncertain_editor_worker_result_blocks_requeue(client, db_session_factor
         f"/api/v1/worker/tistory/{article_id}/complete",
         json={"outcome": "PUBLISH_UNCERTAIN", "details": "editor state must be checked"},
     )
+    assert response.status_code == 200, response.text
     assert response.json()["status"] == PublicationStatus.PUBLISH_UNCERTAIN.value
     assert client.post(
         f"/articles/{article_id}/tistory/direct", data={"_csrf": "test-csrf"}
@@ -617,3 +619,174 @@ def test_stale_login_path_with_visible_editor_title_is_not_treated_as_login():
             return Locator(selector)
 
     assert is_login_or_challenge(Page()) is False
+
+
+def test_automatic_private_result_is_persisted_once_and_finishes_schedule(
+    client, db_session_factory, monkeypatch
+):
+    from app.core.config import get_settings
+    from app.services.publishing.automatic import queue_scheduled_publication_once
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    try:
+        with db_session_factory() as db:
+            article = _article(db)
+            article_id = article.id
+            article_title = article.title
+            db.add(SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=True,
+                publication_mode="AUTO_PRIVATE",
+                daily_publication_limit=1,
+            ))
+            db.commit()
+            queued = queue_scheduled_publication_once(
+                db,
+                slot_key="publication:2026-12-30:10:00",
+                scheduled_for=datetime(2026, 12, 30, 10, 0, tzinfo=UTC),
+                now=datetime(2026, 12, 30, 1, 0, tzinfo=UTC),
+            )
+            assert queued["status"] == "QUEUED"
+
+        claim = client.post("/api/v1/worker/tistory/claim-next", json={}).json()
+        assert claim["article_id"] == article_id
+        assert claim["publication_mode"] == "AUTO_PRIVATE"
+        completed = client.post(
+            f"/api/v1/worker/tistory/{article_id}/complete",
+            json={
+                "outcome": "PRIVATE_REGISTERED",
+                "publication_url": "https://blog.tistory.com/23",
+                "published_title": article_title,
+                "details": "fixture result confirmed",
+            },
+        )
+        assert completed.status_code == 200
+        assert completed.json()["status"] == "PRIVATE_REGISTERED"
+        with db_session_factory() as db:
+            article = db.get(Article, article_id)
+            assert article.publication_url == "https://blog.tistory.com/23"
+            run = db.scalar(select(ScheduledRun).where(ScheduledRun.task_kind == "publication"))
+            assert run.status == "SUCCEEDED"
+            assert list(db.scalars(select(PublicationLog).where(
+                PublicationLog.article_id == article_id,
+                PublicationLog.outcome == "PRIVATE_REGISTERED",
+            )))
+    finally:
+        get_settings.cache_clear()
+
+
+def test_automatic_public_result_requires_server_side_public_page_verification(
+    client, db_session_factory, monkeypatch
+):
+    import app.api.admin_routes as routes
+    from app.core.config import get_settings
+    from app.services.publishing.automatic import queue_scheduled_publication_once
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    try:
+        with db_session_factory() as db:
+            article = _article(db)
+            article_id = article.id
+            article_title = article.title
+            db.add(SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=True,
+                publication_mode="AUTO_PUBLIC",
+                daily_publication_limit=1,
+            ))
+            db.commit()
+            queue_scheduled_publication_once(
+                db,
+                slot_key="publication:2026-12-30:12:00",
+                scheduled_for=datetime(2026, 12, 30, 12, 0, tzinfo=UTC),
+                now=datetime(2026, 12, 30, 2, 0, tzinfo=UTC),
+            )
+        client.post("/api/v1/worker/tistory/claim-next", json={})
+        monkeypatch.setattr(
+            routes,
+            "verify_publication",
+            lambda url, title: type("Verified", (), {"url": url, "title": title})(),
+        )
+        response = client.post(
+            f"/api/v1/worker/tistory/{article_id}/complete",
+            json={
+                "outcome": "PUBLISHED",
+                "publication_url": "https://blog.tistory.com/24",
+                "published_title": article_title,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "PUBLISHED"
+        with db_session_factory() as db:
+            article = db.get(Article, article_id)
+            assert article.publication_url == "https://blog.tistory.com/24"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_automatic_uncertain_result_is_durable_and_not_requeued(
+    client, db_session_factory, monkeypatch
+):
+    from app.core.config import get_settings
+    from app.services.publishing.automatic import queue_scheduled_publication_once
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    try:
+        with db_session_factory() as db:
+            article = _article(db)
+            article_id = article.id
+            db.add(SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=True,
+                publication_mode="AUTO_PRIVATE",
+                daily_publication_limit=1,
+            ))
+            db.commit()
+            queue_scheduled_publication_once(
+                db,
+                slot_key="publication:2026-12-30:18:00",
+                scheduled_for=datetime(2026, 12, 30, 18, 0, tzinfo=UTC),
+                now=datetime(2026, 12, 30, 3, 0, tzinfo=UTC),
+            )
+        client.post("/api/v1/worker/tistory/claim-next", json={})
+        response = client.post(
+            f"/api/v1/worker/tistory/{article_id}/complete",
+            json={"outcome": "PUBLISH_UNCERTAIN", "details": "confirmation was lost"},
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "PUBLISH_UNCERTAIN"
+        with db_session_factory() as db:
+            assert db.get(Article, article_id).publication_status == "PUBLISH_UNCERTAIN"
+            run = db.scalar(select(ScheduledRun).where(ScheduledRun.task_kind == "publication"))
+            assert run.status == "PUBLISH_UNCERTAIN"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_tistory_status_reports_effective_publication_gate(client, db_session_factory, monkeypatch):
+    from app.core.config import get_settings
+    from app.models.records import SchedulerConfig
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    try:
+        with db_session_factory() as db:
+            db.add(SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=True,
+                publication_mode="AUTO_PRIVATE",
+                publication_times=["10:00"],
+            ))
+            db.commit()
+        response = client.get("/api/v1/admin/tistory/status")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["automatic_publication"] is True
+        assert body["automatic_publication_configured"] is True
+        assert body["automatic_publication_mode"] == "AUTO_PRIVATE"
+        assert body["automatic_publication_host_gate"] is True
+    finally:
+        get_settings.cache_clear()

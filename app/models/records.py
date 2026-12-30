@@ -67,6 +67,9 @@ class SchedulerConfig(Base):
     daily_generation_limit: Mapped[int] = mapped_column(Integer, default=2)
     daily_scheduled_generation_limit: Mapped[int] = mapped_column(Integer, default=1)
     daily_publication_limit: Mapped[int] = mapped_column(Integer, default=1)
+    automatic_publication_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    publication_mode: Mapped[str] = mapped_column(String(24), default="MANUAL")
+    publication_times: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["10:00"])
     discord_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 

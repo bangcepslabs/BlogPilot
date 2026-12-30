@@ -24,6 +24,8 @@ class PublicationStatus(str, enum.Enum):
     PUBLISH_PENDING = "PUBLISH_PENDING"
     PUBLISHING = "PUBLISHING"
     PUBLISHED = "PUBLISHED"
+    PRIVATE_REGISTERED = "PRIVATE_REGISTERED"
+    DRAFT_SAVED = "DRAFT_SAVED"
     PUBLISH_FAILED = "PUBLISH_FAILED"
     PUBLISH_UNCERTAIN = "PUBLISH_UNCERTAIN"
     SIMULATED_PRIVATE_REGISTERED = "SIMULATED_PRIVATE_REGISTERED"
@@ -32,8 +34,14 @@ class PublicationStatus(str, enum.Enum):
 
 class PublicationMode(str, enum.Enum):
     MANUAL = "MANUAL"
+    AUTO_DRAFT = "AUTO_DRAFT"
     AUTO_PRIVATE = "AUTO_PRIVATE"
     AUTO_PUBLIC = "AUTO_PUBLIC"
+
+
+ATTENDED_QUEUE_MARKER = "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish"
+ATTENDED_CLAIMED_MARKER = "PLAYWRIGHT_CLAIMED: no save or publish"
+AUTOMATIC_QUEUE_PREFIX = "AUTO_PUBLICATION_QUEUED:"
 
 
 class PublicationBlocked(ValueError):
@@ -247,6 +255,8 @@ def record_publication_result(
         raise PublicationBlocked("지원하지 않는 발행 상태다.") from exc
     if result not in {
         PublicationStatus.PUBLISHED,
+        PublicationStatus.PRIVATE_REGISTERED,
+        PublicationStatus.DRAFT_SAVED,
         PublicationStatus.PUBLISH_FAILED,
         PublicationStatus.PUBLISH_UNCERTAIN,
     }:
@@ -254,9 +264,12 @@ def record_publication_result(
     current = PublicationStatus(article.publication_status or PublicationStatus.NOT_PUBLISHED.value)
     if current not in {PublicationStatus.PUBLISH_PENDING, PublicationStatus.PUBLISHING, PublicationStatus.PUBLISH_UNCERTAIN}:
         raise PublicationBlocked("진행 중이거나 불명확한 게시 준비만 결과를 기록할 수 있다.")
-    if result == PublicationStatus.PUBLISHED:
+    if result in {PublicationStatus.PUBLISHED, PublicationStatus.PRIVATE_REGISTERED}:
         if not _valid_publication_url(publication_url):
-            raise PublicationBlocked("공개된 게시글의 HTTP(S) URL을 입력해야 한다.")
+            raise PublicationBlocked("티스토리 등록 글의 HTTPS URL을 입력해야 한다.")
+        parsed_url = urlsplit(publication_url)
+        if parsed_url.scheme.lower() != "https" or not (parsed_url.hostname or "").lower().endswith(".tistory.com"):
+            raise PublicationBlocked("티스토리 게시글 URL만 등록할 수 있다.")
         normalized_url = normalize_url(publication_url)
         existing_urls = db.scalars(
             select(Article.publication_url).where(
@@ -278,6 +291,12 @@ def record_publication_result(
             raise PublicationBlocked("이미 완료로 기록된 게시글이다.")
         article.published_title = published_title.strip()[:500]
         article.publication_confirmed_at = datetime.now(UTC)
+    elif result == PublicationStatus.DRAFT_SAVED:
+        if published_title.strip() and published_title.strip().casefold() != article.title.strip().casefold():
+            raise PublicationBlocked("임시저장 확인 제목이 게시글 제목과 일치해야 한다.")
+        article.publication_url = None
+        article.published_title = published_title.strip()[:500] or None
+        article.publication_confirmed_at = datetime.now(UTC)
     else:
         if not details.strip():
             raise PublicationBlocked("실패 또는 결과 불명확의 이유를 기록해야 한다.")
@@ -287,7 +306,11 @@ def record_publication_result(
         article.published_title = None
         article.publication_confirmed_at = None
     article.publication_status = result.value
-    url_detail = f"공개 URL 확인: {publication_url}" if result == PublicationStatus.PUBLISHED else ""
+    url_detail = (
+        f"티스토리 결과 URL 확인: {publication_url}"
+        if result in {PublicationStatus.PUBLISHED, PublicationStatus.PRIVATE_REGISTERED}
+        else ""
+    )
     _append_log(db, article, result, " ".join(part for part in (details.strip(), url_detail) if part))
     return result
 
@@ -326,5 +349,5 @@ def queue_direct_editor_entry(db: Session, article: Article) -> None:
         db,
         article,
         PublicationStatus.PUBLISHING,
-        "PLAYWRIGHT_QUEUED: attended official-editor input only; no save or publish",
+        ATTENDED_QUEUE_MARKER,
     )

@@ -70,6 +70,17 @@ class EditorEntryResult:
     publication_submitted: bool = False
 
 
+@dataclass(frozen=True)
+class PublicationSubmitResult:
+    status: str
+    url: str
+    title: str
+
+
+class PublicationResultUncertain(RuntimeError):
+    """The visible final action may have reached Tistory; never submit it again."""
+
+
 def missing_editor_formatting(expected_html: str, rendered_html: str) -> list[str]:
     """Compare semantic formatting while allowing Tistory's equivalent markup."""
     checks = editor_formatting_diagnostics(expected_html, rendered_html)
@@ -608,3 +619,155 @@ def enter_official_editor(page: Any, payload: PublisherPayloadLike) -> EditorEnt
         category_entered=category_entered,
         tags_entered=tags_entered,
     )
+
+
+def _exact_visible_button(root: Any, label: str, *, timeout: int = 800) -> Any | None:
+    try:
+        button = root.get_by_role("button", name=label, exact=True).first
+        return button if button.is_visible(timeout=timeout) else None
+    except (AttributeError, PlaywrightError):
+        return None
+
+
+def _visible_result_link(page: Any) -> str:
+    try:
+        links = page.locator("a[href]")
+        for index in range(links.count()):
+            link = links.nth(index)
+            if not link.is_visible(timeout=100):
+                continue
+            label = _normalized_plain_text(link.inner_text())
+            href = link.get_attribute("href") or ""
+            parsed = urlsplit(href)
+            if (
+                label in {"글 보기", "게시글 보기", "확인"}
+                and parsed.scheme == "https"
+                and (parsed.hostname or "").lower().endswith(".tistory.com")
+                and "/manage/" not in parsed.path
+            ):
+                return href
+    except PlaywrightError:
+        return ""
+    return ""
+
+
+def _visible_result_title(page: Any) -> str:
+    for selector in ("[data-publication-title]", ".result-title", "h1"):
+        try:
+            locator = page.locator(selector).first
+            if locator.is_visible(timeout=250):
+                value = _normalized_plain_text(locator.inner_text())
+                if value:
+                    return value
+        except PlaywrightError:
+            continue
+    return ""
+
+
+def publish_official_editor(
+    page: Any,
+    payload: Any,
+    mode: Any,
+    *,
+    verify_public: Any | None = None,
+    click_timeout_ms: int = 5_000,
+    result_timeout_seconds: float = 10,
+) -> PublicationSubmitResult:
+    """Submit through visible editor controls only; never retries a final click.
+
+    The function deliberately depends on ordinary accessible buttons and radio
+    labels. If the editor changes or does not expose a verifiable result, it
+    fails closed instead of calling private endpoints or guessing success.
+    """
+    mode_value = getattr(mode, "value", mode)
+    if mode_value not in {"AUTO_DRAFT", "AUTO_PRIVATE", "AUTO_PUBLIC"}:
+        raise ValueError("MANUAL mode does not submit the editor")
+    if is_login_or_challenge(page):
+        raise TistorySessionRequired("Tistory login or account verification must be completed manually")
+
+    if mode_value == "AUTO_DRAFT":
+        button = _exact_visible_button(page, "임시저장")
+        if button is None:
+            raise TistoryEditorChanged("The visible temporary-save control was not found")
+        try:
+            button.click(timeout=click_timeout_ms)
+        except PlaywrightError as exc:
+            raise PublicationResultUncertain("임시저장 결과가 불명확하다. 다시 누르지 않는다.") from exc
+        deadline = time.monotonic() + result_timeout_seconds
+        while time.monotonic() < deadline:
+            try:
+                if page.get_by_text(re.compile(r"임시저장.*(?:완료|되었습니다|저장)")).first.is_visible(timeout=250):
+                    return PublicationSubmitResult("DRAFT_SAVED", "", payload.title)
+            except PlaywrightError:
+                pass
+            page.wait_for_timeout(100)
+        raise PublicationResultUncertain("임시저장 성공 표시를 확인하지 못했다. 다시 저장하지 않는다.")
+
+    complete = _exact_visible_button(page, "완료")
+    if complete is None:
+        raise TistoryEditorChanged("The visible editor completion control was not found")
+    try:
+        complete.click(timeout=click_timeout_ms)
+        dialog = page.get_by_role("dialog").first
+        dialog.wait_for(state="visible", timeout=3_000)
+    except PlaywrightError as exc:
+        raise TistoryEditorChanged("The publication settings dialog did not open") from exc
+
+    expected_visibility = "공개" if mode_value == "AUTO_PUBLIC" else "비공개"
+    try:
+        choice = dialog.get_by_label(expected_visibility, exact=True).first
+        if choice.count() == 0:
+            choice = dialog.get_by_text(expected_visibility, exact=True).first
+        choice.click(timeout=click_timeout_ms)
+        radio = dialog.locator(f'input[type="radio"][value="{("public" if mode_value == "AUTO_PUBLIC" else "private")}"]').first
+        if radio.count() and not radio.is_checked():
+            raise TistoryEditorChanged("The selected publication visibility did not match the requested mode")
+    except TistoryEditorChanged:
+        raise
+    except PlaywrightError as exc:
+        raise TistoryEditorChanged("The requested publication visibility was unavailable") from exc
+
+    submit = _exact_visible_button(dialog, "발행")
+    if submit is None:
+        raise TistoryEditorChanged("The visible final publication control was not found")
+    try:
+        submit.click(timeout=click_timeout_ms)
+    except PlaywrightError as exc:
+        raise PublicationResultUncertain("최종 발행 동작 결과가 불명확하다. 다시 누르지 않는다.") from exc
+
+    deadline = time.monotonic() + result_timeout_seconds
+    confirmation = False
+    while time.monotonic() < deadline:
+        if is_login_or_challenge(page):
+            raise PublicationResultUncertain("최종 발행 이후 인증 화면으로 이동했다. 결과를 수동 확인한다.")
+        try:
+            confirmation = page.get_by_text(
+                re.compile(r"(?:발행|등록).*(?:완료|성공|되었습니다)"), exact=False
+            ).first.is_visible(timeout=250)
+        except PlaywrightError:
+            confirmation = False
+        if confirmation:
+            break
+        page.wait_for_timeout(100)
+    if not confirmation:
+        raise PublicationResultUncertain("최종 발행 결과 표시를 확인하지 못했다. 다시 발행하지 않는다.")
+
+    title = _visible_result_title(page)
+    url = _visible_result_link(page)
+    if title and _normalized_plain_text(title) != _normalized_plain_text(payload.title):
+        raise PublicationResultUncertain("발행 완료 화면의 제목이 원고와 다르다.")
+    if not url or not title:
+        raise PublicationResultUncertain("발행 결과의 URL 또는 제목을 확인하지 못했다.")
+    if mode_value == "AUTO_PUBLIC":
+        if verify_public is None:
+            raise PublicationResultUncertain("공개 페이지 검증기가 없어 발행 성공으로 기록하지 않는다.")
+        try:
+            verified = verify_public(url, payload.title)
+        except Exception as exc:
+            raise PublicationResultUncertain("공개 URL 검증에 실패했다. 자동 재발행하지 않는다.") from exc
+        url = getattr(verified, "url", verified[0] if isinstance(verified, tuple) else "")
+        title = getattr(verified, "title", verified[1] if isinstance(verified, tuple) else "")
+        if _normalized_plain_text(title) != _normalized_plain_text(payload.title):
+            raise PublicationResultUncertain("공개 페이지 제목이 원고와 일치하지 않는다.")
+        return PublicationSubmitResult("PUBLISHED", url, title)
+    return PublicationSubmitResult("PRIVATE_REGISTERED", url, title)

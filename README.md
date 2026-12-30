@@ -95,7 +95,7 @@ For attended setup or recovery, install Node.js/npm and the official [Codex CLI]
 
 Docker binds to `127.0.0.1`; do not expose it outside localhost. The `scripts/run_codex_job.py` host-to-container bridge is a manual, one-time job handoff and does not mount the Docker socket or copy Codex credentials into the container.
 
-Tistory's Open API posting was discontinued. The optional [host Publisher](docs/TISTORY_PUBLISHER_WORKER.md) can enter a queued article in the official editor UI, but it does not save or publish. Tistory's current policy does not establish that Playwright editor automation is permitted; the tool remains opt-in, one-at-a-time, and stops on login/challenge. A user must review and save/publish in Tistory. See [Tistory publishing guide](docs/TISTORY_PUBLISHING.md) and the [Phase 12 report](docs/PHASE_12_REPORT.md).
+Tistory's Open API posting was discontinued. The isolated Playwright host worker retains attended editor entry and adds default-off scheduled `AUTO_DRAFT`, `AUTO_PRIVATE`, and `AUTO_PUBLIC` modes through visible editor controls. Automatic modes require both the administrator scheduler switch and protected host `AUTO_PUBLISH=true` gate. Fixture tests cover submits and result persistence; actual Tistory UI compatibility and policy permission remain unverified. Keep the host gate off until confirmed. See the Publisher guides and [final automation report](docs/FINAL_AUTOMATION_REPORT.md).
 
 For the implementation status and Phase 4 verification results, see the [Development handoff](docs/DEVELOPMENT_HANDOFF.md) and [Phase 4 report](docs/PHASE_4_REPORT.md).
 
@@ -149,7 +149,7 @@ Approved articles can be prepared for Tistory after an administrator records a s
 
 ## Phase 8-2 — attended Tistory editor worker
 
-An optional Python Playwright host worker enters one approved, fact-checked article into the official Tistory editor using an isolated persistent Chromium profile. Windows is the attended setup path; Ubuntu Xvfb operation is documented as preparation only. The worker uses a loopback authenticated API, never stores a Kakao password, and stops claiming work during authentication challenges. It does not save a draft or publish. Per-blog category mappings must match an existing Tistory category; tags are committed with the editor's comma action and verified from visible tag chips. Publication settings remain manual. A single SQLite worker state prevents concurrent or duplicate claims, and uncertain attempts are not replayed. The Tistory and Daum policies checked here do not explicitly establish whether Playwright is permitted, so policy permission and actual account/editor compatibility remain to be verified. See [Publisher worker guide](docs/TISTORY_PUBLISHER_WORKER.md) and [Phase 8-2 report](docs/PHASE_8_2_REPORT.md).
+The isolated Playwright host worker can enter an approved article into the official Tistory editor. A separate administrator-controlled publication schedule can opt into draft save, private registration, or public publication through visible editor controls. Both the persisted scheduler switch and the host `AUTO_PUBLISH=true` gate must be enabled; both default off. It verifies the editor fields before the one-shot submit and records public success only after URL/title verification. A missed or ambiguous result is never retried. Actual Tistory UI compatibility and permission for unattended Playwright use remain unverified; the feature is not enabled by default. See the Publisher guides and final report.
 
 The follow-up keeps `run-once` and adds an opt-in `--watch` mode (`BLOGPILOT_TISTORY_WATCH_ENABLED=1`) that reuses one persistent browser context and polls every 10 seconds. Admin pause/resume and heartbeat state are persisted; expired login stops claims as `AUTH_REQUIRED`. A non-empty unsaved editor blocks the next claim. Ubuntu setup uses a separate `blogpilot-publisher` account, Python environment, fixed Xvfb display, and systemd service with `Restart=no`; VNC access is limited to localhost over an SSH tunnel. Neither automatic publication nor Ubuntu deployment is enabled by this source change.
 
@@ -185,7 +185,7 @@ Phase 13 브랜치에서는 기존 APScheduler, Codex 호스트 Worker, 자동 �
 - 예약 생성은 Asia/Seoul 슬롯마다 최근 72시간의 중복 없는 적격 소재를 찾는다. 적격 소재가 없으면 `SKIPPED_NO_CANDIDATE`로 끝나며 생성 요청과 Codex 호출은 만들지 않는다.
 - 예약 생성 기본은 꺼져 있다. 활성화하려면 관리자 화면에서 생성 일정을 켜고 계정 사용 범위 확인을 기록하고, 승인된 생성 큐와 호스트 `blogpilot-worker.service`를 활성 상태로 둔다.
 - 자동 승인은 `scheduler_config`에 저장되는 관리자 설정이며 기본값은 꺼짐이다. 구형 DB의 `AUTO_APPROVAL_ENABLED`는 최초 설정 초기화 때만 호환 입력으로 사용한다. 자동 검증은 관리자 원문 대조를 대신하지 않는다.
-- Publisher 자동 큐와 전체 자동화 중지는 `/operations`에서 저장할 수 있다. Publisher 큐는 관리자 확인이 필요한 에디터 입력 작업만 연결하며 공개 발행하지 않는다.
+- Publisher automation is configured in `/operations`. Manual editor entry and opt-in draft/private/public modes are available; automatic modes require both the persisted admin setting and host `AUTO_PUBLISH=true`, which default off.
 - ChatGPT 인증 오류, 사용 한도, 불명확한 Worker 오류 및 콘텐츠 검증 실패는 중단한다. 작업 요청과 소재 재사용은 중복 차단되며 실패 요청은 자동 재시도하지 않는다.
 - 하루 예약 생성 1건, 전체 Codex 생성 2건, 동시 실행 1건 한도를 유지한다. 공개 발행 자동화는 비활성화 상태다.
 
@@ -213,7 +213,7 @@ Security checks for this follow-up passed: Linux-native Ruff including EXE002, b
 
 ## Current full-automation controls
 
-The final-integration branch adds persistent administrator controls for conservative automatic approval, attended Publisher queueing, global pause, source score/age, KST daily caps, and opt-in Discord event alerts. Run the new Alembic head before using this code; the migration is additive and has isolated SQLite coverage, but this branch has not been applied to NAS. Automatic approval and alerts default off. Public Tistory publication remains disabled and no code path reports a simulated result as a live publication.
+The final-integration branch stores administrator-controlled automatic publication mode and times alongside the existing controls. The additive migration must be applied before using this code. Automatic publication defaults off and also requires the host `AUTO_PUBLISH=true` master gate. Fixture coverage exercises visible editor submission and result recording, but actual Tistory editor compatibility and policy permission remain unverified. Public automatic publication should remain off until those are confirmed.
 
 The operations page can check the latest GitHub stable release, resolve its immutable tag SHA, and show whether all GitHub checks completed successfully. An administrator can record approval for that exact tag/SHA; the host deployment script requires the matching approval and CI status before it proceeds. The application does not deploy itself, receive Docker access, or get sudo privileges. Optional scheduled auto-update is not implemented. The read-only HomePilot endpoint is `GET /api/v1/monitoring/homepilot` and requires a separately configured `HOMEPILOT_STATUS_TOKEN` (at least 32 random characters); it omits event details, article text, prompts, credentials, and profile paths.
 

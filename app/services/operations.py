@@ -88,9 +88,14 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         )
         or 0,
         "succeeded": db.scalar(
-            select(func.count(GenerationJob.id)).where(GenerationJob.status == "REVIEW_PENDING")
+            select(func.count(GenerationJob.id)).where(
+                GenerationJob.status.in_(["SUCCEEDED", "REVIEW_PENDING"])
+            )
         )
         or 0,
+        "review_pending": db.scalar(
+            select(func.count(GenerationJob.id)).where(GenerationJob.status == "REVIEW_PENDING")
+        ) or 0,
         "failed": db.scalar(
             select(func.count(GenerationJob.id)).where(
                 GenerationJob.status.in_(["FAILED_NO_RETRY", "REVIEW_REQUIRED"])
@@ -105,6 +110,9 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         .limit(1)
     )
     from app.models.records import OperationalEvent
+    from app.services.publishing.automatic import automatic_publication_available
+
+    auto_publication_available = automatic_publication_available(config)
     latest_backup_success = db.scalar(select(OperationalEvent).where(
         OperationalEvent.kind == "BACKUP_SUCCEEDED"
     ).order_by(OperationalEvent.occurred_at.desc()).limit(1))
@@ -149,6 +157,21 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "daily_generation_limit": min(2, config.daily_generation_limit),
         "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
         "daily_publication_limit": min(1, config.daily_publication_limit),
+        "automatic_publication_configured": config.automatic_publication_enabled,
+        "automatic_publication_enabled": auto_publication_available,
+        "publication_mode": config.publication_mode,
+        "publication_times": list(config.publication_times),
+        "publication_schedule_state": (
+            "SCHEDULED" if scheduler_running and auto_publication_available
+            else "CONFIGURED_SCHEDULER_STOPPED" if auto_publication_available
+            else "HOST_GATE_DISABLED" if config.automatic_publication_enabled and config.publication_mode != "MANUAL"
+            else "DISABLED"
+        ),
+        "next_publication_at": _kst_iso(next_collection_time(
+            list(config.publication_times),
+            now=current,
+            enabled=scheduler_running and auto_publication_available,
+        )),
         "minimum_recommendation_score": config.minimum_recommendation_score,
         "source_max_age_hours": config.source_max_age_hours,
         "ai_generation_schedule_enabled": config.ai_generation_enabled and config.ai_generation_support_confirmed,
@@ -156,7 +179,7 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "discord_notifications_enabled": config.discord_notifications_enabled,
         "discord_webhook_configured": webhook_configured(get_settings().discord_webhook_url),
         "automatic_publisher_queue_enabled": config.publisher_auto_queue_enabled,
-        "automatic_publication_enabled": False,
+        "automatic_publication": auto_publication_available,
         "generation_schedule_state": (
             "SCHEDULED" if (
                 scheduler_running
@@ -203,7 +226,6 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
                 PublicationLog.outcome.in_(["PUBLISH_FAILED", "PUBLISH_UNCERTAIN"])
             )
         )),
-        "automatic_publication": False,
         "automation_paused": config.automation_paused,
         "backup_last_success_at": _kst_iso(latest_backup_success.occurred_at) if latest_backup_success else None,
         "backup_last_failure_at": _kst_iso(latest_backup_failure.occurred_at) if latest_backup_failure else None,
