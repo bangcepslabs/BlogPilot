@@ -25,6 +25,8 @@
 6. Docker build 실패를 주입해 이전 앱 이미지와 Git SHA 복구, DB 보존 및 자동화 복구를 확인했다.
 7. 응답하지 않는 health URL을 주입해 health check 실패 후 이전 이미지와 Git SHA 복구 및 worker/publisher 재시작을 확인했다.
 
+긴 health-failure 시도를 사용하던 별도 실행에서는 Windows/WSL 명령 세션이 끊겼다. 이때 app 프로세스는 새 fixture 이미지 상태로 남았고, DB revision은 그대로였으며, 자동화는 pause, worker와 publisher는 정지 상태였다. DB를 건드리지 않고 격리된 rollback 이미지와 Git SHA를 수동 복원한 후 서비스를 재개했다. 따라서 catch 불가능한 프로세스 강제 종료(SIGKILL/세션 강제 종료)는 자동 이미지 rollback이 보장되지 않으며, 안전 정지와 운영자 복구가 필요하다. 정상 TERM/스크립트 오류 경로의 자동 rollback과는 구분한다.
+
 실패 케이스에서도 DB 파일을 자동 복원하거나 덮어쓰지 않았다. 백업 실패와 build 실패는 배포 차단/rollback을, health 실패는 앱 이미지 rollback을 유발했다. 이 테스트의 v0.4.4–v0.4.6 태그와 SHA는 임시 저장소 안에서만 생성한 fixture이며 GitHub 릴리스/CI 검증을 대체하지 않는다.
 
 ## 구현 및 검증 상태
