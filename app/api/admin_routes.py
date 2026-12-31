@@ -4,6 +4,7 @@ import html
 import json
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -1127,6 +1128,13 @@ def tistory_worker_complete(
             raise HTTPException(status_code=422, detail="Unsupported automatic publication result.")
         publication_url = str(data.get("publication_url", ""))[:2000]
         published_title = str(data.get("published_title", ""))[:500]
+        tistory_post_id = str(data.get("tistory_post_id", ""))[:30]
+        if tistory_post_id and (
+            not tistory_post_id.isascii() or not tistory_post_id.isdigit()
+        ):
+            raise HTTPException(status_code=422, detail="Invalid Tistory post ID.")
+        if tistory_post_id:
+            details = f"{details} TISTORY_POST_ID:{tistory_post_id}".strip()[:1000]
         draft_id = str(data.get("draft_id", ""))[:64]
         if outcome == "DRAFT_SAVED":
             article.publisher_draft_id = (
@@ -1208,14 +1216,73 @@ def save_tistory_result(
     outcome: Annotated[str, Form()],
     publication_url: Annotated[str, Form(max_length=2000)] = "",
     details: Annotated[str, Form(max_length=1000)] = "",
+    tistory_post_id: Annotated[str, Form(max_length=30)] = "",
     db: Session = Depends(get_db),  # noqa: B008
 ):
     article = _get_article(db, article_id)
     published_title = ""
     try:
+        tistory_post_id = tistory_post_id.strip()
+        if tistory_post_id and (
+            not tistory_post_id.isascii() or not tistory_post_id.isdigit()
+        ):
+            raise PublicationBlocked("티스토리 관리 글 ID는 숫자만 입력한다.")
+        if not tistory_post_id and outcome == PublicationStatus.PRIVATE_REGISTERED.value:
+            tail = urlsplit(publication_url).path.rstrip("/").rsplit("/", 1)[-1]
+            if tail.isascii() and tail.isdigit() and len(tail) <= 30:
+                tistory_post_id = tail
+        if tistory_post_id:
+            details = f"{details} TISTORY_POST_ID:{tistory_post_id}".strip()[:1000]
+        if outcome in {
+            PublicationStatus.PUBLISHED.value,
+            PublicationStatus.PRIVATE_REGISTERED.value,
+        }:
+            claimed_mode = ""
+            if article.publication_status == PublicationStatus.PUBLISH_UNCERTAIN.value:
+                claimed_log = db.scalar(
+                    select(PublicationLog)
+                    .where(
+                        PublicationLog.article_id == article_id,
+                        PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+                        or_(
+                            PublicationLog.details.like("AUTO_PUBLICATION_CLAIMED:%"),
+                            PublicationLog.details.like("AUTO_PUBLICATION_SUBMIT_INTENT:%"),
+                        ),
+                    )
+                    .order_by(PublicationLog.id.desc())
+                    .limit(1)
+                )
+                claimed_mode = claimed_log.details.partition(":")[2] if claimed_log else ""
+                if not claimed_mode:
+                    publication_runs = list(
+                        db.scalars(
+                            select(ScheduledRun)
+                            .where(ScheduledRun.task_kind == "publication")
+                            .order_by(ScheduledRun.id.desc())
+                            .limit(100)
+                        )
+                    )
+                    for run in publication_runs:
+                        try:
+                            run_result = json.loads(run.result_summary or "{}")
+                        except (TypeError, ValueError):
+                            continue
+                        if run_result.get("article_id") == article_id:
+                            claimed_mode = str(run_result.get("mode", ""))
+                            break
+            expected_mode = {
+                PublicationStatus.PUBLISHED.value: "AUTO_PUBLIC",
+                PublicationStatus.PRIVATE_REGISTERED.value: "AUTO_PRIVATE",
+            }[outcome]
+            if claimed_mode and claimed_mode != expected_mode:
+                raise PublicationBlocked("관리 글 목록의 공개 범위가 기존 발행 작업 모드와 다르다.")
         if outcome == PublicationStatus.PUBLISHED.value:
             verified = verify_publication(publication_url, article.title)
             publication_url, published_title = verified.url, verified.title
+        elif outcome == PublicationStatus.PRIVATE_REGISTERED.value:
+            # This is an administrator's explicit confirmation from the Tistory
+            # management list; a private URL cannot be verified anonymously.
+            published_title = article.title
         record_publication_result(
             db, article, outcome=outcome, publication_url=publication_url,
             published_title=published_title, details=details
@@ -1232,6 +1299,37 @@ def save_tistory_result(
         .values(details="PLAYWRIGHT_RESOLVED_BY_ADMIN")
     )
     _history(db, article, f"TISTORY_{outcome}")
+    if outcome in {
+        PublicationStatus.PUBLISHED.value,
+        PublicationStatus.PRIVATE_REGISTERED.value,
+        PublicationStatus.PUBLISH_FAILED.value,
+    }:
+        runs = list(
+            db.scalars(
+                select(ScheduledRun)
+                .where(ScheduledRun.task_kind == "publication")
+                .order_by(ScheduledRun.id.desc())
+                .limit(100)
+            )
+        )
+        for run in runs:
+            try:
+                summary = json.loads(run.result_summary or "{}")
+            except (TypeError, ValueError):
+                continue
+            if summary.get("article_id") != article_id or run.status != "PUBLISH_UNCERTAIN":
+                continue
+            run.status = "SUCCEEDED" if outcome in {
+                PublicationStatus.PUBLISHED.value,
+                PublicationStatus.PRIVATE_REGISTERED.value,
+            } else "FAILED_NO_RETRY"
+            run.error_message = "" if run.status == "SUCCEEDED" else details[:120]
+            run.finished_at = datetime.now(UTC)
+            summary["confirmed_outcome"] = outcome
+            summary["publication_url"] = publication_url if run.status == "SUCCEEDED" else ""
+            summary["confirmation_source"] = "ADMIN_TISTORY_MANAGEMENT_LIST"
+            run.result_summary = json.dumps(summary, ensure_ascii=False)
+            break
     db.flush()
     publication_log = db.scalar(
         select(PublicationLog)
@@ -1243,7 +1341,10 @@ def save_tistory_result(
         db,
         event_key=f"publication-result:{publication_log.id if publication_log else article.id}:{outcome}",
         kind=f"PUBLICATION_{outcome}",
-        severity="INFO" if outcome == PublicationStatus.PUBLISHED.value else "ERROR",
+        severity="INFO" if outcome in {
+            PublicationStatus.PUBLISHED.value,
+            PublicationStatus.PRIVATE_REGISTERED.value,
+        } else "ERROR",
         related_job_id=article.id,
         details=f"publication outcome={outcome}",
     )

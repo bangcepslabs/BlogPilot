@@ -73,6 +73,66 @@ def test_visible_editor_publication_submits_once_and_verifies_mode(
     assert page.evaluate("window.submissionCount()") == 1
 
 
+def test_private_publication_accepts_exact_private_management_row_and_canonical_url(page):
+    page.set_content(
+        """<main><button>완료</button>
+        <section role="dialog" hidden>
+          <label><input type="radio" name="visibility" value="private">비공개</label>
+          <input id="post-url" value="https://bangceps.tistory.com/entry/fastapi-official-features">
+          <button>비공개 발행</button>
+        </section>
+        <div id="posts" hidden>
+          <div class="post-row" style="display:block" data-post-id="57">
+            <a href="https://bangceps.tistory.com/entry/fastapi-official-features">FastAPI features documented by the official project</a>
+            <select><option>공개</option><option selected>비공개</option></select>
+          </div>
+        </div>
+        <script>
+        document.querySelector('main > button').onclick=()=>document.querySelector('[role=dialog]').hidden=false;
+        document.querySelector('[role=dialog] button').onclick=()=>{
+          document.querySelector('[role=dialog]').hidden=true;
+          document.querySelector('#posts').hidden=false;
+        };
+        </script></main>"""
+    )
+    payload = type("Payload", (), {
+        "title": "FastAPI features documented by the official project"
+    })()
+
+    result = publish_official_editor(page, payload, PublicationMode.AUTO_PRIVATE)
+
+    assert result.status == "PRIVATE_REGISTERED"
+    assert result.title == payload.title
+    assert result.url == "https://bangceps.tistory.com/entry/fastapi-official-features"
+    assert result.tistory_post_id == "57"
+
+
+def test_private_result_does_not_accept_a_public_management_row(page):
+    page.set_content(
+        """<main><button>완료</button>
+        <section role="dialog" hidden>
+          <label><input type="radio" name="visibility" value="private">비공개</label>
+          <input value="https://bangceps.tistory.com/entry/fastapi-official-features">
+          <button>비공개 발행</button>
+        </section>
+        <div id="posts" hidden><div class="post-row" style="display:block">
+          <a href="https://bangceps.tistory.com/entry/fastapi-official-features">FastAPI features documented by the official project</a>
+          <select><option selected>공개</option><option>비공개</option></select>
+        </div></div>
+        <script>
+        document.querySelector('main > button').onclick=()=>document.querySelector('[role=dialog]').hidden=false;
+        document.querySelector('[role=dialog] button').onclick=()=>{
+          document.querySelector('[role=dialog]').hidden=true;document.querySelector('#posts').hidden=false;
+        };</script></main>"""
+    )
+    payload = type("Payload", (), {
+        "title": "FastAPI features documented by the official project"
+    })()
+
+    with pytest.raises(PublicationResultUncertain):
+        publish_official_editor(page, payload, PublicationMode.AUTO_PRIVATE, result_timeout_seconds=0.3)
+
+
 def test_draft_mode_uses_draft_action_without_publication_submit(page):
     page.set_content(
         """<main><button id="draft">\uC784\uC2DC\uC800\uC7A5</button>

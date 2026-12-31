@@ -87,6 +87,7 @@ class PublicationSubmitResult:
     url: str
     title: str
     draft_id: str = ""
+    tistory_post_id: str = ""
 
 
 def _visible_editor_draft_id(page: Any) -> str:
@@ -318,6 +319,11 @@ DEFAULT_TISTORY_CATEGORY_ALIASES = {
     "linux": "리눅스",
     "ubuntu": "리눅스",
     "devops": "서버 인프라",
+    "development": "서버 인프라",
+    "backend": "서버 인프라",
+    "infrastructure": "서버 인프라",
+    "server infrastructure": "서버 인프라",
+    "server-infrastructure": "서버 인프라",
     "docker": "가상화",
     "container": "가상화",
     "containers": "가상화",
@@ -721,6 +727,98 @@ def _visible_result_title(page: Any) -> str:
     return ""
 
 
+def _valid_tistory_post_url(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return bool(
+        parsed.scheme == "https"
+        and (host == "tistory.com" or host.endswith(".tistory.com"))
+        and parsed.path.strip("/")
+        and "/manage/" not in parsed.path.lower()
+        and not parsed.username
+        and not parsed.password
+    )
+
+
+def _dialog_post_url(dialog: Any) -> str:
+    """Read the canonical URL shown by Tistory before the final submit."""
+    try:
+        values = dialog.evaluate(
+            """root => {
+              const values = [];
+              for (const el of root.querySelectorAll('input,textarea,a[href],[data-url],[data-permalink]')) {
+                values.push(el.value || el.getAttribute('href') || el.getAttribute('data-url') ||
+                  el.getAttribute('data-permalink') || el.textContent || '');
+              }
+              values.push(root.innerText || '');
+              return values;
+            }"""
+        )
+    except PlaywrightError:
+        return ""
+    for value in values if isinstance(values, list) else []:
+        for candidate in re.findall(r"https://[^\s\"'<>]+", str(value)):
+            candidate = candidate.rstrip(".,)]")
+            if _valid_tistory_post_url(candidate):
+                return candidate
+    return ""
+
+
+def _managed_post_result(page: Any, expected_title: str) -> dict[str, Any] | None:
+    """Read a matching post row from Tistory's visible management list.
+
+    The result is accepted only when an exact title and visibility are visible
+    in the same small row/container. It never infers a URL from a title or ID.
+    """
+    try:
+        result = page.evaluate(
+            """expectedTitle => {
+              const norm = value => (value || '').normalize('NFC').replace(/\\s+/g, ' ').trim();
+              const visible = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+              const matches = [...document.querySelectorAll('a,button,span,strong,div,p,h1,h2,h3')]
+                .filter(el => visible(el) && norm(el.innerText || el.textContent) === norm(expectedTitle));
+              for (const title of matches) {
+                for (let row = title, depth = 0; row && depth < 8; row = row.parentElement, depth++) {
+                  const text = norm(row.innerText || row.textContent);
+                  if (!text.includes(norm(expectedTitle))) continue;
+                  const selected = [...row.querySelectorAll('select')]
+                    .map(el => norm(el.selectedOptions?.[0]?.textContent || el.value));
+                  const controls = [...row.querySelectorAll('[aria-label],[title],button')].filter(visible)
+                    .map(el => norm(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText));
+                  const privateSelected = selected.length
+                    ? selected.some(value => value === '비공개' || value === 'private')
+                    : controls.some(value => value === '비공개' || value === '비공개로 변경') ||
+                      /(?:^| )비공개(?: |$)/.test(text);
+                  const publicSelected = selected.length
+                    ? selected.some(value => value === '공개' || value === 'public')
+                    : controls.some(value => value === '공개' || value === '공개로 변경') ||
+                      /(?:^| )공개(?: |$)/.test(text);
+                  const links = [...row.querySelectorAll('a[href]')].filter(visible).map(el => el.href);
+                  const attrs = [row.getAttribute('data-url'), row.getAttribute('data-permalink'),
+                    row.getAttribute('data-post-url')].filter(Boolean);
+                  const validLink = [...links, ...attrs].find(href => {
+                    try { const url = new URL(href, location.href);
+                      return url.protocol === 'https:' && /(^|\\.)tistory\\.com$/i.test(url.hostname) &&
+                        !url.pathname.toLowerCase().includes('/manage/');
+                    } catch { return false; }
+                  }) || '';
+                  if (depth >= 1 && (privateSelected || publicSelected))
+                    return {title: norm(expectedTitle), privateSelected, publicSelected, url: validLink,
+                      postId: row.getAttribute('data-post-id') || row.getAttribute('data-id') || ''};
+                }
+              }
+              return null;
+            }""",
+            expected_title,
+        )
+    except PlaywrightError:
+        return None
+    return result if isinstance(result, dict) else None
+
+
 def publish_official_editor(
     page: Any,
     payload: Any,
@@ -776,6 +874,7 @@ def publish_official_editor(
         raise TistoryEditorChanged("The publication settings dialog did not open") from exc
 
     expected_visibility = "공개" if mode_value == "AUTO_PUBLIC" else "비공개"
+    canonical_dialog_url = _dialog_post_url(dialog)
     try:
         choice = dialog.get_by_label(expected_visibility, exact=True).first
         if choice.count() == 0:
@@ -810,9 +909,17 @@ def publish_official_editor(
 
     deadline = time.monotonic() + result_timeout_seconds
     confirmation = False
+    managed_result = None
     while time.monotonic() < deadline:
         if is_login_or_challenge(page):
             raise PublicationResultUncertain("최종 발행 이후 인증 화면으로 이동했다. 결과를 수동 확인한다.")
+        managed_result = _managed_post_result(page, payload.title)
+        if managed_result is not None:
+            expected_private = mode_value == "AUTO_PRIVATE"
+            selected = managed_result["privateSelected"] if expected_private else managed_result["publicSelected"]
+            if selected:
+                confirmation = True
+                break
         try:
             confirmation = page.get_by_text(
                 re.compile(r"(?:발행|등록).*(?:완료|성공|되었습니다)"), exact=False
@@ -827,6 +934,11 @@ def publish_official_editor(
 
     title = _visible_result_title(page)
     url = _visible_result_link(page)
+    if managed_result is not None:
+        title = managed_result.get("title", title)
+        url = managed_result.get("url", "") or url
+    if not url:
+        url = canonical_dialog_url
     if mode_value == "AUTO_PUBLIC":
         if verify_public is None:
             raise PublicationResultUncertain("공개 페이지 검증기가 없어 발행 성공으로 기록하지 않는다.")
@@ -843,4 +955,7 @@ def publish_official_editor(
         raise PublicationResultUncertain("발행 완료 화면의 제목이 원고와 다르다.")
     if not url or not title:
         raise PublicationResultUncertain("발행 결과의 URL 또는 제목을 확인하지 못했다.")
-    return PublicationSubmitResult("PRIVATE_REGISTERED", url, title)
+    post_id = managed_result.get("postId", "") if managed_result else ""
+    if not re.fullmatch(r"\d{1,30}", str(post_id)):
+        post_id = ""
+    return PublicationSubmitResult("PRIVATE_REGISTERED", url, title, tistory_post_id=post_id)

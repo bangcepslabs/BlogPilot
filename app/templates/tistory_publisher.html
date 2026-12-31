@@ -76,6 +76,12 @@
       <div class="col-md-8"><label class="form-label" for="publication-url">실제 공개 게시글 URL</label><input class="form-control" id="publication-url" name="publication_url" type="url" maxlength="2000" placeholder="https://블로그.tistory.com/글번호" required></div>
       <div class="col-md-4"><button class="btn btn-success w-100" onclick="return confirm('공개된 게시글과 URL을 직접 확인했습니까?')">공개 확인 완료 기록</button></div>
     </form>
+    <form method="post" action="/articles/{{ article.id }}/tistory/result" class="row g-2 align-items-end mb-3">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PRIVATE_REGISTERED">
+      <div class="col-md-8"><label class="form-label" for="private-publication-url">실제 비공개 게시글 URL</label><input class="form-control" id="private-publication-url" name="publication_url" type="url" maxlength="2000" placeholder="https://블로그.tistory.com/글주소" required></div>
+      <div class="col-md-4"><label class="form-label" for="private-post-id">관리 글 ID</label><input class="form-control" id="private-post-id" name="tistory_post_id" inputmode="numeric" pattern="[0-9]+" maxlength="30"></div>
+      <div class="col-12"><button class="btn btn-outline-success" onclick="return confirm('티스토리 관리 글 목록에서 같은 제목, URL과 비공개 상태를 확인했습니까?')">비공개 등록 확인</button></div>
+    </form>
     <div class="row g-3">
       <form method="post" action="/articles/{{ article.id }}/tistory/result" class="col-md-6">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISH_FAILED">
@@ -92,7 +98,8 @@
   {% elif status == 'PUBLISH_UNCERTAIN' %}
   <section class="alert alert-warning"><h2 class="h5">발행 결과를 먼저 확인한다</h2><p>이 상태에서는 본문을 다시 복사하지 않는다. 공식 페이지를 열어 게시글 목록에서 제목을 검색하고 결과를 확인한다.</p><a class="btn btn-outline-dark" href="https://www.tistory.com/" target="_blank" rel="noopener noreferrer">티스토리 공식 페이지 열기</a></section>
   <section class="card"><div class="card-body"><h2 class="h5">확인 결과 기록</h2>
-    <form method="post" action="/articles/{{ article.id }}/tistory/result" class="row g-2 mb-3"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISHED"><div class="col-md-8"><label class="form-label" for="resolved-url">공개 URL</label><input class="form-control" id="resolved-url" name="publication_url" type="url" maxlength="2000" required></div><div class="col-md-4"><button class="btn btn-success w-100">공개 글 확인</button></div></form>
+    <form method="post" action="/articles/{{ article.id }}/tistory/result" class="row g-2 mb-3"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISHED"><div class="col-md-8"><label class="form-label" for="resolved-url">공개 URL</label><input class="form-control" id="resolved-url" name="publication_url" type="url" maxlength="2000" required></div><div class="col-md-4"><button class="btn btn-success w-100" onclick="return confirm('공개 글의 제목과 URL을 관리 화면 또는 공개 페이지에서 확인했습니까?')">공개 글 확인</button></div></form>
+    <form method="post" action="/articles/{{ article.id }}/tistory/result" class="row g-2 mb-3"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PRIVATE_REGISTERED"><div class="col-md-7"><label class="form-label" for="resolved-private-url">비공개 URL</label><input class="form-control" id="resolved-private-url" name="publication_url" type="url" maxlength="2000" required></div><div class="col-md-3"><label class="form-label" for="resolved-private-id">관리 글 ID</label><input class="form-control" id="resolved-private-id" name="tistory_post_id" inputmode="numeric" pattern="[0-9]+" maxlength="30"></div><div class="col-md-2"><button class="btn btn-outline-success w-100" onclick="return confirm('관리 글 목록에서 같은 제목의 URL과 비공개 상태를 확인했습니까?')">비공개 등록 확인</button></div></form>
     <form method="post" action="/articles/{{ article.id }}/tistory/result"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="outcome" value="PUBLISH_FAILED"><label class="form-label" for="resolved-failure">공개 글이 없음을 확인한 근거</label><textarea class="form-control" id="resolved-failure" name="details" maxlength="1000" required></textarea><button class="btn btn-outline-danger mt-2">미발행 확인</button></form>
   </div></section>
   {% elif status == 'PUBLISHING' %}

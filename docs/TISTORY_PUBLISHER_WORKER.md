@@ -106,6 +106,10 @@ The operator reports Chromium Sandbox started successfully, with renderer `NoNew
 - `PUBLISH_UNCERTAIN`: editor input began but the outcome could not be verified. Do not queue it again before inspecting the official editor and post list.
 - `PUBLISHED`: only after a verified public URL/title result; manual verification or the explicitly enabled automatic public path records it. Draft/private outcomes use their separate states.
 
+For automatic private publication, the worker now accepts an exact-title row from the visible Tistory management list only when that same row shows the selected private state. It records the post URL shown by Tistory and a numeric management ID when the UI exposes one. A URL displayed before submission is only used together with the matching private management row; the worker does not infer a URL from a title or ID. Public publication remains separate and still requires public-page URL/title verification. If neither UI result can be read, the task stays `PUBLISH_UNCERTAIN` and is never submitted again automatically.
+
+An administrator can resolve an uncertain result from the article's Tistory page after checking the management list. The private confirmation form records the exact URL and optional numeric management ID, preserves the earlier uncertain log, and closes the matching scheduled run without retry. A queued automatic mode in the run history must match the visibility being confirmed. Existing English `development`, `backend`, and infrastructure category names map to the observed `서버 인프라` label unless an explicit `BLOGPILOT_TISTORY_CATEGORY_MAP` entry overrides that alias.
+
 The read-only admin status endpoint exposes worker state, last-seen time, headless mode, and effective automatic-publication configuration. It does not expose credentials, browser cookies, profile paths, prompt contents, or raw internal logs. Automatic publication requires both persisted admin settings and the host `AUTO_PUBLISH=true` gate; both default off. Heartbeats older than three minutes display as offline.
 
 ## Verification

@@ -269,6 +269,7 @@ def process_queued_job(page, *, headless: bool) -> bool:
                 "publication_url": submission.url,
                 "published_title": submission.title,
                 "draft_id": submission.draft_id,
+                "tistory_post_id": getattr(submission, "tistory_post_id", ""),
                 "details": "Visible official-editor controls submitted once; result confirmed.",
             },
         )

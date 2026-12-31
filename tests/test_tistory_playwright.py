@@ -290,6 +290,13 @@ def test_common_infrastructure_categories_map_to_existing_blog_labels(source_cat
     assert _mapped_category_name(source_category, {}) == expected
 
 
+@pytest.mark.parametrize("category", [
+    "development", "backend", "infrastructure", "server infrastructure", "server-infrastructure",
+])
+def test_verified_development_category_aliases_map_to_existing_server_category(category):
+    assert _mapped_category_name(category, {}) == "서버 인프라"
+
+
 def test_explicit_blog_category_mapping_overrides_infrastructure_alias():
     assert _mapped_category_name("Docker", {"Docker": "서버 인프라"}) == "서버 인프라"
 

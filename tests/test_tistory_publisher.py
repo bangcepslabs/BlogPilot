@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.article import Article, ArticleStatus
-from app.models.records import ArticleSource, LegacyPost, PublicationLog
+from app.models.records import ArticleSource, LegacyPost, PublicationLog, ScheduledRun
 from app.services.publishing import (
     ManualPublisher,
     MockPublisher,
@@ -231,6 +231,93 @@ def test_uncertain_result_blocks_republication_until_resolved(client, db_session
         f"/articles/{article_id}/delete", data={"_csrf": "test-csrf"}
     )
     assert trash.status_code == 409
+
+
+def test_uncertain_private_publication_can_be_confirmed_without_republishing(
+    client, db_session_factory
+):
+    import json
+
+    with db_session_factory() as db:
+        article = _article(db, fact_checked=True)
+        article.publication_status = PublicationStatus.PUBLISH_UNCERTAIN.value
+        article_id = article.id
+        db.add(PublicationLog(
+            article_id=article_id, outcome="PUBLISHING", details="WORKER_REPORTED:PUBLISH_UNCERTAIN"
+        ))
+        db.add(PublicationLog(
+            article_id=article_id, outcome="PUBLISH_UNCERTAIN", details="final confirmation missing"
+        ))
+        run = ScheduledRun(
+            idempotency_key="publication:uncertain-private-resolution",
+            task_kind="publication",
+            scheduled_for=datetime.now(UTC),
+            status="PUBLISH_UNCERTAIN",
+            result_summary=json.dumps({"article_id": article_id, "mode": "AUTO_PRIVATE"}),
+            error_message="final confirmation missing",
+        )
+        db.add(run)
+        db.commit()
+        run_id = run.id
+
+    response = client.post(
+        f"/articles/{article_id}/tistory/result",
+        data={
+            "_csrf": "test-csrf",
+            "outcome": "PRIVATE_REGISTERED",
+            "publication_url": "https://myblog.tistory.com/57",
+            "details": "관리 글 목록에서 제목과 비공개 상태를 확인했다.",
+        },
+    )
+    assert response.status_code == 200
+    duplicate = client.post(
+        f"/articles/{article_id}/tistory/prepare", data={"_csrf": "test-csrf"}
+    )
+    assert duplicate.status_code == 409
+
+    with db_session_factory() as db:
+        article = db.get(Article, article_id)
+        assert article.publication_status == PublicationStatus.PRIVATE_REGISTERED.value
+        assert article.publication_url == "https://myblog.tistory.com/57"
+        assert article.published_title == article.title
+        assert article.publication_confirmed_at is not None
+        logs = list(db.scalars(
+            select(PublicationLog).where(PublicationLog.article_id == article_id)
+        ))
+        assert any(row.outcome == "PUBLISH_UNCERTAIN" for row in logs)
+        confirmed_log = next(row for row in logs if row.outcome == "PRIVATE_REGISTERED")
+        assert "TISTORY_POST_ID:57" in confirmed_log.details
+        run = db.get(ScheduledRun, run_id)
+        assert run.status == "SUCCEEDED"
+        assert run.error_message == ""
+        summary = json.loads(run.result_summary)
+        assert summary["confirmed_outcome"] == "PRIVATE_REGISTERED"
+        assert summary["publication_url"] == article.publication_url
+
+
+def test_uncertain_resolution_rejects_visibility_mismatch_with_claimed_mode(
+    client, db_session_factory
+):
+    with db_session_factory() as db:
+        article = _article(db, fact_checked=True)
+        article.publication_status = PublicationStatus.PUBLISH_UNCERTAIN.value
+        article_id = article.id
+        db.add(PublicationLog(
+            article_id=article_id, outcome="PUBLISHING", details="AUTO_PUBLICATION_SUBMIT_INTENT:AUTO_PRIVATE"
+        ))
+        db.commit()
+
+    response = client.post(
+        f"/articles/{article_id}/tistory/result",
+        data={
+            "_csrf": "test-csrf",
+            "outcome": "PUBLISHED",
+            "publication_url": "https://myblog.tistory.com/fastapi-official-features",
+        },
+    )
+    assert response.status_code == 422
+    with db_session_factory() as db:
+        assert db.get(Article, article_id).publication_status == PublicationStatus.PUBLISH_UNCERTAIN.value
 
 
 def test_editing_prepared_article_invalidates_fact_check_and_marks_uncertain(client, db_session_factory):
