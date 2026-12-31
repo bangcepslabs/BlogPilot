@@ -118,3 +118,11 @@ The worker could not extract the final UI result link/title and conservatively r
 The live entry was synthetic and manually seeded/approved in a disposable DB. No RSS-to-Codex generation or automatic approval was exercised, no Codex request was made, and no NAS or production settings were touched. Tistory's policy permission for unattended Playwright publication remains unconfirmed; the NAS `AUTO_PUBLISH` gate stays off.
 
 The user subsequently reported changing the test post to private. An unauthenticated read returned HTTP 200 for the blog index without the test title, while the former article URL returned HTTP 403. This is consistent with private visibility but cannot distinguish it from another access restriction. The disposable BlogPilot DB still records the original verified public success and was not rewritten after the manual visibility change. Future test publication checks will use private registration; public mode remains a separate explicit operating action.
+
+## 2026-12-31 live RSS and source-selection check
+
+A fresh scratch SQLite database in the isolated Linux test container was seeded from the 27-feed official catalog. Four real HTTP collection cycles attempted 7, 7, 7, and 6 sources: all 27 returned parseable feeds, 416 source items were stored, and there were no feed failures. Four duplicate entries and four invalid entries were skipped by normal URL/date validation.
+
+The real-data selector evaluated all 416 items. It excluded 386 outside the 168-hour maximum, 3 possible duplicates, 5 low-relevance items, and 5 items below the 65-point score floor. It selected 17 eligible items in the preferred 72-hour window and used no fallback. The top selected item was `Amazon ElastiCache re:Invent 2026 recap` from AWS Database Blog (score 93; technical relevance 25). A read-only fetch of that item's official source returned HTTP 200 from `aws.amazon.com`, with a page title present and overlapping the feed title.
+
+This check did not register a `GenerationJob`, invoke Codex, or publish anything. The scratch SQLite database is isolated and disposable. The pending end-to-end Codex-to-private-Tistory check still requires the user's one-call approval and a usable authenticated Publisher browser session.
