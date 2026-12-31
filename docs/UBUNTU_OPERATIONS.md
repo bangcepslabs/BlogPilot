@@ -6,7 +6,7 @@
 
 ## Phase 8-3 Publisher service hardening
 
-The Publisher uses its own `blogpilot-publisher` account, `/opt/blogpilot-publisher/venv`, and `/var/lib/blogpilot-publisher` profile/state directory. It does not receive access to the Codex worker's authentication directory or the app's SQLite volume. Grant ACL read/execute only on `/opt/blogpilot/app` and `/opt/blogpilot/scripts`; never grant access to `/opt/blogpilot/.env` or `/srv/blogpilot/data`. The systemd unit sets `PYTHONPATH=/opt/blogpilot` explicitly.
+The Publisher uses its own `blogpilot-publisher` account, `/opt/blogpilot-publisher/venv`, and `/var/lib/blogpilot-publisher` profile/state directory. It does not receive access to the Codex worker's authentication directory or the app's SQLite volume. Install both `/opt/blogpilot/requirements.lock` and `/opt/blogpilot/requirements-publisher.lock` into that separate venv because the host process imports the shared publication-mode and URL-verification modules before claiming work. Grant ACL read/execute only on `/opt/blogpilot/app` and `/opt/blogpilot/scripts`, plus read access to both lockfiles; never grant access to `/opt/blogpilot/.env` or `/srv/blogpilot/data`. The systemd unit sets `PYTHONPATH=/opt/blogpilot` explicitly.
 
 The Xvfb wrapper creates a mode `0600` Xauthority cookie in the private state directory, disables TCP listening, verifies readiness with `xdpyinfo`, and removes the cookie on shutdown. Install `xvfb`, `xauth`, `x11-utils`, `x11vnc`, and Playwright's documented browser libraries. The Publisher service restarts only after a non-zero exit, waits 10 seconds, and is limited to three starts in five minutes. A normal stop is not restarted; a claimed uncertain entry is never replayed.
 
@@ -173,6 +173,7 @@ Before running a browser installer as root, inspect every parent of the installe
 ```sh
 sudo systemctl stop blogpilot-tistory-publisher.service
 sudo namei -l /opt/blogpilot-publisher/venv/bin/python
+sudo namei -l /opt/blogpilot/requirements.lock
 sudo namei -l /opt/blogpilot/requirements-publisher.lock
 sudo install -d -o root -g root -m 0755 /opt/blogpilot-browser
 # Continue only when the interpreter and reviewed lock are not service-writable.
@@ -200,7 +201,7 @@ sudo grep -E '^(NoNewPrivs|Seccomp):' "/proc/$renderer_pid/status"
 
 Expected values are `kernel.apparmor_restrict_unprivileged_userns = 1`, `NoNewPrivs: 1`, and `Seccomp: 2`. Check the service log and AppArmor audit log for denials. On each Playwright/Chromium revision update, install into a new root-managed revision directory, update only the exact AppArmor user-namespace exception paths, reload and review those exceptions, verify Chromium sandbox and renderer seccomp properties, and only then switch the service. Keep the old browser directory and profile until the new version is confirmed; never copy or reset the login profile during this change.
 
-Still unverified: actual Tistory publication, current Tistory login and session persistence after restart, unattended scheduled AI, full NAS reboot recovery, the first scheduled backup run, GPG-encrypted backup, and HomePilot integration. The operator reports manual backup and isolated restore success; this checkout did not repeat them.
+Still unverified on the NAS: Publisher login/session persistence after restart, unattended scheduled AI, full NAS reboot recovery, the first scheduled backup run, GPG-encrypted backup, and HomePilot integration. A user-authorized public test post was verified from Windows on 2026-12-31; Tistory's permission for unattended Playwright publication remains unconfirmed. The operator reports manual backup and isolated restore success; this checkout did not repeat them.
 
 ## Phase 9-7 업그레이드 체크리스트
 
@@ -225,7 +226,7 @@ Still unverified: actual Tistory publication, current Tistory login and session 
 
 자동 승인 값은 현재 `AUTO_APPROVAL_ENABLED` 환경변수에서 읽는다. 기본값은 false다. 이 설정은 DB에 저장되지 않고 관리자 UI에서 토글할 수 없으며, 앱 프로세스를 재시작해야 반영된다. 자동 검증이 승인되어도 `fact_checked_at`을 기록하지 않는다. 자동 검증 조건과 그 한계는 관리자 승인 또는 원문 대조 이력을 대신하지 않는다.
 
-Publisher 자동 큐와 전체 중지는 `/operations`의 통합 자동화 제어에서 바꾼다. Publisher 큐는 생성 완료 후 검증된 글을 attended editor input으로 전달한다. 실제 티스토리 공개 발행은 계속 비활성이다. 인증, 사용 한도, 알 수 없는 실행 실패 또는 검증 실패 시 중단하고 자동 재시도하지 않는다. 사용 한도 또는 일반 Worker 오류 뒤에는 관리자 확인 및 안전한 stop acknowledgment가 필요하다.
+Publisher 자동 큐와 전체 중지는 `/operations`의 통합 자동화 제어에서 바꾼다. Publisher 큐는 생성 완료 후 검증된 글을 전달한다. 공개 발행 경로는 소스에 있으나 운영 NAS의 자동 발행 설정은 비활성으로 유지한다. Tistory 자동화 정책 허용 여부와 NAS 실환경 호환성이 확인되기 전 활성화하지 않는다. 인증, 사용 한도, 알 수 없는 실행 실패 또는 검증 실패 시 중단하고 자동 재시도하지 않는다. 사용 한도 또는 일반 Worker 오류 뒤에는 관리자 확인 및 안전한 stop acknowledgment가 필요하다.
 
 예약 슬롯에서 적격 소재가 없으면 `SKIPPED_NO_CANDIDATE` 상태로 끝난다. 생성 요청, Worker claim, Codex 호출을 만들지 않는다. 기존 소재의 생성 요청이 어떤 상태든 다시 등록하지 않는다. 생성 요청 #4 중복 방지는 isolated fixture로 검증했으며 운영 DB에 직접 접근하거나 수정하지 않았다.
 

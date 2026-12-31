@@ -12,7 +12,7 @@ from app.models.records import (
     ScheduledRun,
     TistoryPublisherHeartbeat,
 )
-from app.services.publishing import PublicationStatus
+from app.services.publishing import ATTENDED_CLAIMED_MARKER, PublicationStatus
 
 
 def mark_interrupted_work(db: Session, *, now: datetime | None = None) -> dict[str, int]:
@@ -39,7 +39,13 @@ def recover_interrupted_publication_jobs(
     now: datetime | None = None,
     heartbeat_timeout_seconds: int = 180,
 ) -> int:
-    """Mark only claims without a fresh RUNNING Publisher heartbeat uncertain."""
+    """Mark claimed work without a fresh RUNNING heartbeat uncertain.
+
+    Articles are moved to PUBLISHING when they are queued, before a Publisher
+    claims the queue row. Queued markers are recoverable work and must survive
+    an app restart or a Publisher that has not connected yet. Only the atomic
+    claim markers can have reached the browser and therefore become uncertain.
+    """
     current = now or datetime.now(UTC)
     heartbeat = db.get(TistoryPublisherHeartbeat, 1)
     if heartbeat is not None and heartbeat.state == "RUNNING" and heartbeat.checked_at is not None:
@@ -49,10 +55,26 @@ def recover_interrupted_publication_jobs(
         if 0 <= (current - checked_at).total_seconds() <= heartbeat_timeout_seconds:
             return 0
 
-    publishing = list(db.scalars(select(Article).where(
-        Article.publication_status == PublicationStatus.PUBLISHING.value,
-        Article.deleted_at.is_(None),
-    )))
+    active_claim = (
+        (PublicationLog.details == ATTENDED_CLAIMED_MARKER)
+        | PublicationLog.details.like("AUTO_PUBLICATION_CLAIMED:%")
+        | PublicationLog.details.like("AUTO_PUBLICATION_SUBMIT_INTENT:%")
+    )
+    publishing_ids = list(db.scalars(
+        select(PublicationLog.article_id)
+        .where(
+            PublicationLog.outcome == PublicationStatus.PUBLISHING.value,
+            active_claim,
+        )
+        .distinct()
+    ))
+    publishing = list(db.scalars(
+        select(Article).where(
+            Article.id.in_(publishing_ids),
+            Article.publication_status == PublicationStatus.PUBLISHING.value,
+            Article.deleted_at.is_(None),
+        )
+    ))
     for article in publishing:
         article.publication_status = PublicationStatus.PUBLISH_UNCERTAIN.value
         detail = "Publisher heartbeat expired while a claim was active; result is uncertain and must not be replayed."

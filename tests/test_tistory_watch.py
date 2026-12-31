@@ -4,6 +4,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from scripts import run_tistory_publisher as worker
 from scripts import tistory_playwright
 
@@ -63,6 +65,36 @@ def test_watch_auth_required_does_not_process_or_claim(monkeypatch):
 
     assert states == ["AUTH_REQUIRED", "AUTH_REQUIRED"]
     assert not page.navigations
+
+
+def test_missing_publication_runtime_dependencies_fail_before_queue_claim(monkeypatch):
+    calls = []
+
+    def fail_preflight():
+        raise RuntimeError("Publisher runtime is missing sqlalchemy")
+
+    monkeypatch.setattr(worker, "load_publication_runtime", fail_preflight)
+    monkeypatch.setattr(worker, "api_call", lambda path, **_kwargs: calls.append(path) or {})
+
+    with pytest.raises(RuntimeError, match="missing sqlalchemy"):
+        worker.process_queued_job(FakePage(), headless=False)
+
+    assert calls == []
+
+
+def test_editor_failure_history_contains_actionable_reason_without_article_text():
+    error = tistory_playwright.TistoryEditorChanged(
+        "The visible editor completion control was not found"
+    )
+
+    detail = worker.editor_failure_detail(error)
+
+    assert detail == (
+        "Editor validation stopped before a final submit: "
+        "The visible editor completion control was not found"
+    )
+    assert "title=" not in detail
+    assert "body=" not in detail
 
 
 def test_watch_uses_browser_wait_to_keep_events_processed(monkeypatch):

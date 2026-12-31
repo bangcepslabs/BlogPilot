@@ -10,6 +10,7 @@ from app.models.records import PublicationLog, ScheduledRun, SchedulerConfig
 from app.schemas.operations import SchedulerUpdate
 from app.services.publishing import PublicationMode
 from app.services.publishing.automatic import queue_scheduled_publication_once
+from app.services.publishing.verification import VerifiedPublication
 from scripts.tistory_playwright import (
     PublicationResultUncertain,
     TistorySessionRequired,
@@ -28,14 +29,14 @@ def page():
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_status", "visibility"),
+    ("mode", "expected_status", "visibility", "submit_label"),
     [
-        (PublicationMode.AUTO_PRIVATE, "PRIVATE_REGISTERED", "private"),
-        (PublicationMode.AUTO_PUBLIC, "PUBLISHED", "public"),
+        (PublicationMode.AUTO_PRIVATE, "PRIVATE_REGISTERED", "private", "\uBE44\uACF5\uAC1C \uC800\uC7A5"),
+        (PublicationMode.AUTO_PUBLIC, "PUBLISHED", "public", "\uACF5\uAC1C \uBC1C\uD589"),
     ],
 )
 def test_visible_editor_publication_submits_once_and_verifies_mode(
-    page, mode, expected_status, visibility
+    page, mode, expected_status, visibility, submit_label
 ):
     page.set_content(
         """<main>
@@ -43,7 +44,7 @@ def test_visible_editor_publication_submits_once_and_verifies_mode(
         <section role="dialog" hidden>
           <label><input type="radio" name="visibility" value="private">\uBE44\uACF5\uAC1C</label>
           <label><input type="radio" name="visibility" value="public">\uACF5\uAC1C</label>
-          <button>\uBC1C\uD589</button>
+          <button>__SUBMIT_LABEL__</button>
         </section>
         <div id="result" hidden><p>\uBC1C\uD589 \uC644\uB8CC</p>
           <a href="https://fixture.tistory.com/23">\uAE00 \uBCF4\uAE30</a>
@@ -58,7 +59,7 @@ def test_visible_editor_publication_submits_once_and_verifies_mode(
           document.querySelector('#result').hidden = false;
         };
         window.submissionCount = () => submissions;
-        </script></main>"""
+        </script></main>""".replace("__SUBMIT_LABEL__", submit_label)
     )
     payload = type("Payload", (), {"title": "Validation article"})()
     verified = lambda url, title: (url, title)
@@ -133,6 +134,41 @@ def test_missing_result_after_final_click_is_uncertain_and_never_retried(page):
 
     with pytest.raises(PublicationResultUncertain):
         publish_official_editor(page, payload, PublicationMode.AUTO_PUBLIC, verify_public=lambda *_: None)
+
+
+def test_public_result_uses_verified_public_page_when_editor_has_no_result_link(page):
+    page.route(
+        "https://fixture.tistory.com/manage/newpost/**",
+        lambda route: route.fulfill(body="<html><body></body></html>"),
+    )
+    page.goto("https://fixture.tistory.com/manage/newpost")
+    page.set_content(
+        """<main><button>\uC644\uB8CC</button>
+        <section role="dialog" hidden>
+          <label><input type="radio" value="public">\uACF5\uAC1C</label>
+          <button>\uACF5\uAC1C \uBC1C\uD589</button>
+        </section><p hidden id="done">\uBC1C\uD589 \uC644\uB8CC</p>
+        <script>
+        document.querySelector('main > button').onclick=()=>document.querySelector('[role=dialog]').hidden=false;
+        document.querySelector('[role=dialog] button').onclick=()=>{
+          document.querySelector('[role=dialog]').hidden=true;
+          document.querySelector('#done').hidden=false;
+        };</script></main>"""
+    )
+    payload = type("Payload", (), {"title": "Validation article"})()
+    checked = []
+
+    def verify(candidate_url, title):
+        checked.append((candidate_url, title))
+        return VerifiedPublication("https://fixture.tistory.com/50", title)
+
+    result = publish_official_editor(
+        page, payload, PublicationMode.AUTO_PUBLIC, verify_public=verify
+    )
+
+    assert result.status == "PUBLISHED"
+    assert result.url == "https://fixture.tistory.com/50"
+    assert checked == [(page.url, "Validation article")]
 
 
 def test_final_publication_rechecks_settings_before_click_and_blocks_when_disabled(page):

@@ -63,7 +63,7 @@ sudo install -d -o blogpilot-publisher -g blogpilot-publisher -m 0700 /var/lib/b
 sudo install -d -o root -g root -m 0755 /opt/blogpilot-publisher
 sudo install -d -o root -g root -m 0755 /etc/blogpilot
 sudo python3.12 -m venv /opt/blogpilot-publisher/venv
-sudo /opt/blogpilot-publisher/venv/bin/pip install -r /opt/blogpilot/requirements-publisher.lock
+sudo /opt/blogpilot-publisher/venv/bin/pip install -r /opt/blogpilot/requirements.lock -r /opt/blogpilot/requirements-publisher.lock
 sudo /opt/blogpilot-publisher/venv/bin/python -m playwright install chromium
 sudo /opt/blogpilot-publisher/venv/bin/python -m playwright install-deps chromium
 sudo install -o root -g root -m 0600 /dev/null /etc/blogpilot/publisher.env
@@ -75,10 +75,10 @@ Grant the dedicated account read/execute access only to the application source i
 sudo setfacl -m u:blogpilot-publisher:--x /opt
 sudo setfacl -m u:blogpilot-publisher:r-x /opt/blogpilot
 sudo setfacl -R -m u:blogpilot-publisher:r-X /opt/blogpilot/app /opt/blogpilot/scripts
-sudo setfacl -m u:blogpilot-publisher:r-- /opt/blogpilot/requirements-publisher.lock
+sudo setfacl -m u:blogpilot-publisher:r-- /opt/blogpilot/requirements.lock /opt/blogpilot/requirements-publisher.lock
 ```
 
-The service sets `PYTHONPATH=/opt/blogpilot` explicitly. The wrapper creates a private Xauthority file before starting Xvfb, waits for `xdpyinfo` to confirm the display is ready, and removes the authority file when the worker stops. Verify the unit and restart policy before enabling it:
+The host venv stays separate from the app container and Codex worker, but it must install both lockfiles: the Publisher imports the shared publication-mode and public-URL verification modules from the app source. Startup checks these dependencies before it can claim a queue item. Installing only `requirements-publisher.lock` can otherwise let editor entry begin before a missing shared dependency fails the job. The service sets `PYTHONPATH=/opt/blogpilot` explicitly. The wrapper creates a private Xauthority file before starting Xvfb, waits for `xdpyinfo` to confirm the display is ready, and removes the authority file when the worker stops. Verify the unit and restart policy before enabling it:
 
 Populate the protected environment file without putting its values in shell history, then install the service and verify it before any future enablement:
 

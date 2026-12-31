@@ -11,7 +11,7 @@ Phase 8-1 introduced manual copying. Phase 8-2 adds an optional, attended Playwr
 
 Automatic modes require the persisted administrator switch, a non-manual mode, and the host `AUTO_PUBLISH=true` master gate. All switches default off. The scheduler queues no more than one publication attempt per KST day, and a queued, failed, or uncertain attempt consumes that day's automatic slot. The worker never calls a private endpoint. It does not bypass authentication, CAPTCHA, or access controls. If an attempt may have reached the final button but no result can be confirmed, it records `PUBLISH_UNCERTAIN` and does not retry.
 
-The editor input is compared with the stored title/body and visible category/tag chips before a submit action. An existing unsaved editor blocks a new claim. Completion, visibility choice, submit, URL extraction, and status persistence are covered by a local Playwright fixture. Actual Tistory UI compatibility has not been verified in this change.
+The editor input is compared with the stored title/body and visible category/tag chips before a submit action. An existing unsaved editor blocks a new claim. Completion, visibility choice, submit, URL extraction, and status persistence are covered by a local Playwright fixture. A user-authorized Windows test verified the current Tistory UI and one public test post on 2026-12-31. Tistory's permission for unattended Playwright publication and NAS UI compatibility remain unverified.
 
 ## Official policy boundary
 
@@ -36,4 +36,6 @@ Discord operational-event notifications can report successful, failed, or uncert
 
 Publication events and the timestamp at which an administrator confirms the public result are stored in SQLite. Public URL duplication checks remain enabled. The safe admin status response contains only worker state, last-seen time, headless mode, and the fact that automatic publication is disabled.
 
-No actual public Tistory post, Codex request, Ubuntu deployment, PublicHub change, or Immich change is part of this workflow.
+On 2026-12-31, one user-authorized synthetic test article was publicly submitted on the real Tistory blog from a disposable local app DB. The article was independently confirmed at `https://bangceps.tistory.com/50` with an exact title and body marker plus bold, table, code-block, and link markup. The Publisher initially recorded an uncertain result because it did not discover the public URL; there was no retry, and the isolated DB was reconciled only after the public page was verified. The public-index lookup now has a live read-only verification, but the updated worker's post-click fallback was not run by creating another public post. Codex generation, the RSS-to-publication pipeline, NAS deployment, PublicHub, and Immich were not part of this test. Tistory's policy permission for unattended Playwright publication remains unconfirmed.
+
+Current status after the live test: the user reports changing the test post to private. This privacy change was not independently re-read in an authenticated browser session. Future test posts should use private registration; public mode is reserved for an explicitly authorized operating test.

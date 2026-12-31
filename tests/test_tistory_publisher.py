@@ -13,7 +13,11 @@ from app.services.publishing import (
     PublicationStatus,
     prepare_manual_publication,
 )
-from app.services.publishing.verification import VerifiedPublication, verify_publication
+from app.services.publishing.verification import (
+    VerifiedPublication,
+    find_publication_by_title,
+    verify_publication,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -334,6 +338,53 @@ def test_public_page_verification_rejects_login_and_title_mismatch():
         pytest.raises(ValueError),
     ):
         verify_publication("https://myblog.tistory.com/123", "Verified article", client=client)
+
+
+def test_public_index_fallback_finds_and_verifies_exact_title_link():
+    def respond(request):
+        if request.url.path == "/":
+            return httpx.Response(
+                200, request=request, headers={"content-type": "text/html"},
+                text=(
+                    '<a href="/50">Verified article. A harmless test post excerpt.</a>'
+                ),
+            )
+        if request.url.path == "/50":
+            return httpx.Response(
+                200, request=request, headers={"content-type": "text/html"},
+                text="<html><title>Verified article</title></html>",
+            )
+        return httpx.Response(404, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        result = find_publication_by_title(
+            "https://myblog.tistory.com/manage/newpost",
+            "Verified article",
+            client=client,
+        )
+
+    assert result == VerifiedPublication("https://myblog.tistory.com/50", "Verified article")
+
+
+def test_public_index_fallback_rejects_ambiguous_title_matches():
+    def respond(request):
+        return httpx.Response(
+            200, request=request, headers={"content-type": "text/html"},
+            text=(
+                '<a href="/50">Verified article</a>'
+                '<a href="/51">Verified article</a>'
+            ),
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(respond)) as client,
+        pytest.raises(ValueError, match="exactly one"),
+    ):
+        find_publication_by_title(
+            "https://myblog.tistory.com/manage/newpost",
+            "Verified article",
+            client=client,
+        )
 
 
 def test_existing_tistory_title_is_warned_without_automatic_removal(client, db_session_factory):

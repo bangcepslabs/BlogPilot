@@ -10,6 +10,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from pathlib import Path
 from threading import Event, Thread
 from urllib.parse import urlsplit
@@ -130,7 +131,38 @@ def start_task_heartbeat(*, headless: bool, interval_seconds: float = 20.0) -> t
     return stop, thread
 
 
+@lru_cache(maxsize=1)
+def load_publication_runtime():
+    """Load shared publication rules before a queue item can be claimed."""
+    try:
+        from httpx import HTTPError
+
+        from app.services.publishing import PublicationMode
+        from app.services.publishing.verification import (
+            find_publication_by_title,
+            verify_publication,
+        )
+    except ModuleNotFoundError as exc:
+        missing = exc.name or "an application runtime dependency"
+        raise RuntimeError(
+            f"Publisher runtime is missing {missing}; install requirements.lock and "
+            "requirements-publisher.lock in the host Publisher environment."
+        ) from exc
+    return PublicationMode, verify_publication, find_publication_by_title, HTTPError
+
+
+def editor_failure_detail(error: Exception) -> str:
+    """Record the fail-closed UI reason without including editor contents."""
+    return f"Editor validation stopped before a final submit: {str(error)[:800]}"
+
+
 def process_queued_job(page, *, headless: bool) -> bool:
+    (
+        PublicationMode,
+        verify_publication,
+        find_publication_by_title,
+        HTTPError,
+    ) = load_publication_runtime()
     from scripts.tistory_playwright import (
         PublicationResultUncertain,
         TistoryEditorChanged,
@@ -196,9 +228,6 @@ def process_queued_job(page, *, headless: bool) -> bool:
             print(f"Attended editor entry verified for article {article_id}; no save or publish action submitted.")
             return True
 
-        from app.services.publishing import PublicationMode
-        from app.services.publishing.verification import verify_publication
-
         def authorize_final_action() -> None:
             nonlocal automatic_submission_started
             automatic_submission_started = True
@@ -212,11 +241,25 @@ def process_queued_job(page, *, headless: bool) -> bool:
                     str(authorization.get("reason") or "final publication action is no longer authorized")
                 )
 
+        def verify_public_result(candidate_url: str, expected_title: str):
+            if candidate_url:
+                try:
+                    return verify_publication(candidate_url, expected_title)
+                except (HTTPError, ValueError) as exc:
+                    print(
+                        f"Direct publication URL verification failed ({type(exc).__name__}); "
+                        "checking the configured public blog index.",
+                        file=sys.stderr,
+                    )
+            return find_publication_by_title(
+                os.environ.get("BLOGPILOT_TISTORY_EDITOR_URL", ""), expected_title
+            )
+
         submission = publish_official_editor(
             page,
             payload,
             PublicationMode(mode),
-            verify_public=verify_publication if mode == "AUTO_PUBLIC" else None,
+            verify_public=verify_public_result if mode == "AUTO_PUBLIC" else None,
             before_final_submit=authorize_final_action,
         )
         api_call(
@@ -244,7 +287,7 @@ def process_queued_job(page, *, headless: bool) -> bool:
         if auth_expired:
             detail = "Tistory authentication is required; sign in manually before a new job is claimed."
         elif isinstance(exc, TistoryEditorChanged):
-            detail = f"Editor validation stopped before a final submit ({error_name})."
+            detail = editor_failure_detail(exc)
         elif isinstance(exc, PublicationNotAuthorized) and not uncertain or uncertain:
             detail = str(exc)[:900]
         else:
@@ -334,6 +377,7 @@ def main() -> int:
         return 2
     manager = context = None
     try:
+        load_publication_runtime()
         queued = api_call("/api/v1/worker/tistory/queue", method="GET")
         if not watch and not queued.get("pending"):
             print("No editor-entry request is queued; the browser profile was not opened.")

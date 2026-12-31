@@ -660,6 +660,32 @@ def _exact_visible_button(root: Any, label: str, *, timeout: int = 800) -> Any |
         return None
 
 
+def _first_visible_exact_button(root: Any, labels: tuple[str, ...], *, timeout: int = 800) -> Any | None:
+    for label in labels:
+        button = _exact_visible_button(root, label, timeout=timeout)
+        if button is not None:
+            return button
+    return None
+
+
+def _visible_button_labels(root: Any, *, limit: int = 12) -> tuple[str, ...]:
+    """Return only visible button labels for safe diagnostics when the editor changes."""
+    labels: list[str] = []
+    try:
+        buttons = root.get_by_role("button")
+        for index in range(min(buttons.count(), limit)):
+            button = buttons.nth(index)
+            if not button.is_visible(timeout=150):
+                continue
+            value = button.get_attribute("aria-label") or button.inner_text(timeout=150)
+            value = _normalized_plain_text(value)
+            if value:
+                labels.append(value[:80])
+    except (AttributeError, PlaywrightError):
+        return ()
+    return tuple(dict.fromkeys(labels))
+
+
 def _visible_result_link(page: Any) -> str:
     try:
         links = page.locator("a[href]")
@@ -763,9 +789,18 @@ def publish_official_editor(
     except PlaywrightError as exc:
         raise TistoryEditorChanged("The requested publication visibility was unavailable") from exc
 
-    submit = _exact_visible_button(dialog, "발행")
+    final_labels = (
+        ("공개 발행", "발행")
+        if mode_value == "AUTO_PUBLIC"
+        else ("비공개 저장", "비공개 발행", "발행")
+    )
+    submit = _first_visible_exact_button(dialog, final_labels)
     if submit is None:
-        raise TistoryEditorChanged("The visible final publication control was not found")
+        labels = _visible_button_labels(dialog)
+        observed = ", ".join(labels) if labels else "none"
+        raise TistoryEditorChanged(
+            f"The visible final publication control was not found; visible dialog buttons: {observed}"
+        )
     if before_final_submit is not None:
         before_final_submit()
     try:
@@ -792,15 +827,11 @@ def publish_official_editor(
 
     title = _visible_result_title(page)
     url = _visible_result_link(page)
-    if title and _normalized_plain_text(title) != _normalized_plain_text(payload.title):
-        raise PublicationResultUncertain("발행 완료 화면의 제목이 원고와 다르다.")
-    if not url or not title:
-        raise PublicationResultUncertain("발행 결과의 URL 또는 제목을 확인하지 못했다.")
     if mode_value == "AUTO_PUBLIC":
         if verify_public is None:
             raise PublicationResultUncertain("공개 페이지 검증기가 없어 발행 성공으로 기록하지 않는다.")
         try:
-            verified = verify_public(url, payload.title)
+            verified = verify_public(url or page.url, payload.title)
         except Exception as exc:
             raise PublicationResultUncertain("공개 URL 검증에 실패했다. 자동 재발행하지 않는다.") from exc
         url = getattr(verified, "url", verified[0] if isinstance(verified, tuple) else "")
@@ -808,4 +839,8 @@ def publish_official_editor(
         if _normalized_plain_text(title) != _normalized_plain_text(payload.title):
             raise PublicationResultUncertain("공개 페이지 제목이 원고와 일치하지 않는다.")
         return PublicationSubmitResult("PUBLISHED", url, title)
+    if title and _normalized_plain_text(title) != _normalized_plain_text(payload.title):
+        raise PublicationResultUncertain("발행 완료 화면의 제목이 원고와 다르다.")
+    if not url or not title:
+        raise PublicationResultUncertain("발행 결과의 URL 또는 제목을 확인하지 못했다.")
     return PublicationSubmitResult("PRIVATE_REGISTERED", url, title)
