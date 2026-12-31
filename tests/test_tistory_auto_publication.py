@@ -138,7 +138,7 @@ def test_missing_result_after_final_click_is_uncertain_and_never_retried(page):
 
 def test_public_result_uses_verified_public_page_when_editor_has_no_result_link(page):
     page.route(
-        "https://fixture.tistory.com/manage/newpost/**",
+        "https://fixture.tistory.com/manage/newpost**",
         lambda route: route.fulfill(body="<html><body></body></html>"),
     )
     page.goto("https://fixture.tistory.com/manage/newpost")
