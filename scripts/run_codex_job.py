@@ -58,6 +58,43 @@ def report_worker_status(
     )
 
 
+def run_one_correction(provider, job_id: int) -> dict | None:
+    """Run at most the server-claimed correction; never retry an uncertain call."""
+    claim = api_json(
+        f"/api/v1/worker/generation-jobs/{job_id}/correction/claim",
+        method="POST",
+        payload={},
+    )
+    if claim.get("attempt") != 1 or not claim.get("prompt"):
+        return None
+    try:
+        output = provider.generate(claim["prompt"])
+        return api_json(
+            f"/api/v1/worker/generation-jobs/{job_id}/correction/complete",
+            method="POST",
+            payload={"output": output},
+        )
+    except (HTTPError, URLError, OSError, ValueError, RuntimeError) as exc:
+        try:
+            api_json(
+                f"/api/v1/worker/generation-jobs/{job_id}/correction/fail",
+                method="POST",
+                payload={},
+            )
+        except (HTTPError, URLError, OSError, ValueError):
+            pass
+        if isinstance(exc, RuntimeError):
+            failure_kind = getattr(exc, "failure_kind", "unknown")
+            authentication_error = getattr(exc, "authentication_error", False) or failure_kind == "authentication"
+            report_worker_status(
+                available=True,
+                authenticated=not authentication_error,
+                error_code="authentication" if authentication_error else "runtime",
+                queue_state="AUTH_REQUIRED" if authentication_error else "LIMIT_REACHED" if failure_kind == "usage_limit" else "PAUSED",
+            )
+        raise
+
+
 def queue_watch(provider, *, poll_seconds: int = 10, max_cycles: int | None = None, sleeper=time.sleep) -> int:
     """Poll only the admin-enabled, per-job approved queue; never retry a claimed job."""
     cycles = 0
@@ -116,6 +153,11 @@ def queue_watch(provider, *, poll_seconds: int = 10, max_cycles: int | None = No
             if result.get("article") is None:
                 print("Queue output requires review; worker stopped without retry.")
                 return 1
+            if result["article"].get("status") != "APPROVED":
+                correction = run_one_correction(provider, job_id)
+                if correction is not None:
+                    status = correction.get("job", {}).get("status", "REVIEW_PENDING")
+                    print(f"One-shot correction completed and fully rechecked; status={status}.")
             report_worker_status(
                 available=True, authenticated=True, error_code="none", queue_state="IDLE"
             )

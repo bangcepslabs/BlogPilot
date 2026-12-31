@@ -14,7 +14,7 @@ class SchedulerUpdate(BaseModel):
     source_max_age_hours: int | None = Field(default=None, ge=72, le=720)
     daily_generation_limit: int | None = Field(default=None, ge=0, le=2)
     daily_scheduled_generation_limit: int | None = Field(default=None, ge=0, le=1)
-    daily_publication_limit: int | None = Field(default=None, ge=0, le=1)
+    daily_publication_limit: int | None = Field(default=None, ge=0, le=3)
     automatic_publication_enabled: bool = False
     publication_mode: Literal["MANUAL", "AUTO_DRAFT", "AUTO_PRIVATE", "AUTO_PUBLIC"] = "MANUAL"
     publication_times: list[str] = Field(default_factory=lambda: ["10:00"], max_length=4)

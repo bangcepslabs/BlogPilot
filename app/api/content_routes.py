@@ -31,6 +31,11 @@ from app.schemas.content import (
     SourceItemResponse,
 )
 from app.services.article_history import record_article_history
+from app.services.research.correction import (
+    claim_single_correction,
+    complete_single_correction,
+    fail_single_correction,
+)
 from app.services.research.feeds import FEEDS, collect_feeds, seed_feeds
 from app.services.research.generation import (
     complete_generation_job,
@@ -311,6 +316,30 @@ def generation_job_complete(
     )
     db.commit()
     return {"job": _job_data(job), "article": _article_data(article) if article else None}
+
+
+@router.post("/api/v1/worker/generation-jobs/{job_id}/correction/claim")
+def claim_generation_correction(job_id: int, db: Annotated[Session, Depends(get_db)]):
+    correction = claim_single_correction(db, job_id)
+    return correction or {"status": "not_eligible"}
+
+
+@router.post("/api/v1/worker/generation-jobs/{job_id}/correction/complete")
+def complete_generation_correction(
+    job_id: int, data: GenerationJobComplete, db: Annotated[Session, Depends(get_db)]
+):
+    try:
+        job, article, approved = complete_single_correction(db, job_id, data.output)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job": _job_data(job), "article": _article_data(article), "automatically_approved": approved}
+
+
+@router.post("/api/v1/worker/generation-jobs/{job_id}/correction/fail")
+def fail_generation_correction(job_id: int, db: Annotated[Session, Depends(get_db)]):
+    if not fail_single_correction(db, job_id):
+        raise HTTPException(status_code=409, detail="No unconsumed correction attempt exists")
+    return {"status": "review_pending", "automatic_retry": False}
 
 
 @router.get("/api/v1/articles", response_model=list[ArticleResponse])

@@ -300,6 +300,57 @@ def test_scheduled_publication_queues_one_eligible_article_and_enforces_daily_li
         get_settings.cache_clear()
 
 
+def test_daily_publication_limit_three_allows_three_distinct_private_queue_slots(
+    db_session_factory, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("AUTO_PUBLISH", "true")
+    get_settings.cache_clear()
+    current = datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
+    scheduled_for = datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+    try:
+        with db_session_factory() as db:
+            db.add(SchedulerConfig(
+                id=1,
+                automatic_publication_enabled=True,
+                publication_mode="AUTO_PRIVATE",
+                daily_publication_limit=3,
+            ))
+            articles = [Article(
+                title=f"Approved private draft {index}",
+                body="Verified body with official citations.",
+                status=ArticleStatus.APPROVED,
+                validation_status="PASSED",
+                fact_checked_at=current,
+            ) for index in range(4)]
+            db.add_all(articles)
+            db.commit()
+
+            for index, article in enumerate(articles[:3], start=1):
+                result = queue_scheduled_publication_once(
+                    db,
+                    slot_key=f"publication:2026-12-30:{index}",
+                    scheduled_for=scheduled_for,
+                    now=current,
+                )
+                assert result["status"] == "QUEUED"
+                db.get(Article, article.id).publication_status = "PRIVATE_REGISTERED"
+                db.commit()
+
+            blocked = queue_scheduled_publication_once(
+                db,
+                slot_key="publication:2026-12-30:4",
+                scheduled_for=scheduled_for,
+                now=current,
+            )
+            assert blocked["status"] == "LIMIT_REACHED"
+    finally:
+        get_settings.cache_clear()
+
+
 def test_disabling_automatic_publication_cancels_an_unclaimed_queued_item(
     db_session_factory, monkeypatch
 ):

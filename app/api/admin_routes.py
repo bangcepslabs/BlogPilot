@@ -344,7 +344,7 @@ def _scheduler_data(request: Request, db: Session) -> dict:
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": min(2, config.daily_generation_limit),
         "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
-        "daily_publication_limit": min(1, config.daily_publication_limit),
+        "daily_publication_limit": min(3, config.daily_publication_limit),
         "queued_generation_jobs": [
             {
                 "id": job.id,
@@ -945,7 +945,7 @@ def tistory_worker_claim_next(db: Session = Depends(get_db)):  # noqa: B008
             if not reason and queued_run is None:
                 reason = "the scheduled publication run is missing"
             if not reason and _daily_automatic_slots(db, datetime.now(UTC)) > max(
-                0, min(1, config.daily_publication_limit)
+                0, min(3, config.daily_publication_limit)
             ):
                 reason = "the daily publication limit was reduced after queueing"
             if reason:
@@ -1057,7 +1057,7 @@ def tistory_worker_authorize_publication(
         if published_title_duplicates(db, article):
             return {"authorized": False, "reason": "a matching published article exists"}
         if _daily_automatic_slots(db, datetime.now(UTC)) > max(
-            0, min(1, config.daily_publication_limit)
+            0, min(3, config.daily_publication_limit)
         ):
             return {"authorized": False, "reason": "daily publication limit reached"}
 
@@ -1483,7 +1483,7 @@ def pipeline_status(db: Session = Depends(get_db)):  # noqa: B008
             "publication_times": list(config.publication_times),
             "daily_generation_limit": min(2, config.daily_generation_limit),
             "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
-            "daily_automatic_publication_limit": min(1, config.daily_publication_limit)}
+            "daily_automatic_publication_limit": min(3, config.daily_publication_limit)}
 
 
 @router.put("/api/v1/admin/pipeline/control")
@@ -1581,7 +1581,7 @@ def worker_control_status(db: Annotated[Session, Depends(get_db)]):
         "checked_at": heartbeat.checked_at.isoformat() if heartbeat and heartbeat.checked_at else None,
         "daily_generation_limit": min(2, config.daily_generation_limit),
         "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
-        "daily_automatic_publication_limit": min(1, config.daily_publication_limit),
+        "daily_automatic_publication_limit": min(3, config.daily_publication_limit),
     }
 
 

@@ -65,6 +65,241 @@ def test_different_or_invalid_dates_remain_unconfirmed(db_session_factory):
             assert report["fact_issues"]
 
 
+def test_korean_dates_and_quantities_match_equivalent_official_english_units(db_session_factory):
+    evidence = (
+        "The 2026 Octoverse report reports 17.9 billion pushes and 34.3 billion commits "
+        "in the 12 months ending September 30, alongside a sharp rise in agent-led work. "
+        "Ashley Willis shares what she hands off to roughly 40 automations."
+    )
+    body = (
+        "## \uc9d1\uacc4 \ubc94\uc704\n\n"
+        "2026\ub144 9\uc6d4 30\uc77c\uae4c\uc9c0 12\uac1c\uc6d4 \ub3d9\uc548 179\uc5b5 \uac74\uc758 push\uc640 "
+        "343\uc5b5 \uac74\uc758 commit\uc774 \uc9d1\uacc4\ub410\ub2e4. "
+        "\uc0ac\ub840\uc5d0\uc11c\ub294 \uc57d 40\uac1c\uc758 \uc790\ub3d9\ud654\ub97c \uc0ac\uc6a9\ud588\ub2e4."
+    )
+    with db_session_factory() as db:
+        source = _source(db, evidence)
+        report = check_draft(db, _draft(body), source, evidence)
+    assert report["unconfirmed_identifiers"] == []
+
+
+def test_hours_are_not_equivalent_to_months():
+    from app.services.research.identifiers import extract_identifiers, identifier_supported
+
+    claim = extract_identifiers("The interval was 12\uc2dc\uac04.")
+    evidence = extract_identifiers("The report covers the 12 months ending September 30.")
+    assert identifier_supported(claim, evidence)[0] is False
+
+
+def test_generation_prompt_marks_feed_age_as_internal_metadata_only():
+    from app.services.research.generation import VerifiedSource, build_generation_prompt
+
+    item = SourceItem(
+        source_name="GitHub Blog",
+        title="Official source title",
+        url="https://example.org/official",
+        published_at=datetime(2026, 12, 30, 16, tzinfo=UTC),
+        summary="Official source summary",
+        category="IT",
+    )
+    verified = VerifiedSource(
+        title="Official source title",
+        url=item.url,
+        published_at=item.published_at,
+        excerpt="Official source text. " * 8,
+    )
+    prompt = build_generation_prompt(
+        item, verified, now=datetime(2026, 12, 31, 4, tzinfo=UTC)
+    )
+    assert "transient feed metadata for freshness policy only" in prompt
+    assert "never include that derived age" in prompt
+
+
+def test_single_correction_claim_is_durable_and_counts_against_daily_budget(db_session_factory):
+    from app.models.records import DailyAIUsage, SchedulerConfig, WorkerHeartbeat
+    from app.services.research.correction import claim_single_correction
+    from app.services.worker_safety import local_usage_date
+
+    now = datetime(2026, 12, 31, 4, tzinfo=UTC)
+    with db_session_factory() as db:
+        config = SchedulerConfig(id=1, queue_worker_enabled=True, daily_generation_limit=2)
+        heartbeat = WorkerHeartbeat(
+            id=1, available=True, chatgpt_authenticated=True, ai_paused=False,
+            queue_state="IDLE", checked_at=now,
+        )
+        source = _source(db, "Official source sentence. " * 8)
+        article = Article(
+            title="Official source validation guide", body="## Evidence\n\nOriginal draft text.",
+            status=ArticleStatus.REVIEW_PENDING, validation_status="NEEDS_REVIEW",
+        )
+        db.add_all([config, heartbeat, article])
+        db.flush()
+        job = GenerationJob(
+            status="REVIEW_PENDING", source_item_id=source.id,
+            evidence_snapshot=json.dumps({"page_excerpt": "Official source sentence. " * 8}),
+            output="{}",
+        )
+        db.add(job)
+        db.flush()
+        validation = ValidationResult(
+            article_id=article.id, result="NEEDS_REVIEW",
+            details=json.dumps({"generation_job_id": job.id, "fact_issues": ["date mismatch"]}),
+        )
+        db.add(validation)
+        db.add(DailyAIUsage(usage_date=local_usage_date(now), reserved_count=1))
+        db.commit()
+
+        claim = claim_single_correction(db, job.id, now=now)
+        assert claim and claim["attempt"] == 1
+        assert "date mismatch" in claim["prompt"]
+        assert job.status == "CORRECTION_RUNNING"
+        assert db.get(DailyAIUsage, local_usage_date(now)).reserved_count == 2
+        assert claim_single_correction(db, job.id, now=now) is None
+        assert db.get(DailyAIUsage, local_usage_date(now)).reserved_count == 2
+
+
+def test_single_correction_is_blocked_when_daily_budget_is_exhausted(db_session_factory):
+    from app.models.records import DailyAIUsage, SchedulerConfig, WorkerHeartbeat
+    from app.services.research.correction import claim_single_correction
+    from app.services.worker_safety import local_usage_date
+
+    now = datetime(2026, 12, 31, 4, tzinfo=UTC)
+    with db_session_factory() as db:
+        db.add_all([
+            SchedulerConfig(id=1, queue_worker_enabled=True, daily_generation_limit=1),
+            WorkerHeartbeat(id=1, available=True, chatgpt_authenticated=True,
+                            queue_state="IDLE", checked_at=now),
+        ])
+        source = _source(db, "Official source sentence. " * 8)
+        article = Article(title="Official source validation guide", body="draft", status=ArticleStatus.REVIEW_PENDING)
+        db.add(article)
+        db.flush()
+        job = GenerationJob(status="REVIEW_PENDING", source_item_id=source.id,
+                            evidence_snapshot=json.dumps({"page_excerpt": "Official source sentence. " * 8}), output="{}")
+        db.add(job)
+        db.flush()
+        db.add(ValidationResult(article_id=article.id, result="NEEDS_REVIEW",
+                                details=json.dumps({"generation_job_id": job.id, "fact_issues": ["date mismatch"]})))
+        db.add(DailyAIUsage(usage_date=local_usage_date(now), reserved_count=1))
+        db.commit()
+
+        assert claim_single_correction(db, job.id, now=now) is None
+        assert db.get(DailyAIUsage, local_usage_date(now)).reserved_count == 1
+        assert db.get(WorkerHeartbeat, 1).queue_state == "LIMIT_REACHED"
+
+
+def test_corrected_manuscript_is_rechecked_and_unsupported_identifier_stays_pending(db_session_factory):
+    from app.models.records import SchedulerConfig, WorkerHeartbeat
+    from app.services.research.correction import claim_single_correction, complete_single_correction
+
+    now = datetime(2026, 12, 31, 4, tzinfo=UTC)
+    with db_session_factory() as db:
+        db.add_all([
+            SchedulerConfig(id=1, queue_worker_enabled=True, daily_generation_limit=2,
+                            automatic_approval_enabled=True, automatic_approval_initialized=True),
+            WorkerHeartbeat(id=1, available=True, chatgpt_authenticated=True,
+                            queue_state="IDLE", checked_at=now),
+        ])
+        source = _source(db, "Official source describes the supported signing configuration. " * 4)
+        article = Article(title="Official source validation guide", body="## Evidence\n\nOld draft.",
+                          status=ArticleStatus.REVIEW_PENDING, validation_status="NEEDS_REVIEW")
+        db.add(article)
+        db.flush()
+        job = GenerationJob(status="REVIEW_PENDING", source_item_id=source.id,
+                            evidence_snapshot=json.dumps({"page_excerpt": "Official source describes the supported signing configuration. " * 4}),
+                            output="{}")
+        db.add(job)
+        db.flush()
+        db.add(ValidationResult(article_id=article.id, result="NEEDS_REVIEW",
+                                details=json.dumps({"generation_job_id": job.id, "fact_issues": ["initial mismatch"]})))
+        db.commit()
+        claim = claim_single_correction(db, job.id, now=now)
+        assert claim is not None
+
+        corrected = {
+            "title": "Official source validation guide",
+            "seo_description": "This practical guide explains how to validate a supported signing configuration from official documentation.",
+            "category": source.category,
+            "tags": ["security", "signing", "official", "validation", "configuration"],
+            "body_markdown": (
+                "## Official evidence\n\nOfficial source validation guide explains the supported signing configuration. "
+                "This draft also claims version 9.9.9, which is not present in the official source excerpt. "
+                "Operators should compare each claim with the source before making changes."
+            ),
+            "official_sources": [source.url],
+            "fact_claims": [],
+        }
+        job, article, approved = complete_single_correction(db, job.id, json.dumps(corrected))
+        assert not approved
+        assert article.status == ArticleStatus.REVIEW_PENDING
+        latest = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id)
+                           .order_by(ValidationResult.id.desc()).limit(1))
+        details = json.loads(latest.details)
+        assert details["unconfirmed_identifiers"]
+        assert details["automatic_correction"]["status"] == "COMPLETED_RECHECKED"
+
+
+def test_official_source_editor_smoke_article_can_pass_automatic_gate_without_human_factcheck(db_session_factory):
+    from app.models.records import SchedulerConfig
+    from app.services.research.auto_approval import apply_automatic_approval
+
+    sentence = "The passwords were hashed, but with an algorithm that was showing its age."
+    claim = sentence
+    title = "bcrypt 비밀번호 해시의 설계 원리"
+    body = f"# {title}\n\n## 공식 자료 요약\n\n{claim}"
+    with db_session_factory() as db:
+        source = _source(db, sentence + " The official GitHub Blog discusses the bcrypt password hashing algorithm. " * 3)
+        source.source_name = "GitHub Blog"
+        source.url = "https://blog.github.com/security/niels-provos-on-bcrypt-honeypots-ai-agents-and-imagining-how-things-go-wrong/"
+        source.category = "개발"
+        article = Article(
+            title=title, body=body,
+            meta_description="GitHub 공식 인터뷰에서 bcrypt가 비밀번호 해시 속도를 조정하도록 설계된 배경과 의미를 확인한다.",
+            category="개발", tags=["GitHub", "bcrypt", "보안", "해시", "비밀번호"],
+            status=ArticleStatus.REVIEW_PENDING, validation_status="AUTOMATED_CHECKS_PASSED",
+        )
+        db.add(article)
+        db.add(SchedulerConfig(id=1, automatic_approval_enabled=True, automatic_approval_initialized=True))
+        db.flush()
+        job = GenerationJob(status="REVIEW_PENDING", source_item_id=source.id, output="{}")
+        db.add(job)
+        db.flush()
+        claims = [{
+            "claim": claim,
+            "body_sentence": claim,
+            "claim_translation": sentence,
+            "source_sentence": sentence,
+            "source_quote": sentence,
+        }]
+        draft = _draft(body, title)
+        draft.category = source.category
+        draft.tags = article.tags
+        draft.seo_description = article.meta_description
+        check = check_draft(
+            db, draft, source, sentence + " " + "Official supporting context. " * 4,
+            exclude_article_id=article.id,
+        )
+        assert check["quality_status"] == "PASSED", check["quality_issues"]
+        assert check["fact_issues"] == []
+        db.add(ValidationResult(
+            article_id=article.id, result="AUTOMATED_CHECKS_PASSED",
+            details=json.dumps({
+                **check, "generation_job_id": job.id, "source_url": source.url,
+                "source_excerpt": sentence + " " + "Official supporting context. " * 4,
+                "citation_issues": [], "fact_claims": claims,
+            }, ensure_ascii=False),
+        ))
+        db.flush()
+        approved = apply_automatic_approval(db, article)
+        if not approved:
+            latest = db.scalar(select(ValidationResult).where(ValidationResult.article_id == article.id)
+                               .order_by(ValidationResult.id.desc()).limit(1))
+            pytest.fail(json.dumps(json.loads(latest.details)["automatic_approval"], ensure_ascii=False))
+        assert approved is True
+        assert article.status == ArticleStatus.APPROVED
+        assert article.fact_checked_at is None
+
+
 def test_markdown_link_url_date_is_not_a_body_fact_but_label_still_is_checked(db_session_factory):
     with db_session_factory() as db:
         source = _source(db, "The project documentation explains its signing algorithm.")

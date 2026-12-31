@@ -206,7 +206,10 @@ def test_generation_slot_is_idempotent_and_does_not_retry_failed_run(db_session_
     called = []
     with db_session_factory() as db:
         _enabled_config(db)
-        _source(db, title="Ubuntu server security change notice", url="https://github.blog/ubuntu/security/", published_at=now)
+        first_source = _source(
+            db, title="Ubuntu server security change notice",
+            url="https://github.blog/ubuntu/security/", published_at=now,
+        )
         set_worker_status(db, available=True, chatgpt_authenticated=True, now=now)
         db.commit()
 
@@ -216,14 +219,20 @@ def test_generation_slot_is_idempotent_and_does_not_retry_failed_run(db_session_
 
         first = run_generation_once(db, slot_key="generation:2026-12-21:09:00", scheduled_for=now, now=now, request_fn=request_mock)
         second = run_generation_once(db, slot_key="generation:2026-12-21:09:00", scheduled_for=now, now=now, request_fn=request_mock)
+        second_source = _source(
+            db, title="Linux server update validation guide",
+            url="https://github.blog/linux/updates/", published_at=now - timedelta(hours=1),
+        )
+        db.commit()
         later = run_generation_once(db, slot_key="generation:2026-12-21:15:00", scheduled_for=now, now=now, request_fn=request_mock)
         assert first["status"] == "FAILED"
         assert second["status"] == "DUPLICATE"
-        assert later["status"] == "LIMIT_REACHED"
-        assert len(called) == 1
+        assert later["status"] == "FAILED"
+        assert called == [first_source.id, second_source.id]
         run = db.scalar(select(ScheduledRun).where(ScheduledRun.idempotency_key == "generation:2026-12-21:09:00"))
         assert run.error_message == "Queue preparation failed: TimeoutError"
         assert run.source_item_id is not None
+        assert run.source_item_id == first_source.id
 
 
 def test_interrupted_generation_slot_is_terminal_after_restart(db_session_factory):
@@ -285,3 +294,11 @@ def test_scheduled_daily_cap_uses_kst_date_boundary(db_session_factory):
         )
         assert result["status"] == "SUCCEEDED"
         assert result["source_item_id"] == current_day_source.id
+        job = db.scalar(select(GenerationJob).where(GenerationJob.source_item_id == current_day_source.id))
+        job.status = "SUCCEEDED"
+        db.commit()
+        capped = run_generation_once(
+            db, slot_key="generation:second-current-kst-day", scheduled_for=now, now=now,
+            request_fn=request,
+        )
+        assert capped["status"] == "LIMIT_REACHED"

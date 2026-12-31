@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -10,6 +11,7 @@ from app.models.records import (
     DailyAIUsage,
     GenerationJob,
     SchedulerConfig,
+    ValidationResult,
     WorkerHeartbeat,
 )
 
@@ -137,7 +139,9 @@ def claim_codex_job(
         db.rollback()
         raise WorkerBlocked("Codex worker가 연결되지 않았거나 AI 처리가 중지됐다.", status_code)
 
-    if db.scalar(select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")):
+    if db.scalar(select(GenerationJob.id).where(
+        GenerationJob.status.in_(("HOST_CLI_RUNNING", "CORRECTION_RUNNING"))
+    )):
         db.rollback()
         raise WorkerBlocked("이미 다른 생성 요청이 실행 중이다.", 409)
 
@@ -207,7 +211,9 @@ def claim_codex_job(
         db.commit()
         raise WorkerBlocked("Codex daily request limit reached", 429)
     running_job = exists(
-        select(GenerationJob.id).where(GenerationJob.status == "HOST_CLI_RUNNING")
+        select(GenerationJob.id).where(
+            GenerationJob.status.in_(("HOST_CLI_RUNNING", "CORRECTION_RUNNING"))
+        )
     )
     claimed = db.execute(
         update(GenerationJob)
@@ -282,13 +288,29 @@ def acknowledge_worker_stop(db: Session, *, now: datetime | None = None) -> Work
 def recover_interrupted_generation_jobs(db: Session) -> int:
     jobs = list(
         db.scalars(
-            select(GenerationJob).where(GenerationJob.status == "HOST_CLI_RUNNING")
+            select(GenerationJob).where(
+                GenerationJob.status.in_(("HOST_CLI_RUNNING", "CORRECTION_RUNNING"))
+            )
         )
     )
     for job in jobs:
+        was_correction = job.status == "CORRECTION_RUNNING"
         job.status = "FAILED_NO_RETRY"
         job.error_message = "재시작 중 요청이 중단됐다. 결과가 불확실해 자동 재시도하지 않았다."
         finish_codex_job(db, job, succeeded=False)
+        if was_correction:
+            validations = list(db.scalars(select(ValidationResult).order_by(ValidationResult.id.desc())))
+            for validation in validations:
+                try:
+                    details = json.loads(validation.details or "{}")
+                except (TypeError, ValueError):
+                    continue
+                marker = details.get("automatic_correction")
+                if details.get("generation_job_id") == job.id and isinstance(marker, dict):
+                    if marker.get("status") == "CLAIMED":
+                        marker["status"] = "INTERRUPTED_NO_RETRY"
+                        validation.details = json.dumps(details, ensure_ascii=False)
+                    break
     if jobs:
         # The provider may have completed remotely before the local process died.
         # Do not permit a different request until an administrator reviews the stop.

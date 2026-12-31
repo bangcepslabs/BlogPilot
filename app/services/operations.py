@@ -156,7 +156,7 @@ def operations_snapshot(db: Session, *, scheduler_running: bool, now: datetime |
         "today_generation_count": usage.reserved_count if usage else 0,
         "daily_generation_limit": min(2, config.daily_generation_limit),
         "daily_scheduled_generation_limit": min(1, config.daily_scheduled_generation_limit),
-        "daily_publication_limit": min(1, config.daily_publication_limit),
+        "daily_publication_limit": min(3, config.daily_publication_limit),
         "automatic_publication_configured": config.automatic_publication_enabled,
         "automatic_publication_enabled": auto_publication_available,
         "publication_mode": config.publication_mode,

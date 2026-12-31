@@ -53,7 +53,7 @@ def test_admin_automation_controls_are_persistent_and_clamped(client, db_session
         assert config.discord_notifications_enabled is True
 
 
-def test_admin_cannot_raise_generation_or_publication_limits(client):
+def test_admin_cannot_raise_generation_limits(client):
     response = client.put(
         "/api/v1/admin/scheduler",
         json={
@@ -65,6 +65,23 @@ def test_admin_cannot_raise_generation_or_publication_limits(client):
         },
     )
     assert response.status_code == 422
+
+
+def test_admin_can_set_publication_limit_to_three_for_isolated_verification(
+    client, db_session_factory
+):
+    response = client.put(
+        "/api/v1/admin/scheduler",
+        json={
+            "collection_enabled": False,
+            "collection_times": ["06:00"],
+            "daily_publication_limit": 3,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["daily_publication_limit"] == 3
+    with db_session_factory() as db:
+        assert db.get(SchedulerConfig, 1).daily_publication_limit == 3
 
 
 def test_legacy_auto_approval_environment_is_imported_once(db_session_factory, monkeypatch):

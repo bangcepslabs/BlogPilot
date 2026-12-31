@@ -252,7 +252,7 @@ def run_generation_once(
     active = db.scalar(
         select(GenerationJob.id).where(
             or_(
-                GenerationJob.status == "HOST_CLI_RUNNING",
+                GenerationJob.status.in_(("HOST_CLI_RUNNING", "CORRECTION_RUNNING")),
                 (GenerationJob.status == "AWAITING_HOST_CLI") & GenerationJob.approved_for_queue.is_(True),
             ),
         ).limit(1)
@@ -280,6 +280,7 @@ def run_generation_once(
             ScheduledRun.source_item_id.is_not(None),
             ScheduledRun.scheduled_for >= start_day,
             ScheduledRun.scheduled_for < end_day,
+            ScheduledRun.status == "SUCCEEDED",
         )
     ) or 0
     scheduled_limit = max(0, min(1, config.daily_scheduled_generation_limit))

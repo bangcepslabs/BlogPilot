@@ -111,7 +111,7 @@ def queue_scheduled_publication_once(
         db.rollback()
         return {"status": "DUPLICATE"}
 
-    if _daily_automatic_slots(db, current) >= max(0, min(1, config.daily_publication_limit)):
+    if _daily_automatic_slots(db, current) >= max(0, min(3, config.daily_publication_limit)):
         run.status = "LIMIT_REACHED"
         run.error_message = "Daily automatic publication limit reached"
         run.result_summary = json.dumps({"mode": config.publication_mode})

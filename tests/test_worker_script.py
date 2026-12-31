@@ -74,6 +74,39 @@ def test_queue_watch_stops_without_claiming_when_persisted_stop_state_is_present
     assert calls == [("/api/v1/worker/queue/status", None)]
 
 
+def test_queue_watch_runs_only_server_claimed_single_correction(monkeypatch):
+    calls = []
+
+    def api(path, *, method, payload=None):
+        calls.append((path, payload))
+        if path.endswith("/queue/status"):
+            return {"enabled": True, "queue_state": "IDLE"}
+        if path.endswith("/queue/claim-next"):
+            return {"status": "HOST_CLI_RUNNING", "job_id": 21, "prompt": "original"}
+        if path.endswith("/21/complete"):
+            return {"job": {"status": "REVIEW_PENDING"}, "article": {"id": 31, "status": "REVIEW_PENDING"}}
+        if path.endswith("/correction/claim"):
+            return {"job_id": 21, "attempt": 1, "prompt": "correct only listed failures"}
+        if path.endswith("/correction/complete"):
+            return {"job": {"status": "REVIEW_PENDING"}, "article": {"id": 31, "status": "REVIEW_PENDING"}}
+        return {"status": "recorded"}
+
+    class Provider:
+        def __init__(self):
+            self.prompts = []
+
+        def generate(self, prompt):
+            self.prompts.append(prompt)
+            return "result"
+
+    provider = Provider()
+    monkeypatch.setattr(run_codex_job, "api_json", api)
+    assert run_codex_job.queue_watch(provider, max_cycles=1, sleeper=lambda _: None) == 0
+    assert provider.prompts == ["original", "correct only listed failures"]
+    assert sum(path.endswith("/correction/claim") for path, _ in calls) == 1
+    assert sum(path.endswith("/correction/complete") for path, _ in calls) == 1
+
+
 @pytest.mark.parametrize(
     ("failure_kind", "authentication_error", "expected_state"),
     [
