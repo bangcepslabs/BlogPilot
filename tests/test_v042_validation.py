@@ -13,7 +13,7 @@ from app.models.records import (
     SourceItem,
     ValidationResult,
 )
-from app.services.research.auto_approval import automatic_approval_checks
+from app.services.research.auto_approval import automatic_approval_checks, evaluate_fact_claims
 from app.services.research.content_checks import check_draft
 from app.services.research.revalidation import revalidate_edited_article
 
@@ -91,6 +91,69 @@ def test_hours_are_not_equivalent_to_months():
     assert identifier_supported(claim, evidence)[0] is False
 
 
+def test_hyphenated_node_scale_and_terminal_version_period_match_source():
+    from app.services.research.identifiers import extract_identifiers, identifier_supported
+
+    claim = extract_identifiers("Kubernetes v1.37에서 5,000개 노드 테스트를 수행했다.")
+    evidence = extract_identifiers(
+        "The v1.37 release reports 5,000-node scale tests."
+    )
+
+    assert {item["value"] for item in claim} == {"v1.37", "5000|count"}
+    assert {item["value"] for item in evidence} == {"v1.37", "5000|count"}
+    assert identifier_supported(claim, evidence) == (True, [])
+
+
+def test_terminal_period_is_allowed_but_version_continuation_is_not_truncated():
+    from app.services.research.identifiers import extract_identifiers
+
+    terminal = extract_identifiers("The release is v1.37.")
+    continued = extract_identifiers("The release is v1.37.0.2.")
+
+    assert [item["value"] for item in terminal] == ["v1.37"]
+    assert [item["value"] for item in continued] == ["v1.37.0.2"]
+
+
+def test_official_quote_matching_ignores_html_whitespace_before_punctuation():
+    sentence = "The benchmark used etcd, lifting throughput to 1,800 QPS."
+    claim = {
+        "claim": sentence,
+        "source_sentence": sentence,
+        "source_quote": sentence,
+    }
+
+    results, all_supported = evaluate_fact_claims(
+        [claim], "The benchmark used etcd , lifting throughput to 1,800 QPS."
+    )
+
+    assert all_supported is True
+    assert results[0]["source_quote_present"] is True
+
+
+def test_generation_prompt_requires_evidence_ledger_before_article_drafting():
+    from app.services.research.generation import VerifiedSource, build_generation_prompt
+
+    item = SourceItem(
+        source_name="Official source", title="Official source title",
+        url="https://example.org/official", published_at=datetime(2026, 12, 30, tzinfo=UTC),
+        summary="S" * 3_000, category="IT",
+    )
+    prompt = build_generation_prompt(
+        item,
+        VerifiedSource(
+            title=item.title, url=item.url, published_at=item.published_at,
+            excerpt="E" * 12_000,
+        ),
+    )
+
+    ledger = prompt.index("First build a source evidence ledger")
+    drafting = prompt.index("Then write the article from that ledger")
+    assert ledger < drafting
+    assert "record one complete source sentence copied verbatim" in prompt
+    assert "Do not infer a fact from a URL, feed title, or feed summary" in prompt
+    assert len(prompt) <= 20_000
+
+
 def test_generation_prompt_marks_feed_age_as_internal_metadata_only():
     from app.services.research.generation import VerifiedSource, build_generation_prompt
 
@@ -128,6 +191,7 @@ def test_single_correction_claim_is_durable_and_counts_against_daily_budget(db_s
             queue_state="IDLE", checked_at=now,
         )
         source = _source(db, "Official source sentence. " * 8)
+        long_evidence = "Official source sentence. " * 240 + "LAST OFFICIAL EVIDENCE SENTENCE."
         article = Article(
             title="Official source validation guide", body="## Evidence\n\nOriginal draft text.",
             status=ArticleStatus.REVIEW_PENDING, validation_status="NEEDS_REVIEW",
@@ -136,7 +200,7 @@ def test_single_correction_claim_is_durable_and_counts_against_daily_budget(db_s
         db.flush()
         job = GenerationJob(
             status="REVIEW_PENDING", source_item_id=source.id,
-            evidence_snapshot=json.dumps({"page_excerpt": "Official source sentence. " * 8}),
+                evidence_snapshot=json.dumps({"page_excerpt": long_evidence}),
             output="{}",
         )
         db.add(job)
@@ -152,6 +216,8 @@ def test_single_correction_claim_is_durable_and_counts_against_daily_budget(db_s
         claim = claim_single_correction(db, job.id, now=now)
         assert claim and claim["attempt"] == 1
         assert "date mismatch" in claim["prompt"]
+        assert "First build a source evidence ledger" in claim["prompt"]
+        assert "LAST OFFICIAL EVIDENCE SENTENCE." in claim["prompt"]
         assert job.status == "CORRECTION_RUNNING"
         assert db.get(DailyAIUsage, local_usage_date(now)).reserved_count == 2
         assert claim_single_correction(db, job.id, now=now) is None

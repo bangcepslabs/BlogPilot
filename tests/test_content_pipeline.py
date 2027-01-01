@@ -144,6 +144,31 @@ def test_source_verifier_rejects_redirect_to_unapproved_host(db_session_factory)
         client.close()
 
 
+def test_source_verifier_keeps_supported_evidence_after_eight_thousand_characters(db_session_factory):
+    final_fact = "The official benchmark reports the final supported result."
+    page = "<html><title>Official page</title><body><p>" + ("Background detail. " * 500)
+    page += f"</p><p>{final_fact}</p></body></html>"
+    item = SourceItem(
+        source_name=FEEDS[0].name,
+        title="Official source",
+        url="https://www.microsoft.com/en-us/security/blog/2026/12/15/example/",
+        summary="Official summary",
+        category="security",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        )
+    )
+    try:
+        verified = verify_source(item, client=client)
+    finally:
+        client.close()
+
+    assert len(verified.excerpt) > 8_000
+    assert verified.excerpt.endswith(final_fact)
+
+
 def test_generation_prompt_marks_source_as_untrusted_data():
     item = SourceItem(
         source_name=FEEDS[0].name,

@@ -27,14 +27,14 @@ _MONTH_DAY = re.compile(
     re.IGNORECASE,
 )
 _VERSION_OR_CVE = re.compile(
-    r"CVE-\d{4}-\d{4,7}|(?<![A-Za-z0-9.])v?\d+(?:\.\d+){1,3}(?![A-Za-z0-9.])",
+    r"CVE-\d{4}-\d{4,7}|(?<![A-Za-z0-9.])v?\d+(?:\.\d+){1,3}(?![A-Za-z0-9]|\.\d)",
     re.IGNORECASE,
 )
 _QUANTITY = re.compile(
     r"(?<![A-Za-z0-9.])(?P<approx>(?:approximately|about|roughly|around)\s*|~|\uc57d\s*)?"
-    r"(?P<number>\d[\d,]*(?:\.\d+)?)\s*"
+    r"(?P<number>\d[\d,]*(?:\.\d+)?)\s*-?\s*"
     r"(?P<unit>billion|millions?|trillions?|thousands?|months?|hours?|minutes?|seconds?|years?|"
-    r"automations?|commits?|pushes|percent|milliseconds?|MB|GB|TB|%|"
+    r"automations?|commits?|pushes|percent|milliseconds?|nodes?|MB|GB|TB|%|"
     r"\uac1c\uc6d4|\uc2dc\uac04|\ubd84|\ucd08|\ub144|\uc5b5|\ub9cc|\uac1c|\uac74|\ud68c|\uba85)"
     r"(?![A-Za-z])",
     re.IGNORECASE,

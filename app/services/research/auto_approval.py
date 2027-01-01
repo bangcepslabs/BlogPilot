@@ -48,7 +48,12 @@ _KOREAN_CONCEPTS = (
 
 
 def _normalized_text(value: str) -> str:
-    return re.sub(r"\s+", " ", value or "").strip().casefold()
+    normalized = re.sub(r"\s+", " ", value or "").strip()
+    # HTML text extraction can leave a space before punctuation when inline
+    # nodes are joined. Remove only that layout artifact; retain all words.
+    normalized = re.sub(r"\s+([,.;:!?%)\]])", r"\1", normalized)
+    normalized = re.sub(r"([([{])\s+", r"\1", normalized)
+    return normalized.casefold()
 
 
 def _english_tokens(value: str) -> set[str]:

@@ -26,7 +26,11 @@ from app.models.records import (
 from app.services.article_history import record_article_history
 from app.services.research.auto_approval import apply_automatic_approval
 from app.services.research.content_checks import check_draft
-from app.services.research.generation import MAX_RESULT_BYTES, _parse_result
+from app.services.research.generation import (
+    MAX_RESULT_BYTES,
+    _parse_result,
+    evidence_first_instructions,
+)
 from app.services.worker_safety import MAX_DAILY_CODEX_REQUESTS, local_usage_date, worker_is_ready
 
 
@@ -144,6 +148,8 @@ def claim_single_correction(db: Session, job_id: int, *, now: datetime | None = 
         current_draft = {key: old_output.get(key) for key in current_draft}
     prompt = (
         "Correct the existing Korean technical article using only the supplied official page excerpt. "
+        + evidence_first_instructions()
+        + " "
         "This is the only permitted correction attempt. Address every listed failure without weakening "
         "any factual or quality criterion. Remove unsupported claims, stale feed-age claims, and values "
         "that do not exactly match the source. Preserve only facts whose source sentence supports the "
@@ -155,7 +161,7 @@ def claim_single_correction(db: Session, job_id: int, *, now: datetime | None = 
         "body_markdown, official_sources (exact URL), and fact_claims (array of {claim, body_sentence, "
         "claim_translation, source_sentence, source_quote}). Do not add schema keys.\n\n"
         f"FAILURE REASONS:\n{json.dumps(reasons, ensure_ascii=False)}\n\n"
-        f"OFFICIAL EVIDENCE:\n{json.dumps({'official_url': source.url, 'page_title': evidence_snapshot.get('page_title'), 'page_excerpt': evidence[:5000], 'published_at': evidence_snapshot.get('published_at')}, ensure_ascii=False)}\n\n"
+        f"OFFICIAL EVIDENCE:\n{json.dumps({'official_url': source.url, 'page_title': evidence_snapshot.get('page_title'), 'page_excerpt': evidence[:9_000], 'published_at': evidence_snapshot.get('published_at')}, ensure_ascii=False)}\n\n"
         f"CURRENT DRAFT JSON:\n{json.dumps(current_draft, ensure_ascii=False)}"
     )
     if len(prompt) > 20_000:
