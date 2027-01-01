@@ -253,7 +253,12 @@ def evidence_first_instructions() -> str:
         "value, unit, date, version, polarity, condition, and scope. For Korean claims, provide a "
         "literal English translation using source wording and notation; do not convert symbols such "
         "as × into a different quantity phrase. Source quotes must be verbatim and contained in the "
-        "recorded source sentence."
+        "recorded source sentence. Keep claim_translation limited to the claim itself: do not add "
+        "attribution such as 'the article explains'. Do not combine facts from multiple source "
+        "sentences into one claim; split them into separate atomic claims with separate evidence. "
+        "Preserve modality too: do not turn an assertion into 'may/can', or a possibility into a "
+        "certainty. If the source sentence or quote is missing from page_excerpt, leave the claim "
+        "unverified instead of paraphrasing evidence or inferring support from nearby context."
     )
 
 

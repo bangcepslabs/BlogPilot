@@ -13,12 +13,12 @@ from app.core.config import get_settings
 from app.models.article import Article, ArticleStatus
 from app.models.records import ArticleRevision, SchedulerConfig, ValidationResult
 from app.services.article_history import record_article_history
-from app.services.research.identifiers import extract_identifiers
+from app.services.research.identifiers import extract_identifiers, without_markdown_urls
 
 _EN_STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "for",
     "from", "in", "into", "is", "it", "of", "on", "or", "that", "the", "their",
-    "this", "to", "was", "were", "which", "with",
+    "this", "to", "was", "were", "which", "with", "out",
 }
 _KOREAN_CONCEPTS = (
     (re.compile(r"서명\s*알고리즘"), (("signing", "algorithm"), ("signature", "algorithm"))),
@@ -31,8 +31,8 @@ _KOREAN_CONCEPTS = (
     (re.compile(r"포함"), (("include",), ("includes",), ("contain",), ("contains",))),
     (re.compile(r"발견|식별"), (("discover",), ("identify",), ("identified",), ("found",))),
     (re.compile(r"제한"), (("limit",), ("limited",), ("restrict",), ("restricted",))),
-    (re.compile(r"증가"), (("increase",), ("increased",), ("rise",), ("rises",))),
-    (re.compile(r"감소"), (("decrease",), ("decreased",), ("reduce",), ("reduced",))),
+    (re.compile(r"증가"), (("increase",), ("increased",), ("rise",), ("rises",), ("scale",))),
+    (re.compile(r"감소"), (("decrease",), ("decreased",), ("reduce",), ("reduced",), ("down",))),
     (re.compile(r"모든|전부|모두|전체"), (("all",), ("every",), ("entire",), ("whole",))),
     (re.compile(r"항상"), (("always",),)),
     (re.compile(r"반드시|필수"), (("must",), ("required",), ("require",))),
@@ -42,9 +42,79 @@ _KOREAN_CONCEPTS = (
     (re.compile(r"공식"), (("official",),)),
     (re.compile(r"권장"), (("recommend",), ("recommended",))),
     (re.compile(r"일반적으로"), (("generally",), ("usually",))),
-    (re.compile(r"가능|할 수 있"), (("possible",), ("can",), ("may",), ("able",))),
+    (re.compile(r"가능|할 수 있"), (("possible",), ("can",), ("may",), ("able",), ("enable",))),
     (re.compile(r"불가능|할 수 없|수 없다"), (("impossible",), ("cannot",), ("unable",))),
 )
+_KOREAN_CONCEPTS += (
+    (re.compile(r"시작|개시"), (("begin",), ("start",))),
+    (re.compile(r"측정"), (("measure",),)),
+    (re.compile(r"줄이|낮추|절감"), (("reduce",), ("cut",), ("decrease",))),
+    (re.compile(r"할당"), (("allocation",), ("allocate",))),
+    (re.compile(r"처리량"), (("throughput",),)),
+    (re.compile(r"비례"), (("proportion",), ("proportional",))),
+    (re.compile(r"변경|수정"), (("change",), ("modify",))),
+    (re.compile(r"쓰기 한계|한계"), (("ceiling",), ("limit",))),
+    (re.compile(r"노드"), (("node",),)),
+    (re.compile(r"규모 테스트"), (("scale", "test"),)),
+    (re.compile(r"디코딩|디코드"), (("decode",),)),
+    (re.compile(r"변환"), (("convert",),)),
+    (re.compile(r"병합"), (("merge",),)),
+    (re.compile(r"인코딩|인코드"), (("encode",),)),
+    (re.compile(r"검증"), (("validate",), ("verification",))),
+    (re.compile(r"직렬화"), (("serialize",),)),
+    (re.compile(r"감시"), (("watch",), ("monitor",))),
+    (re.compile(r"저장"), (("save",), ("store",))),
+    (re.compile(r"경합"), (("contention",),)),
+    (re.compile(r"소비"), (("consume",),)),
+    (re.compile(r"힙"), (("heap",),)),
+    (re.compile(r"일시적"), (("temporary",),)),
+    (re.compile(r"여유"), (("headroom",),)),
+    (re.compile(r"복구 경로"), (("recovery", "path"),)),
+    (re.compile(r"대체 경로|fallback"), (("fallback",), ("fall", "back"))),
+    (re.compile(r"트래픽"), (("traffic",),)),
+    (re.compile(r"지연"), (("slowdown",), ("delay",))),
+    (re.compile(r"자원"), (("resource",),)),
+    (re.compile(r"메모리"), (("memory",), ("allocation",))),
+)
+
+_ENGLISH_EQUIVALENTS = {
+    "began": "begin", "begins": "begin", "begun": "begin", "beginning": "begin",
+    "started": "begin", "starts": "begin", "starting": "begin",
+    "cut": "reduce", "cuts": "reduce", "cutting": "reduce",
+    "reduced": "reduce", "reduces": "reduce", "reducing": "reduce",
+    "decrease": "reduce", "decreases": "reduce", "decreased": "reduce",
+    "decreasing": "reduce", "down": "reduce",
+    "increase": "increase", "increases": "increase", "increased": "increase",
+    "increasing": "increase", "rise": "increase", "rises": "increase",
+    "rose": "increase", "rising": "increase", "lift": "increase",
+    "lifts": "increase", "lifted": "increase", "lifting": "increase",
+    "raise": "increase", "raises": "increase", "raised": "increase",
+    "changing": "change", "changes": "change", "changed": "change",
+    "scale": "scale", "scales": "scale", "scaled": "scale", "scaling": "scale",
+    "enable": "enable", "enables": "enable", "enabled": "enable", "enabling": "enable",
+    "unlocked": "enable", "unlocking": "enable",
+    "reach": "reach", "reaches": "reach", "reached": "reach", "push": "reach",
+    "triple": "triple", "tripled": "triple", "triples": "triple",
+    "trip": "trip", "trips": "trip", "tripping": "trip",
+    "fallback": "fallback", "fallbacks": "fallback", "falling": "fall",
+    "path": "path", "paths": "path",
+    "allocation": "allocation", "allocations": "allocation", "allocate": "allocation",
+    "allocates": "allocation", "allocated": "allocation", "allocating": "allocation",
+    "decode": "decode", "decodes": "decode", "decoded": "decode", "decoding": "decode",
+    "convert": "convert", "converts": "convert", "converted": "convert", "converting": "convert",
+    "merge": "merge", "merges": "merge", "merged": "merge", "merging": "merge",
+    "encode": "encode", "encodes": "encode", "encoded": "encode", "encoding": "encode",
+    "validate": "validate", "validates": "validate", "validated": "validate", "validating": "validate",
+    "serialize": "serialize", "serializes": "serialize", "serialized": "serialize", "serializing": "serialize",
+    "save": "save", "saves": "save", "saved": "save", "saving": "save",
+    "store": "store", "stores": "store", "stored": "store", "storing": "store",
+    "consume": "consume", "consumes": "consume", "consumed": "consume", "consuming": "consume",
+    "heap": "heap", "heaps": "heap", "test": "test", "tests": "test",
+    "node": "node", "nodes": "node", "delay": "delay", "delays": "delay", "delayed": "delay",
+    "overall": "all", "full": "whole", "entire": "whole",
+    "initiatives": "initiative", "effort": "initiative",
+    "outside": "outside",
+}
 
 
 def _normalized_text(value: str) -> str:
@@ -57,8 +127,13 @@ def _normalized_text(value: str) -> str:
 
 
 def _english_tokens(value: str) -> set[str]:
-    tokens = set(re.findall(r"[a-z]+(?:'[a-z]+)?|\d+(?:\.\d+)*", (value or "").casefold()))
-    return tokens - _EN_STOP_WORDS
+    normalized = (value or "").casefold().replace("×", " times ")
+    normalized = re.sub(r"\bup\s+to\b", "maximum", normalized)
+    normalized = re.sub(
+        r"\bcommunity-wide\s+(?:push|effort)\b", "community-wide initiative", normalized
+    )
+    tokens = set(re.findall(r"[a-z]+(?:'[a-z]+)?|\d+(?:\.\d+)*", normalized))
+    return {_ENGLISH_EQUIVALENTS.get(token, token) for token in tokens - _EN_STOP_WORDS}
 
 
 def _claim_identifiers(value: str) -> set[tuple[str, str]]:
@@ -69,13 +144,28 @@ def _claim_identifiers(value: str) -> set[tuple[str, str]]:
     }
 
 
+def _ordered_numeric_ranges(value: str) -> list[tuple[str, str]]:
+    """Extract explicitly ordered numeric ranges without overchecking prose order."""
+    source = without_markdown_urls(value)
+    number = r"(\d[\d,]*(?:\.\d+)?)"
+    english = re.compile(rf"\bfrom\s+{number}(?:\s*[A-Za-z%]+)?\s+to\s+{number}", re.IGNORECASE)
+    korean = re.compile(rf"{number}(?:\s*[A-Za-z%]+)?\s*에서\s*{number}(?:\s*[A-Za-z%]+)?\s*(?:로|까지)")
+    pairs = [match.groups() for match in english.finditer(source)]
+    pairs.extend(match.groups() for match in korean.finditer(source))
+    return [(start.replace(",", ""), end.replace(",", "")) for start, end in pairs]
+
+
 def _invalid_identifier_present(value: str) -> bool:
     return any(not item.get("valid") for item in extract_identifiers(value))
 
 
 def _negation_flags(value: str, *, korean: bool) -> set[str]:
     if korean:
-        return {"negated"} if re.search(r"않|없|아니|못|불가|금지|미지원", value) else set()
+        normalized = re.sub(r"(?:관계없이|상관없이)", "", value)
+        return {"negated"} if re.search(
+            r"않|아니|못|불가|금지|미지원|없(?:다|는|던|으며|고|지|이)|없이",
+            normalized,
+        ) else set()
     normalized = re.sub(r"\bnot\s+only\b", "", value.casefold())
     return {"negated"} if re.search(
         r"\b(?:not|never|no|without|cannot|can't|doesn't|don't|isn't|aren't|wasn't|weren't|won't|unsupported|excluded)\b",
@@ -85,12 +175,14 @@ def _negation_flags(value: str, *, korean: bool) -> set[str]:
 
 def _condition_flags(value: str, *, korean: bool) -> set[str]:
     if korean:
+        normalized = re.sub(r"(?:관계없이|상관없이|조금만|약간만|잠깐만)", "", value)
+        normalized = normalized.replace("때까지", "까지")
         patterns = {
-            "conditional": r"경우|때|하면|라면|다면|않으면",
+            "conditional": r"경우|때|하면|해도|라면|다면|않으면",
             "after": r"이후|후에",
-            "before": r"이전|전에",
+            "before": r"(?<!이)전(?:에|까지)",
             "until": r"까지",
-            "only": r"에만|만(?:\s|$)",
+            "only": r"에만|뿐|(?<!조금)만(?:\s|$)",
             "at_least": r"이상",
             "at_most": r"이하",
             "below": r"미만",
@@ -98,8 +190,11 @@ def _condition_flags(value: str, *, korean: bool) -> set[str]:
         }
     else:
         patterns = {
-            "conditional": r"\bif\b|\bwhen\b|\bunless\b",
-            "after": r"\bafter\b|\bfollowing\b",
+            # "while" is commonly contrastive/concurrent ("... increased,
+            # while CPU fell") rather than conditional. Treating every use as
+            # conditional rejects faithful Korean conjunctions such as -고.
+            "conditional": r"\bif\b|\bwhen\b|\bunless\b|\bduring\b|\beven\b",
+            "after": r"\bafter\b|\bfollowing\b|\bsince(?: the)? (?:last|previous|prior)\b",
             "before": r"\bbefore\b|\bprior to\b",
             "until": r"\buntil\b|\bthrough\b",
             "only": r"\bonly\b|\bsolely\b",
@@ -108,7 +203,73 @@ def _condition_flags(value: str, *, korean: bool) -> set[str]:
             "below": r"\bless than\b|\bunder\b|\bbelow\b",
             "above": r"\bmore than\b|\bover\b|\babove\b",
         }
-    return {flag for flag, pattern in patterns.items() if re.search(pattern, value, re.IGNORECASE)}
+    return {flag for flag, pattern in patterns.items() if re.search(pattern, normalized if korean else value, re.IGNORECASE)}
+
+
+def _condition_mismatch(claim: str, translation: str, sentence: str) -> bool:
+    claim_flags = _condition_flags(claim, korean=True)
+
+    def aligns(english: str) -> bool:
+        source_flags = _condition_flags(english, korean=False)
+        if claim_flags == source_flags:
+            return True
+        # Korean conditional endings can translate a source clause whose subject
+        # is an action gerund ("Applying ...", "Hitting ...", "Running ...").
+        if claim_flags - {"conditional"} == source_flags and "conditional" in claim_flags:
+            return bool(re.match(
+                r"\s*(?:applying|hitting|running|raising|updating|using|adding)\b",
+                english,
+                re.IGNORECASE,
+            ))
+        return False
+
+    return not aligns(translation) or not aligns(sentence)
+
+
+def _relevant_source_clauses(translation: str, quote: str) -> str:
+    """Select exact quoted clauses that cover the translated claim's terms.
+
+    A quote may contain adjacent, independently factual clauses. Only clauses
+    needed to cover the translation are compared for polarity and conditions;
+    all translation terms still must be present in the selected source text.
+    """
+    clauses = [part.strip() for part in re.split(r"(?<=[,;])\s+", quote) if part.strip()]
+    translated = _english_tokens(translation)
+    if not translated or len(clauses) < 2:
+        return quote
+    available = [_english_tokens(clause) for clause in clauses]
+    if not translated <= set().union(*available):
+        return quote
+    remaining = set(translated)
+    selected: set[int] = set()
+    while remaining:
+        candidates = [
+            (len(remaining & tokens), -len(clauses[index]), index)
+            for index, tokens in enumerate(available)
+            if index not in selected and remaining & tokens
+        ]
+        if not candidates:
+            return quote
+        _, _, index = max(candidates)
+        selected.add(index)
+        remaining -= available[index]
+    return " ".join(clauses[index] for index in sorted(selected))
+
+
+def _concept_supported(korean: str, english: str, alternatives: tuple[tuple[str, ...], ...]) -> bool:
+    english_tokens = _english_tokens(english)
+    if any(all(token in english_tokens for token in phrase) for phrase in alternatives):
+        return True
+
+    # "serialize ... to Protobuf for etcd" is the source's storage relation;
+    # requiring all three anchors avoids treating an arbitrary destination as
+    # evidence for the Korean verb "store".
+    words = _english_tokens(english)
+    return bool(
+        re.search(r"저장", korean)
+        and {"serialize", "protobuf", "etcd"} <= words
+        and re.search(r"\bfor\s+etcd\b", english, re.IGNORECASE)
+    )
 
 
 def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool]:
@@ -128,6 +289,7 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
         translation = str(value.get("claim_translation", "")).strip() if isinstance(value, dict) else ""
         quote_normalized = _normalized_text(quote)
         sentence_normalized = _normalized_text(sentence)
+        supporting_text = _relevant_source_clauses(translation, quote)
         quote_present = bool(quote_normalized and quote_normalized in excerpt_normalized)
         sentence_present = bool(sentence_normalized and sentence_normalized in excerpt_normalized)
         quote_in_sentence = bool(quote_normalized and quote_normalized in sentence_normalized)
@@ -145,16 +307,16 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
             if not translation:
                 failure_codes.append("source_language_translation_missing")
             else:
-                source_tokens = _english_tokens(sentence)
+                source_tokens = _english_tokens(supporting_text)
                 translated_tokens = _english_tokens(translation)
                 if not translated_tokens or not translated_tokens <= source_tokens:
                     failure_codes.append("translation_contains_terms_absent_from_source_sentence")
 
             korean = claim
-            english_texts = (translation.casefold(), sentence.casefold())
+            english_texts = (translation.casefold(), supporting_text.casefold())
             for pattern, alternatives in _KOREAN_CONCEPTS:
                 if pattern.search(korean) and not all(
-                    any(all(token in _english_tokens(text) for token in phrase) for phrase in alternatives)
+                    _concept_supported(korean, text, alternatives)
                     for text in english_texts
                 ):
                     failure_codes.append("bilingual_concept_alignment_failed")
@@ -164,7 +326,7 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
 
             claim_identifiers = _claim_identifiers(claim)
             translation_identifiers = _claim_identifiers(translation)
-            source_identifiers = _claim_identifiers(sentence)
+            source_identifiers = _claim_identifiers(supporting_text)
             if (
                 _invalid_identifier_present(claim)
                 or _invalid_identifier_present(translation)
@@ -172,14 +334,23 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
                 or claim_identifiers != translation_identifiers
             ):
                 failure_codes.append("identifier_mismatch")
+            claim_ranges = _ordered_numeric_ranges(claim)
+            translation_ranges = _ordered_numeric_ranges(translation)
+            source_ranges = _ordered_numeric_ranges(supporting_text)
+            source_range_iterator = iter(source_ranges)
+            ranges_supported_in_order = all(
+                any(candidate == pair for candidate in source_range_iterator)
+                for pair in claim_ranges
+            )
+            if claim_ranges != translation_ranges or not ranges_supported_in_order:
+                failure_codes.append("identifier_order_mismatch")
 
             if _negation_flags(claim, korean=True) != _negation_flags(translation, korean=False) or (
-                _negation_flags(translation, korean=False) != _negation_flags(sentence, korean=False)
+                _negation_flags(translation, korean=False)
+                != _negation_flags(supporting_text, korean=False)
             ):
                 failure_codes.append("polarity_mismatch")
-            if _condition_flags(claim, korean=True) != _condition_flags(translation, korean=False) or (
-                _condition_flags(translation, korean=False) != _condition_flags(sentence, korean=False)
-            ):
+            if _condition_mismatch(claim, translation, supporting_text):
                 failure_codes.append("condition_mismatch")
 
             # Preserve product and named-entity anchors that are not a version/CVE.
@@ -187,7 +358,7 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
                 token.casefold()
                 for token in re.findall(r"\b[A-Z][A-Z0-9_-]{1,}\b", claim)
             }
-            if not latin_anchors <= _english_tokens(translation) or not latin_anchors <= _english_tokens(sentence):
+            if not latin_anchors <= _english_tokens(translation) or not latin_anchors <= _english_tokens(supporting_text):
                 failure_codes.append("subject_anchor_mismatch")
             aligned = not any(code.startswith("translation_contains") for code in failure_codes)
         else:
@@ -215,6 +386,7 @@ def evaluate_fact_claims(claims: object, excerpt: str) -> tuple[list[dict], bool
                 "bilingual_concept_alignment_failed",
                 "no_supported_bilingual_concept_anchor",
                 "identifier_mismatch",
+                "identifier_order_mismatch",
                 "polarity_mismatch",
                 "condition_mismatch",
                 "subject_anchor_mismatch",

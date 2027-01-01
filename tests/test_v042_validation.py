@@ -130,6 +130,112 @@ def test_official_quote_matching_ignores_html_whitespace_before_punctuation():
     assert results[0]["source_quote_present"] is True
 
 
+@pytest.mark.parametrize(
+    ("claim", "translation", "sentence", "expected"),
+    [
+        (
+            "이전 릴리스 이후 요청당 할당 바이트는 30% 감소했다.",
+            "Since the last release, contributors cut per-request bytes allocated by 30%.",
+            "Since last release, contributors reduced overall per-request bytes allocated by 30%.",
+            True,
+        ),
+        (
+            "원본 객체 크기의 최대 150배에 해당하는 바이트가 할당된다.",
+            "The object update allocates up to 150 times more bytes than the original object size.",
+            "The object update allocates up to 150× more bytes than the original object size.",
+            True,
+        ),
+        (
+            "이전 릴리스 이후 요청당 할당 바이트는 30% 감소했다.",
+            "Since the last release, contributors increased per-request bytes allocated by 30%.",
+            "Since last release, contributors reduced overall per-request bytes allocated by 30%.",
+            False,
+        ),
+        (
+            "이전 릴리스 이후 요청당 할당 바이트는 30% 감소했다.",
+            "Since the last release, contributors cut per-request bytes allocated by 40%.",
+            "Since last release, contributors reduced overall per-request bytes allocated by 30%.",
+            False,
+        ),
+        (
+            "Pod 쓰기 한계는 1,800 QPS에서 4,800 QPS로 높아졌고 API 서버 CPU는 54% 줄었다.",
+            "The healthy write ceiling for Pod objects increased from 1,800 QPS to 4,800 QPS, while API server CPU decreased by 54%.",
+            "Write throughput scaled in direct proportion, lifting the healthy write ceiling of Pod objects from 1,800 QPS to 4,800 QPS while cutting API server CPU by 54%.",
+            True,
+        ),
+        (
+            "Pod 쓰기 한계는 1,800 QPS에서 4,800 QPS로 높아졌고 API 서버 CPU는 54% 줄었다.",
+            "If API server CPU decreased by 54%, the healthy write ceiling increased from 1,800 QPS to 4,800 QPS.",
+            "Write throughput scaled in direct proportion, lifting the healthy write ceiling of Pod objects from 1,800 QPS to 4,800 QPS while cutting API server CPU by 54%.",
+            False,
+        ),
+        (
+            "kube-apiserver는 전체 객체를 Protobuf로 직렬화해 etcd에 저장한다.",
+            "kube-apiserver serializes the full object to Protobuf for etcd.",
+            "kube-apiserver serializes the full object to Protobuf for etcd.",
+            True,
+        ),
+        (
+            "kube-apiserver는 전체 객체를 Protobuf로 직렬화해 etcd에 저장한다.",
+            "kube-apiserver serializes the full object to Protobuf for an in-memory cache.",
+            "kube-apiserver serializes the full object to Protobuf for an in-memory cache.",
+            False,
+        ),
+        (
+            "할당 한계에 도달하면 kube-apiserver는 시간 기반 및 충돌 기반 대체 경로를 실행한다.",
+            "Hitting the allocation limit trips time-based and conflict-driven fallbacks within kube-apiserver.",
+            "Hitting the allocation limit slows down all in-flight operations in the Go runtime, tripping time-based and conflict-driven fallbacks within kube-apiserver.",
+            True,
+        ),
+        (
+            "할당 한계에 도달하면 kube-apiserver는 시간 기반 및 충돌 기반 대체 경로를 실행할 수 있다.",
+            "Hitting the allocation limit may trip time-based and conflict-driven fallbacks within kube-apiserver.",
+            "Hitting the allocation limit slows down all in-flight operations in the Go runtime, tripping time-based and conflict-driven fallbacks within kube-apiserver.",
+            False,
+        ),
+        (
+            "Pod 쓰기 한계는 1,800 QPS에서 4,800 QPS로 높아졌다.",
+            "The healthy write ceiling increased from 4,800 QPS to 1,800 QPS.",
+            "The healthy write ceiling increased from 1,800 QPS to 4,800 QPS.",
+            False,
+        ),
+    ],
+)
+def test_article8_translation_equivalence_and_fact_distortion_are_separated(
+    claim, translation, sentence, expected
+):
+    from app.services.research.auto_approval import evaluate_fact_claims
+
+    record = {
+        "claim": claim,
+        "claim_translation": translation,
+        "source_sentence": sentence,
+        "source_quote": sentence,
+    }
+
+    results, all_supported = evaluate_fact_claims([record], sentence)
+
+    assert all_supported is expected
+    assert results[0]["supported"] is expected
+
+
+def test_unrelated_negation_in_adjacent_source_clause_does_not_poison_supported_claim():
+    from app.services.research.auto_approval import evaluate_fact_claims
+
+    sentence = "The write ceiling increased from 1,800 QPS to 4,800 QPS, without changing etcd."
+    record = {
+        "claim": "쓰기 한계가 1,800 QPS에서 4,800 QPS로 증가했다.",
+        "claim_translation": "The write ceiling increased from 1,800 QPS to 4,800 QPS.",
+        "source_sentence": sentence,
+        "source_quote": sentence,
+    }
+
+    results, all_supported = evaluate_fact_claims([record], sentence)
+
+    assert all_supported is True
+    assert results[0]["supported"] is True
+
+
 def test_generation_prompt_requires_evidence_ledger_before_article_drafting():
     from app.services.research.generation import VerifiedSource, build_generation_prompt
 
@@ -151,6 +257,9 @@ def test_generation_prompt_requires_evidence_ledger_before_article_drafting():
     assert ledger < drafting
     assert "record one complete source sentence copied verbatim" in prompt
     assert "Do not infer a fact from a URL, feed title, or feed summary" in prompt
+    assert "Keep claim_translation limited to the claim itself" in prompt
+    assert "Preserve modality too" in prompt
+    assert "Do not combine facts from multiple source sentences" in prompt
     assert len(prompt) <= 20_000
 
 
